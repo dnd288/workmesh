@@ -1,0 +1,73 @@
+{
+  "playbookId": "spec-driven-code-factory",
+  "title": "TDAH Pure .NET — 7-Frame Game Engine Batch Factory",
+  "sourceType": "local_repo",
+  "repoPath": "/home/mrdnd/src/tdah-mezon-dotnet",
+  "baseBranch": "main",
+  "autoStart": true,
+  "batchItems": [
+    {
+      "number": 2,
+      "slug": "character-progression",
+      "title": "Frame 2: Character Progression, Realms & Spiritual Roots",
+      "domain": "progression",
+      "needs_research": true,
+      "needs_heavy_data_extract": true,
+      "needs_balance_sim": false
+    },
+    {
+      "number": 4,
+      "slug": "forging",
+      "title": "Frame 4: Artifact Forging, Equipment Tiers & Affixes",
+      "domain": "crafting",
+      "needs_research": false,
+      "needs_heavy_data_extract": true,
+      "needs_balance_sim": false
+    },
+    {
+      "number": 3,
+      "slug": "combat-engine",
+      "title": "Frame 3: Deterministic Turn/Tick Combat Engine",
+      "domain": "combat",
+      "needs_research": true,
+      "needs_heavy_data_extract": true,
+      "needs_balance_sim": true
+    },
+    {
+      "number": 1,
+      "slug": "world-clock",
+      "title": "Frame 1: World Clock, Ticks & Calendar Events",
+      "domain": "world-time",
+      "needs_research": false,
+      "needs_heavy_data_extract": false,
+      "needs_balance_sim": false
+    },
+    {
+      "number": 5,
+      "slug": "alchemy",
+      "title": "Frame 5: Alchemy Recipes, Herbs & Pill Buff Curves",
+      "domain": "economy",
+      "needs_research": true,
+      "needs_heavy_data_extract": true,
+      "needs_balance_sim": false
+    },
+    {
+      "number": 6,
+      "slug": "world-guilds",
+      "title": "Frame 6: Sects, Guild Territories & Contribution Loops",
+      "domain": "social",
+      "needs_research": true,
+      "needs_heavy_data_extract": true,
+      "needs_balance_sim": false
+    },
+    {
+      "number": 7,
+      "slug": "endgame",
+      "title": "Frame 7: Endgame Tribulation, Bosses & PvP Ranking",
+      "domain": "endgame",
+      "needs_research": true,
+      "needs_heavy_data_extract": true,
+      "needs_balance_sim": true
+    }
+  ]
+}

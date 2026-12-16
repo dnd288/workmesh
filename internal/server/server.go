@@ -1,0 +1,518 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"mime"
+	"net"
+	"net/http"
+	"path"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"workmesh/internal/adapter"
+	"workmesh/internal/config"
+	"workmesh/internal/domain"
+	"workmesh/internal/executor"
+	"workmesh/internal/export"
+	"workmesh/internal/playbook"
+	"workmesh/internal/runtime"
+	"workmesh/internal/store"
+	"workmesh/internal/telemetry"
+	"workmesh/internal/worker"
+	"workmesh/web"
+)
+
+// Deps configures the Workmesh HTTP control-plane Server.
+type Deps struct {
+	Config         *config.Config
+	Store          *store.Store
+	Engine         *runtime.Engine
+	BatchRunner    *runtime.BatchRunner
+	MentionPlanner *runtime.MentionPlanner
+	Hub            *SSEHub
+	WorkerHub      *worker.RemoteWorkerHub
+	Playbooks      map[string]playbook.Playbook
+	WorkspaceMgr   *executor.WorkspaceManager
+	LocalRepo      *adapter.LocalRepoAdapter
+	GitHub         *adapter.GitHubAdapter
+	CRM            *adapter.NccCrmAdapter
+	CVPool         *adapter.CvPoolAdapter
+	Mework         *adapter.MeworkAdapter
+	Mello          *adapter.MelloSyncAdapter
+	Normalizer     *adapter.DocNormalizer
+	Exporter       *export.Exporter
+	Telemetry      *telemetry.Client
+}
+
+// Server serves Workmesh REST APIs, SSE streams, worker poll/result routes, and the embedded React SPA.
+type Server struct {
+	cfg            *config.Config
+	store          *store.Store
+	engine         *runtime.Engine
+	batchRunner    *runtime.BatchRunner
+	mentionPlanner *runtime.MentionPlanner
+	hub            *SSEHub
+	workerHub      *worker.RemoteWorkerHub
+	playbooks      map[string]playbook.Playbook
+	playbookList   []playbook.Playbook
+	wsMgr          *executor.WorkspaceManager
+	localRepo      *adapter.LocalRepoAdapter
+	github         *adapter.GitHubAdapter
+	crm            *adapter.NccCrmAdapter
+	cvPool         *adapter.CvPoolAdapter
+	mework         *adapter.MeworkAdapter
+	mello          *adapter.MelloSyncAdapter
+	normalizer     *adapter.DocNormalizer
+	exporter       *export.Exporter
+	otlp           *telemetry.Client
+	mux            *http.ServeMux
+	distFS         fs.FS
+
+	addrMu      sync.RWMutex
+	listenAddrs []string
+}
+
+// NewServer constructs a fully wired Workmesh HTTP Server.
+func NewServer(deps Deps) *Server {
+	cfg := deps.Config
+	if cfg == nil {
+		cfg = &config.Config{
+			Port:        3090,
+			Bind:        "127.0.0.1",
+			TailscaleIP: "100.76.162.19",
+			DataDir:     "data",
+			CRMMockMode: true,
+		}
+	}
+	hub := deps.Hub
+	if hub == nil {
+		hub = NewSSEHub()
+	}
+	norm := deps.Normalizer
+	if norm == nil {
+		norm = adapter.NewDocNormalizer()
+	}
+	localRepo := deps.LocalRepo
+	if localRepo == nil {
+		localRepo = adapter.NewLocalRepoAdapter(norm)
+	}
+	gh := deps.GitHub
+	if gh == nil {
+		gh = adapter.NewGitHubAdapterFromConfig(cfg)
+	}
+	crm := deps.CRM
+	if crm == nil {
+		crm = adapter.NewNccCrmAdapterFromConfig(cfg)
+	}
+	cvPool := deps.CVPool
+	if cvPool == nil {
+		cvPool = adapter.NewCvPoolAdapterFromConfig(cfg, norm)
+	}
+	mework := deps.Mework
+	if mework == nil {
+		mework = adapter.NewMeworkAdapterFromConfig(cfg)
+	}
+	mello := deps.Mello
+	if mello == nil {
+		mello = adapter.NewMelloSyncAdapterFromConfig(cfg)
+	}
+	exporter := deps.Exporter
+	if exporter == nil {
+		exporter = export.NewExporter()
+	}
+	wsMgr := deps.WorkspaceMgr
+	if wsMgr == nil {
+		wsMgr = executor.NewWorkspaceManager(cfg.DataDir, cfg.SkillsDir)
+	}
+
+	pbs := make(map[string]playbook.Playbook, len(deps.Playbooks))
+	pbList := make([]playbook.Playbook, 0, len(deps.Playbooks))
+	ids := make([]string, 0, len(deps.Playbooks))
+	for id := range deps.Playbooks {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		pb := deps.Playbooks[id]
+		pbs[id] = pb
+		pbList = append(pbList, pb)
+	}
+
+	batchRunner := deps.BatchRunner
+	if batchRunner == nil && deps.Engine != nil {
+		batchRunner = runtime.NewBatchRunner(deps.Engine)
+	}
+	mentionPlanner := deps.MentionPlanner
+	if mentionPlanner == nil && deps.Engine != nil {
+		mentionPlanner = runtime.NewMentionPlanner(deps.Engine)
+	}
+
+	var distFS fs.FS
+	if sub, err := fs.Sub(web.DistFS, "dist"); err == nil {
+		distFS = sub
+	}
+
+	s := &Server{
+		cfg:            cfg,
+		store:          deps.Store,
+		engine:         deps.Engine,
+		batchRunner:    batchRunner,
+		mentionPlanner: mentionPlanner,
+		hub:            hub,
+		workerHub:      deps.WorkerHub,
+		playbooks:      pbs,
+		playbookList:   pbList,
+		wsMgr:          wsMgr,
+		localRepo:      localRepo,
+		github:         gh,
+		crm:            crm,
+		cvPool:         cvPool,
+		mework:         mework,
+		mello:          mello,
+		normalizer:     norm,
+		exporter:       exporter,
+		otlp:           deps.Telemetry,
+		mux:            http.NewServeMux(),
+		distFS:         distFS,
+	}
+
+	if s.engine != nil {
+		s.engine.SetEventCallback(s.hub.Publish)
+		s.engine.SetWaitingHITLCallback(func(ctx context.Context, room domain.Room, summary string) {
+			if s.mework == nil || !s.mework.IsConfigured() {
+				return
+			}
+			pending := 0
+			if findings, err := s.store.ListFindings(ctx, room.ID); err == nil {
+				for _, f := range findings {
+					if f.Status == domain.FindingOpen || f.Status == domain.FindingNeedsHITL {
+						pending++
+					}
+				}
+			}
+			host := s.cfg.Bind
+			if host == "" {
+				host = "127.0.0.1"
+			}
+			if s.cfg.Tailscale && s.cfg.TailscaleIP != "" {
+				host = s.cfg.TailscaleIP
+			}
+			uiURL := fmt.Sprintf("http://%s:%d/?room=%s", host, s.cfg.Port, room.ID)
+			_ = s.mework.SendHITLWebhook(ctx, room, uiURL, pending, summary)
+		})
+	}
+
+	s.registerRoutes()
+	return s
+}
+
+func (s *Server) registerRoutes() {
+	m := s.mux
+
+	// System & Metadata
+	m.HandleFunc("GET /api/health", s.handleHealth)
+	m.HandleFunc("GET /api/runtime-profiles", s.handleRuntimeProfiles)
+	m.HandleFunc("GET /api/playbooks", s.handlePlaybooks)
+	m.HandleFunc("GET /api/crm/deals", s.handleCrmDeals)
+
+	// Rooms & Runs
+	m.HandleFunc("GET /api/rooms", s.handleListRooms)
+	m.HandleFunc("POST /api/rooms", s.handleCreateRoom)
+	m.HandleFunc("GET /api/rooms/{id}", s.handleGetRoom)
+	m.HandleFunc("DELETE /api/rooms/{id}", s.handleDeleteRoom)
+	m.HandleFunc("POST /api/rooms/{id}/evidence", s.handleAddEvidence)
+	m.HandleFunc("POST /api/rooms/{id}/runs", s.handleStartRun)
+	m.HandleFunc("POST /api/rooms/{id}/runs/{runId}/resume", s.handleResumeRun)
+	m.HandleFunc("POST /api/rooms/{id}/runs/{runId}/finish-early", s.handleFinishRunEarly)
+	m.HandleFunc("POST /api/rooms/{id}/runs/{runId}/cancel", s.handleCancelRun)
+	m.HandleFunc("GET /api/rooms/{id}/attempts", s.handleListAttempts)
+
+	// Debate, Diff, Export, Messages, Decisions & Approval
+	m.HandleFunc("GET /api/rooms/{id}/diff", s.handleDiff)
+	m.HandleFunc("GET /api/rooms/{id}/artifacts/{key}/export", s.handleExportArtifact)
+	m.HandleFunc("POST /api/rooms/{id}/messages", s.handlePostMessage)
+	m.HandleFunc("POST /api/rooms/{id}/decisions", s.handlePostDecision)
+	m.HandleFunc("POST /api/rooms/{id}/approve", s.handleApproveRoom)
+	m.HandleFunc("GET /api/analytics/model-roi", s.handleModelROI)
+
+	// Scoped `workmesh step` endpoints
+	m.HandleFunc("POST /api/rooms/{id}/step/message", s.handleStepMessage)
+	m.HandleFunc("POST /api/rooms/{id}/step/finding", s.handleStepFinding)
+	m.HandleFunc("POST /api/rooms/{id}/step/artifact", s.handleStepArtifact)
+	m.HandleFunc("POST /api/rooms/{id}/step/resolve", s.handleStepResolve)
+	m.HandleFunc("GET /api/rooms/{id}/step/evidence", s.handleStepEvidence)
+
+	// Webhooks
+	m.HandleFunc("POST /api/webhooks/mework", s.handleMeworkWebhook)
+
+	// SSE stream
+	m.HandleFunc("GET /api/rooms/{id}/stream", s.handleRoomStream)
+
+	// Worker hub routes
+	if s.workerHub != nil {
+		s.workerHub.RegisterHTTPRoutes(m)
+		m.HandleFunc("GET /api/workers", s.workerHub.HandleList)
+	} else {
+		m.HandleFunc("GET /api/workers", s.handleFallbackWorkersList)
+	}
+
+	// SPA + API 404 fallback
+	m.HandleFunc("/", s.handleSPAFallback)
+}
+
+func (s *Server) handleFallbackWorkersList(w http.ResponseWriter, r *http.Request) {
+	if s.store == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"workers": []domain.Worker{}})
+		return
+	}
+	list, err := s.store.ListWorkers(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"workers": list})
+}
+
+// Handler returns the root http.Handler (suitable for httptest.Server).
+func (s *Server) Handler() http.Handler {
+	return s.mux
+}
+
+// Hub returns the server's per-room SSEHub.
+func (s *Server) Hub() *SSEHub {
+	return s.hub
+}
+
+// ListenAddrs returns the bound TCP addresses once Start has opened its listeners.
+func (s *Server) ListenAddrs() []string {
+	s.addrMu.RLock()
+	defer s.addrMu.RUnlock()
+	out := make([]string, len(s.listenAddrs))
+	copy(out, s.listenAddrs)
+	return out
+}
+
+// ResolveBindAddresses returns the explicit host:port addresses that Start will bind.
+// It never permits wildcard 0.0.0.0/:: and deduplicates addresses in --tailscale mode.
+func (s *Server) ResolveBindAddresses() ([]string, error) {
+	port := s.cfg.Port
+	if port < 0 {
+		return nil, fmt.Errorf("invalid port %d", port)
+	}
+	portStr := strconv.Itoa(port)
+
+	bind := strings.TrimSpace(s.cfg.Bind)
+	if bind == "" {
+		bind = "127.0.0.1"
+	}
+	if bind == "0.0.0.0" || bind == "::" || bind == "[::]" {
+		return nil, fmt.Errorf("wildcard bind %q is forbidden; bind explicitly or use --tailscale", bind)
+	}
+
+	if !s.cfg.Tailscale {
+		return []string{net.JoinHostPort(bind, portStr)}, nil
+	}
+
+	seen := make(map[string]bool)
+	var hosts []string
+	addHost := func(h string) error {
+		h = strings.TrimSpace(h)
+		if h == "" {
+			return nil
+		}
+		if h == "0.0.0.0" || h == "::" || h == "[::]" {
+			return fmt.Errorf("wildcard bind %q is forbidden in --tailscale mode", h)
+		}
+		if !seen[h] {
+			seen[h] = true
+			hosts = append(hosts, h)
+		}
+		return nil
+	}
+
+	if err := addHost("127.0.0.1"); err != nil {
+		return nil, err
+	}
+	if err := addHost(bind); err != nil {
+		return nil, err
+	}
+	tsIP := strings.TrimSpace(s.cfg.TailscaleIP)
+	if tsIP == "" {
+		tsIP = config.DetectTailscaleIP()
+	}
+	if err := addHost(tsIP); err != nil {
+		return nil, err
+	}
+
+	addrs := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		addrs = append(addrs, net.JoinHostPort(h, portStr))
+	}
+	return addrs, nil
+}
+
+// Start binds explicit listener(s) and serves until ctx is cancelled, shutting down gracefully.
+func (s *Server) Start(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	addrs, err := s.ResolveBindAddresses()
+	if err != nil {
+		return err
+	}
+
+	listeners := make([]net.Listener, 0, len(addrs))
+	boundAddrs := make([]string, 0, len(addrs))
+	for _, addr := range addrs {
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			for _, openLn := range listeners {
+				_ = openLn.Close()
+			}
+			return fmt.Errorf("listen on %s: %w", addr, err)
+		}
+		listeners = append(listeners, ln)
+		boundAddrs = append(boundAddrs, ln.Addr().String())
+	}
+
+	s.addrMu.Lock()
+	s.listenAddrs = boundAddrs
+	s.addrMu.Unlock()
+
+	httpSrv := &http.Server{
+		Handler:           s.mux,
+		ReadHeaderTimeout: 10 * time.Second,
+		// WriteTimeout intentionally 0 for long-lived SSE streams.
+	}
+
+	errCh := make(chan error, len(listeners))
+	var wg sync.WaitGroup
+	for _, ln := range listeners {
+		wg.Add(1)
+		go func(l net.Listener) {
+			defer wg.Done()
+			if err := httpSrv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- fmt.Errorf("serve %s: %w", l.Addr().String(), err)
+			}
+		}(ln)
+	}
+
+	var serveErr error
+	select {
+	case <-ctx.Done():
+	case serveErr = <-errCh:
+	}
+
+	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = httpSrv.Shutdown(shutCtx)
+	wg.Wait()
+
+	return serveErr
+}
+
+func (s *Server) handleSPAFallback(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api" {
+		writeError(w, http.StatusNotFound, "API endpoint not found")
+		return
+	}
+	if s.distFS == nil {
+		writeError(w, http.StatusNotFound, "frontend bundle not available")
+		return
+	}
+
+	clean := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+	if clean != "" && clean != "." {
+		if f, err := s.distFS.Open(clean); err == nil {
+			stat, serr := f.Stat()
+			if serr == nil && !stat.IsDir() {
+				if rs, ok := f.(io.ReadSeeker); ok {
+					defer f.Close()
+					if ct := mime.TypeByExtension(filepath.Ext(clean)); ct != "" {
+						w.Header().Set("Content-Type", ct)
+					}
+					if strings.HasPrefix(clean, "assets/") {
+						w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+					} else {
+						w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+					}
+					http.ServeContent(w, r, stat.Name(), stat.ModTime(), rs)
+					return
+				}
+			}
+			_ = f.Close()
+		}
+	}
+
+	serveIndexHTML(w, s.distFS)
+}
+
+func serveIndexHTML(w http.ResponseWriter, distFS fs.FS) {
+	f, err := distFS.Open("index.html")
+	if err != nil {
+		writeError(w, http.StatusNotFound, "index.html not found")
+		return
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(f)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(raw)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]any{"error": msg})
+}
+
+func writeStoreErr(w http.ResponseWriter, err error, entity string) {
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("%s not found", entity))
+		return
+	}
+	writeError(w, http.StatusInternalServerError, err.Error())
+}
+
+func decodeJSONBody(r *http.Request, dst any, allowEmpty bool) error {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 16<<20))
+	if err != nil {
+		return err
+	}
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		if allowEmpty {
+			return nil
+		}
+		return fmt.Errorf("empty request body")
+	}
+	return json.Unmarshal([]byte(trimmed), dst)
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}

@@ -1,0 +1,110 @@
+# Workmesh — Autonomous Architecture & Implementation Decision Log
+
+> **Ngày:** 2026-12-17  
+> **Mục đích:** Tổng hợp toàn bộ các quyết định kỹ thuật tự chốt trong quá trình triển khai đầy đủ Phase 1, Phase 2 và Phase 3 của Workmesh để sẵn sàng test với TDAH vào sáng hôm sau.
+
+---
+
+## 1. Tổng quan quyết định Phase 1 (Core Standalone + 3 Playbooks)
+
+1. **Giữ `go 1.26` trong `go.mod` và sử dụng `go1.27.4` đã cài trên `x300`:**
+   - Lựa chọn: `modernc.org/sqlite` (0 CGO), `gopkg.in/yaml.v3`, `github.com/pmezard/go-difflib`, `github.com/google/uuid`, React 19 + Vite 6 + Tailwind v4 build qua `bun 1.4.5` (`web/embed.go`).
+   - Lý do: Biên dịch ra 1 binary duy nhất (`workmesh`), không cần Node ở runtime, cross-compile sạch.
+
+2. **Chống miss CLI khi thiếu `openspec`, `antiword`, `pandoc`, `mello` trên `x300`:**
+   - Hiện trạng kiểm chứng trên `x300`: `go1.27.4`, `bun 1.4.5`, `dotnet 10.0.405`, `git`, `gh`, `libreoffice`, `pdftotext` và đủ 7 CLIs (`claude`, `agy`, `opencode`, `codex`, `pi`, `muse`, `omp`) đều có sẵn; **riêng `openspec`, `antiword`, `pandoc`, `mello` chưa có trên PATH**.
+   - Quyết định:
+     - `workmesh doctor` kiểm tra đầy đủ và báo rõ trạng thái từng tool (phân biệt `REQUIRED` vs `OPTIONAL`).
+     - Chuyển đổi `.doc` dùng `libreoffice --headless --convert-to txt` (đã xác minh có sẵn `/usr/bin/libreoffice`), sinh kèm TOC index trong `DocNormalizer`.
+     - Trong `playbooks/spec-driven-code-factory.yaml`, `gate_openspec` chạy `openspec validate <change_id>` nếu có `openspec`, ngược lại fallback sang `workmesh step validate-openspec --change <change_id>` (kiểm tra cấu trúc tối thiểu `proposal.md`, `design.md` có `### [DECISION LOG]`, `tasks.md`, và `specs/`). Điều này giúp TDAH Smoke Test và test local chạy thông suốt ngay cả trước khi cài CLI `openspec`, đồng thời tự động dùng `openspec` thật ngay khi cài.
+
+3. **Thống nhất `fallback_profile: "deepseek_flash"` cho Jev trong `configs/runtime-profiles.yaml`:**
+   - `SOLUTION_DESIGN.md §4.1` ghi nháp tên `flash_api` ở mục evaluator trong khi profile định nghĩa là `deepseek_flash`. Đã thống nhất thành `deepseek_flash` và bổ sung validation bắt buộc profile fallback phải tồn tại.
+
+4. **Khởi tạo DB với `db.SetMaxOpenConns(1)` cho `modernc.org/sqlite`:**
+   - `modernc.org/sqlite` + `:memory:` (khi test) cần `SetMaxOpenConns(1)` để mọi goroutine nhìn thấy cùng in-memory connection và tránh `SQLITE_BUSY` khi nhiều worker/SSE/step ghi đồng thời, kết hợp `WAL`, `busy_timeout = 5000`, `foreign_keys = ON`.
+
+5. **Sửa lỗi edge-case `SUM(DISTINCT rs.total_cost_usd)` trong view `v_model_friction_roi`:**
+   - Nếu dùng `SUM(DISTINCT)` trực tiếp, 2 Room khác nhau vô tình có cùng chi phí Reviewer (`$0.10` + `$0.10`) sẽ bị SQL gộp thành `$0.10`.
+   - Quyết định: Gom nhóm `room_pair_findings` theo `(room_id, reviewer_model, author_model)` trước trong CTE rồi mới join 1-1 với `reviewer_spend(room_id, model_key)`, đảm bảo tổng chi phí luôn chính xác tuyệt đối.
+
+6. **Jev HTTP Contract (`https://api.typesafe.ai/v1/systemone`) & Offline Safe Fallback:**
+   - Đã xác minh wire format thực tế của TypeSafe Jev (`POST /v1/systemone`, `model`, `state`, `questions` với `type: noul|choice|score`, `instructions`, `criteria`, `usage.prompt_tokens` / `input_tokens`, header `TypeSafe-Danger-Zone-Long-Context: true` cho trần 262k).
+   - Khi thiếu cả `TYPESAFE_JEV_API_KEY` lẫn `DEEPSEEK_API_KEY` (chạy offline hoàn toàn), `OfflineFallbackEvaluator` trả `provider: "offline_fallback"` với `min_confidence: 0.40` để route về `default` / `escalate_hitl`, **tuyệt đối không tự ý auto-pass merge `main` khi không có evaluator thật**.
+
+7. **Tailscale Dual Explicit Bind (`--tailscale`) & Scoped `workmesh step` Loopback URL:**
+   - Khi bật `--tailscale`, server mở 2 listener tường minh: `127.0.0.1:3090` (cho `workmesh step` gọi nội bộ nhanh không vòng qua Tailscale) **và** `100.76.162.19:3090` (cho trình duyệt & `workmesh worker` từ xa) — tuyệt đối không bind `0.0.0.0`.
+   - Trong `git_worktree` mode, `.workmesh/` được tự động thêm vào `.git/info/exclude` của worktree để file `context.json`, `PROMPT.md`, token và `FINISH_REQUESTED` không bao giờ lọt vào `git commit`.
+
+8. **Playbook 3 `pre_merge_confidence` Route Symmetry & Sibling Branch Skipping:**
+   - Khi Jev trả `matches_canon < 0.85` hoặc nghi ngờ hardcode hằng số, Playbook route sang `hitl_approval` (`kind: hitl_gate`) thay vì âm thầm bỏ qua merge.
+   - Khi một `decision_gate` chọn route khớp tới một stage cụ thể (ví dụ `archive_and_merge`), `DagRunner` tự động đánh dấu toàn bộ các stage đích còn lại trong routes chưa chọn (ví dụ `hitl_approval`) là `SKIPPED` để nhánh loại trừ lẫn nhau không bao giờ bị rơi tuần tự (fall-through).
+   - Khi `hitl_approval` được Human `Approve` kèm action `local_merge`, `LocalRepoAdapter` thực hiện `git merge --no-ff` + re-test an toàn.
+
+9. **Chống lệch trường TypeSafe Jev thật & HITL UI (`noul`, `score`, `Option A/B`):**
+   - Trong quá trình chạy E2E đối chiếu contract REST thật của TypeSafe Jev (`POST /v1/systemone`), bổ sung nhận diện key `"noul"` cho câu `noul` (song song `"value"`, `"probability"`, `"p"`, `"score"`, `"yes"`) và hỗ trợ cả `score` dạng float lẫn string label.
+   - Endpoint `POST /api/rooms/:id/decisions` tự chuẩn hóa `"Option A"`/`"OPTION_A"` -> `"A"` và `"Option B"` -> `"B"` để tương thích cả UI lẫn external API clients.
+
+10. **Truyền thông suốt `change_id` -> `feat/<change_id>` Worktree Across Batch & Single Rooms:**
+    - `handlers_rooms.go` (`POST /api/rooms`) hỗ trợ đồng thời payload camelCase từ React UI (`CreateRoomPayload`) lẫn CLI JSON (`examples/tdah-intake.json` với `sourceType`, `number`/`slug`, snake_case flags), đồng thời gắn thẳng `branch_name` (`feat/<change_id>`) và đồng bộ `ChangeID` từ `ContextMeta["item"]` sang `WorkspaceManager` để tránh tạo nhầm nhánh `feat/<room_id>`.
+
+---
+
+## 2. Quyết định Phase 2 (`mework` Bridge, `GitHubAdapter`, Remote Worker & OTLP)
+
+11. **`integrations/mework-extension/` dùng biên giới `go.mod` lồng nhau để không đụng `wsl:~/src/mezon-assistant`:**
+    - Xác minh trên `wsl` cấu trúc `mework` Plugin API `v1` (`extensions.Context`, `mezonbot.ActionHandler`, `ingress.WebhookRequest`).
+    - Tạo `integrations/mework-extension/go.mod` riêng để `go vet ./...` và `go test ./...` ở root `/home/mrdnd/src/workmesh` chạy độc lập sạch sẽ mà vẫn giữ `integrations/mework-extension/workmesh/pipeline.go` hoàn toàn nguyên vẹn để copy/symlink vào `~/src/mezon-assistant/extensions/workmesh/` kèm 3 dòng đăng ký trong `extensions/register.go`.
+
+12. **`GitHubAdapter` chế độ kép (`gh` CLI + REST API v3 fallback) & Gated Side-Effect:**
+    - Ưu tiên `gh` CLI (đã xác minh `/usr/bin/gh`) cho Issue/PR intake (`ev:gh_issue_<n>`, `ev:gh_pr_<n>`), fallback sang GitHub REST API v3 dùng `GITHUB_TOKEN` (cho phép mock HTTP server khi test).
+    - Mọi hành động ghi ngược (`PostSummaryAndMaybeClose`) đều bắt buộc kiểm tra `APPROVE_SYNC` trong `hitl_decisions`.
+
+13. **Phân tán `workmesh worker` qua Tailscale (`RemoteWorkerHub` & `WorkerAgent`):**
+    - `RemoteWorkerHub` thực thi `WorkerTransport`, đối chiếu capabilities của worker đang online (heartbeats & TTL) trước khi fallback về `InProcessWorker`.
+    - `RemoteJob` đóng gói đủ snapshot `Evidence`, `Artifacts`, `RuntimeProfiles` để worker từ xa (ví dụ giữa `x300` ↔ `wsl`) chạy được ngay mà không cần chia sẻ SQLite local, xác thực HTTP qua HMAC-SHA256 (`X-Workmesh-Signature`).
+
+14. **Blazo OTLP/HTTP JSON Trace Exporter (`internal/telemetry`):**
+    - Đóng gói đúng wire format JSON OTLP (`exportTraceServiceRequest` -> `resourceSpans` -> `scopeSpans` -> `otlpSpan` với `service.name = "workmesh"`) khớp với collector của `mework`, gửi bất đồng bộ khi bật `BLAZO_ENDPOINT` / `OTEL_EXPORTER_OTLP_ENDPOINT` và tự động flush khi shutdown.
+
+---
+
+## 3. Quyết định Phase 3 (`workmesh-mcp`, Export `.docx`/`.pdf` & One-Way `MelloSyncAdapter`)
+
+15. **Stdio MCP Server (`workmesh mcp` — JSON-RPC 2.0 `2024-11-05`):**
+    - Cho phép agent ngoài (`claude`, `agy`, `dsh`) đọc Evidence, lấy Model ROI và ghi findings/artifacts trực tiếp vào SQLite thông qua 9 MCP tools (`workmesh_list_rooms`, `workmesh_get_room`, `workmesh_list_evidence`, `workmesh_read_evidence`, `workmesh_post_message`, `workmesh_add_finding`, `workmesh_write_artifact`, `workmesh_resolve_finding`, `workmesh_get_model_roi`) và 3 MCP resources (`workmesh://rooms`, `workmesh://rooms/{id}/evidence/{ev_key}`, `workmesh://analytics/model-roi`).
+
+16. **1-Click Export `.docx` / `.pdf` (`internal/export`):**
+    - **`ExportDOCX`:** Pure-Go OOXML ZIP builder tự dựng `[Content_Types].xml`, `_rels/.rels`, `word/styles.xml`, `word/document.xml` (hỗ trợ headings H1–H3, paragraphs, bold/code inline spans, lists, tables, code blocks) không phụ thuộc thư viện ngoài.
+    - **`ExportPDF`:** Dùng `libreoffice --headless --convert-to pdf` trên file `.docx` vừa tạo để giữ đẹp typography, đồng thời có fallback minimal pure-Go `%PDF-1.4` khi chạy môi trường headless thiếu LibreOffice.
+
+17. **`MelloSyncAdapter` strictly one-way & `APPROVE_SYNC`-gated:**
+    - Chỉ đẩy 1 chiều (`mello-cli` đã phát hiện sẵn ở `/home/mrdnd/.local/bin/mello-cli` hoặc HTTP API fallback) sau khi Room có `APPROVE_SYNC` record; tuyệt đối không biến Mello thành control plane.
+
+---
+
+## 4. Bộ khởi tạo TDAH & Sửa lỗi từ Script Gốc
+
+18. **Sửa đủ 5 lỗi của `init-tdah.sh` + `tdah_factory.py` trong [`scripts/tdah-init.sh`](../scripts/tdah-init.sh):**
+    - Thay thế `workflows/tdah_factory.py` lỗi API bằng bộ intake chuẩn `examples/tdah-intake.json` + UI preset đồng bộ (`TDAH_SEVEN_FRAMES`: thứ tự 7 Khung `2 -> 4 -> 3 -> 1 -> 5 -> 6 -> 7`).
+    - Tự động chuẩn hóa `.doc`/`.docx`/`.pdf` sang text sạch qua `libreoffice --headless` / `pdftotext` + sinh `docs/source/TOC.md` dải dòng.
+    - Tạo sẵn commit gốc trên `main` ngay lúc init để `git worktree add` không bị fail vì repo rỗng.
+    - Sinh đủ 14 `.agents/skills/*` mà `AGENTS.md` và `.agents/agents/*` tham chiếu, cộng sẵn `openspec/{config.yaml,specs,changes}`.
+    - Guard an toàn khi kiểm tra `git remote get-url origin` và label GitHub khi repo chạy hoàn toàn local/offline.
+
+19. **Đồng bộ danh sách 7 Khung TDAH giữa UI Preset & `examples/tdah-intake.json`:**
+    - Sửa preset `Load TDAH 7-Frame Preset` trong `web/src/components/RoomTree.tsx` dùng đúng 7 ID chuẩn (`iss-2-character-progression`, `iss-4-forging`, `iss-3-combat-engine`, `iss-1-world-clock`, `iss-5-alchemy`, `iss-6-world-guilds`, `iss-7-endgame`) thay cho tên mẫu `frame-1..frame-7`.
+
+---
+
+## 5. Kết quả Kiểm chứng Tự động (Verified Test & Build Summary)
+
+- **`web/` Frontend Build (`bun install && bun run build`):** `tsc --noEmit` & `vite build` exit `0` (`dist/index.html` + CSS + JS, nhúng vào binary qua `web/embed.go`).
+- **`go vet ./...` & `go test -race -count=1 ./...`:** Pass **100%** trên toàn bộ 15 Go packages (`cmd/workmesh`, `internal/{adapter,config,debate,executor,export,gate,mcp,playbook,runtime,server,store,telemetry,worker}`, `tests/e2e`) với `-race`, 0 fail, 0 skip.
+- **4 Kịch bản E2E Smoke (`tests/e2e/smoke_test.go`):**
+  - `TestE2E_Smoke1_TdahRealDotnet10CodeFactory`: Pass trên repo `.NET 10` (`net10.0`) thật — `dotnet test` fail vòng 1 → Jev triage `code_bug` quay nội bộ `inner_loop` không gọi lại `design_spec` → `muse_coder` `429` tự fallback sang `omp_coder` → `dotnet test` pass → `TDAH.BalanceSim` + `workmesh step assert-json` pass → Jev `pre_merge_confidence` pass → `workmesh step merge-worktree` merge `--no-ff` sạch về `main`.
+  - `TestE2E_Smoke2_ProjectDealProposalEndToEnd`: Pass — Mock CRM Deal #42, `PARALLEL`, `REVIEW_LOOP`, Option A & `ACCEPTED`, `@sa @presales` -> v3, Diff, `.docx`/`.pdf` export, `APPROVE_SYNC`, `v_model_friction_roi`.
+  - `TestE2E_Smoke3_ResourceCVEnrichEndToEnd`: Pass — Mock Deal #43 + `CvPoolAdapter`, HR Audit Loop gỡ hallucination -> v2 + `interview_kit` + Diff `Raw CV <-> Enrich v2`.
+  - `TestE2E_Smoke4_CrashResumeRemoteWorkerMcpAndOTLP`: Pass — Crash-Resume (`ResumeCursor`), `WorkerAgent` HTTP round-trip, `workmesh mcp` JSON-RPC tools, Blazo OTLP trace span delivery.
+- **`./workmesh validate` & `./workmesh doctor`:** Pass exit `0`; xác nhận đủ `7` CLI binaries, `git`, `dotnet 10.0.405`, `gh`, `libreoffice`, `pdftotext`, `mello-cli` `READY`, binary đơn `workmesh` (`22M`).
+

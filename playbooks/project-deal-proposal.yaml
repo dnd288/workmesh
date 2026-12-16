@@ -1,0 +1,85 @@
+id: project-deal-proposal
+name: Project Deal — BA/SA & Adversarial Proposal Review
+workspace_mode: scratch_ro
+evidence_profile: crm_project_deal
+
+roles:
+  ba:
+    label: Business Analyst
+    mention: "@ba"
+    profile: deepseek_flash
+  sa:
+    label: Solution Architect
+    mention: "@sa"
+    profile: agy_pro
+  presales:
+    label: Presales Lead
+    mention: "@presales"
+    profile: agy_pro
+    can_write_artifacts: [proposal, client_qa]
+  reviewer:
+    label: Adversarial Deal Reviewer
+    mention: "@reviewer"
+    profile: claude_reviewer
+
+stages:
+  - id: discovery
+    kind: parallel
+    title: BA & SA Parallel Analysis
+    tasks:
+      - role: ba
+        output_schema: analysis_note
+        prompt: |
+          Phân tích Business Goals, Actors, In/Out Scope, NFRs từ Evidence Pack.
+          Mọi dữ kiện bắt buộc dẫn [ev:...]; giả định chưa có nguồn ghi rõ dưới mục ASSUMPTION.
+      - role: sa
+        output_schema: analysis_note
+        prompt: |
+          Đề xuất Kiến trúc giải pháp, Tích hợp, Stack, Trade-offs và Effort thô theo module [ev:...].
+
+  - id: draft_proposal
+    kind: sequential
+    title: Draft Project Proposal
+    depends_on: [discovery]
+    role: presales
+    produces_artifact: proposal
+    output_schema: artifact_draft
+    prompt: |
+      Tổng hợp @ba, @sa, Rate Card và Quotes thành Proposal: Executive Summary,
+      Solution Overview, WBS theo Phase/Role, Timeline, Resource Plan, Assumptions, Client Q&A.
+      Dẫn nguồn [ev:...] đầy đủ và không cam kết ngoài dữ liệu gốc.
+
+  - id: proposal_risk_gate
+    kind: decision_gate
+    title: Jev Commercial Risk Gate
+    depends_on: [draft_proposal]
+    provider: jev
+    state_from: ["artifacts.proposal", "evidence.crm_deal", "evidence.crm_quotes"]
+    questions:
+      - id: has_rate_card_gap
+        kind: noul
+        prompt: "Proposal có bỏ sót hạng mục chi phí/quote hoặc cam kết timeline phi thực tế so với deal gốc không?"
+      - id: deal_risk_level
+        kind: score
+        scale: ["low", "medium", "high", "critical"]
+        prompt: "Mức độ rủi ro thương mại & phạm vi của bản Proposal hiện tại?"
+    routes:
+      - default: review_and_fix
+
+  - id: review_and_fix
+    kind: review_loop
+    title: Cross-Model Adversarial Review
+    depends_on: [proposal_risk_gate]
+    max_loops: 1
+    reviewer_role: reviewer
+    author_role: presales
+    target_artifact: proposal
+    reviewer_receives_raw_evidence: true
+    trigger_loop_on_severities: [HALLUCINATION, MUST_FIX]
+
+  - id: hitl_approval
+    kind: hitl_gate
+    title: Human Approval & Sync
+    depends_on: [review_and_fix]
+    auto_verify_diff_on_mention: true
+    requires_explicit_approval_for: [crm_write_back, mezon_notify, mello_sync]

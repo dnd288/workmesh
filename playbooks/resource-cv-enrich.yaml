@@ -1,0 +1,74 @@
+id: resource-cv-enrich
+name: Resource Deal — Pool Matching & Anti-Hallucination CV Enrich
+workspace_mode: scratch_ro
+evidence_profile: crm_resource_deal
+
+roles:
+  presales:
+    label: Presales Technical Lead
+    mention: "@presales"
+    profile: deepseek_flash
+    can_write_artifacts: [role_spec, enriched_cv, interview_kit]
+  resource_mgr:
+    label: Resource Manager
+    mention: "@resource_mgr"
+    profile: opencode_matcher
+    can_write_artifacts: [candidate_matches]
+  hr_ta:
+    label: HR / TA Compliance Auditor
+    mention: "@hr_ta"
+    profile: claude_reviewer
+
+stages:
+  - id: profile_requirements
+    kind: sequential
+    title: Normalize Role Requirements
+    role: presales
+    produces_artifact: role_spec
+    output_schema: artifact_draft
+    prompt: |
+      Chuẩn hóa JD và yêu cầu kỹ thuật từ Deal/Mezon [ev:...] thành Role Spec:
+      Must-have Stack, Nice-to-have, Seniority, ngôn ngữ, và bộ câu hỏi kiểm tra thực tế.
+
+  - id: match_pool
+    kind: sequential
+    title: Match Internal Pool & CVs
+    depends_on: [profile_requirements]
+    role: resource_mgr
+    produces_artifact: candidate_matches
+    output_schema: artifact_draft
+    prompt: |
+      Đối chiếu Role Spec với danh sách nhân sự CRM và kho CV gốc [ev:...].
+      Chấm điểm Top 3-5 ứng viên phù hợp nhất kèm Bảng Gap phân tích điểm mạnh / điểm thiếu.
+
+  - id: enrich_cv
+    kind: sequential
+    title: Enrich CV Aligned to Client Stack
+    depends_on: [match_pool]
+    role: presales
+    produces_artifact: enriched_cv
+    output_schema: artifact_draft
+    prompt: |
+      Từ CV gốc của ứng viên được chọn và Role Spec, viết lại CV Enrich làm nổi bật đúng kinh nghiệm
+      liên quan tới stack khách hàng [ev:...].
+      RÀNG BUỘC CỨNG: Cấm bịa dự án, số năm hoặc công nghệ không có trong CV gốc;
+      điểm cần phỏng vấn thêm bắt buộc gắn nhãn [NEED_VERIFY].
+
+  - id: hr_audit_loop
+    kind: review_loop
+    title: 3-Way HR Audit & Interview Kit
+    depends_on: [enrich_cv]
+    max_loops: 1
+    reviewer_role: hr_ta
+    author_role: presales
+    target_artifact: enriched_cv
+    extra_artifact: interview_kit
+    reviewer_receives_raw_evidence: true
+    trigger_loop_on_severities: [HALLUCINATION, MUST_FIX]
+
+  - id: hitl_approval
+    kind: hitl_gate
+    title: Side-by-Side CV Diff & Approve
+    depends_on: [hr_audit_loop]
+    auto_verify_diff_on_mention: true
+    requires_explicit_approval_for: [crm_write_back, mezon_notify, mello_sync]

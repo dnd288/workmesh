@@ -1,0 +1,238 @@
+package playbook
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"workmesh/internal/config"
+)
+
+const MaxAllowedLoops = 3
+
+var validStageKinds = map[string]bool{
+	"parallel":      true,
+	"sequential":    true,
+	"command_gate":  true,
+	"decision_gate": true,
+	"review_loop":   true,
+	"loop_group":    true,
+	"hitl_gate":     true,
+}
+
+func LoadFile(path string, rp config.RuntimeProfilesConfig) (Playbook, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return Playbook{}, fmt.Errorf("read playbook %s: %w", path, err)
+	}
+	var pb Playbook
+	if err := yaml.Unmarshal(raw, &pb); err != nil {
+		return Playbook{}, fmt.Errorf("parse playbook %s: %w", path, err)
+	}
+	if err := Validate(pb, rp); err != nil {
+		return Playbook{}, fmt.Errorf("validate playbook %s: %w", path, err)
+	}
+	return pb, nil
+}
+
+func LoadDir(dir string, rp config.RuntimeProfilesConfig) (map[string]Playbook, []Playbook, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read playbooks dir %s: %w", dir, err)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	byID := map[string]Playbook{}
+	list := []Playbook{}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(e.Name()))
+		if ext != ".yaml" && ext != ".yml" {
+			continue
+		}
+		pb, err := LoadFile(filepath.Join(dir, e.Name()), rp)
+		if err != nil {
+			return nil, nil, err
+		}
+		if _, dup := byID[pb.ID]; dup {
+			return nil, nil, fmt.Errorf("duplicate playbook id %q", pb.ID)
+		}
+		byID[pb.ID] = pb
+		list = append(list, pb)
+	}
+	return byID, list, nil
+}
+
+func Validate(pb Playbook, rp config.RuntimeProfilesConfig) error {
+	if strings.TrimSpace(pb.ID) == "" {
+		return fmt.Errorf("playbook id is required")
+	}
+	if strings.TrimSpace(pb.WorkspaceMode) == "" {
+		return fmt.Errorf("workspace_mode is required")
+	}
+	if pb.WorkspaceMode != "scratch_ro" && pb.WorkspaceMode != "git_worktree" {
+		return fmt.Errorf("invalid workspace_mode %q", pb.WorkspaceMode)
+	}
+	if len(pb.Roles) == 0 {
+		return fmt.Errorf("playbook %q: roles cannot be empty", pb.ID)
+	}
+	for roleID, r := range pb.Roles {
+		if r.Profile == "" {
+			return fmt.Errorf("role %q missing profile", roleID)
+		}
+		if _, ok := rp.Profiles[r.Profile]; !ok {
+			return fmt.Errorf("role %q references unknown profile %q", roleID, r.Profile)
+		}
+	}
+	if len(pb.Stages) == 0 {
+		return fmt.Errorf("playbook %q: stages cannot be empty", pb.ID)
+	}
+
+	seenIDs := map[string]bool{}
+	if err := validateStageList(pb, pb.Stages, rp, seenIDs); err != nil {
+		return err
+	}
+	if err := detectStageCycles(pb.Stages); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateStageList(pb Playbook, stages []Stage, rp config.RuntimeProfilesConfig, seenIDs map[string]bool) error {
+	topIDs := map[string]bool{}
+	for _, s := range stages {
+		if strings.TrimSpace(s.ID) == "" {
+			return fmt.Errorf("stage with empty id")
+		}
+		if seenIDs[s.ID] {
+			return fmt.Errorf("duplicate stage id %q", s.ID)
+		}
+		seenIDs[s.ID] = true
+		topIDs[s.ID] = true
+	}
+
+	for _, s := range stages {
+		if !validStageKinds[s.Kind] {
+			return fmt.Errorf("stage %q has invalid kind %q", s.ID, s.Kind)
+		}
+		for _, dep := range s.DependsOn {
+			if dep == s.ID {
+				return fmt.Errorf("stage %q cannot depend on itself", s.ID)
+			}
+			if !topIDs[dep] && !seenIDs[dep] {
+				return fmt.Errorf("stage %q depends_on unknown stage %q", s.ID, dep)
+			}
+		}
+
+		switch s.Kind {
+		case "parallel":
+			if len(s.Tasks) == 0 {
+				return fmt.Errorf("parallel stage %q needs tasks", s.ID)
+			}
+			for _, t := range s.Tasks {
+				if _, ok := pb.Roles[t.Role]; !ok {
+					return fmt.Errorf("parallel stage %q references unknown role %q", s.ID, t.Role)
+				}
+			}
+		case "sequential":
+			if _, ok := pb.Roles[s.Role]; !ok {
+				return fmt.Errorf("sequential stage %q references unknown role %q", s.ID, s.Role)
+			}
+		case "command_gate":
+			if strings.TrimSpace(s.Cmd) == "" {
+				return fmt.Errorf("command_gate %q missing cmd", s.ID)
+			}
+			// Guard: destructive/external push commands blocked inside YAML command gates
+			low := strings.ToLower(s.Cmd)
+			if strings.Contains(low, "git push --force") || strings.Contains(low, "git push -f") {
+				return fmt.Errorf("command_gate %q violates destructive guardrail", s.ID)
+			}
+		case "decision_gate":
+			if len(s.Questions) == 0 {
+				return fmt.Errorf("decision_gate %q requires >= 1 question", s.ID)
+			}
+			for _, q := range s.Questions {
+				switch q.Kind {
+				case "noul":
+				case "choice":
+					if len(q.Options) < 2 {
+						return fmt.Errorf("decision_gate %q choice question %q needs >= 2 options", s.ID, q.ID)
+					}
+				case "score":
+					if len(q.Scale) < 2 || len(q.Scale) > 10 {
+						return fmt.Errorf("decision_gate %q score question %q needs 2..10 scale entries", s.ID, q.ID)
+					}
+				default:
+					return fmt.Errorf("decision_gate %q question %q invalid kind %q", s.ID, q.ID, q.Kind)
+				}
+			}
+		case "review_loop":
+			if s.MaxLoops < 1 || s.MaxLoops > MaxAllowedLoops {
+				return fmt.Errorf("review_loop %q max_loops=%d must be between 1 and %d", s.ID, s.MaxLoops, MaxAllowedLoops)
+			}
+			if _, ok := pb.Roles[s.ReviewerRole]; !ok {
+				return fmt.Errorf("review_loop %q unknown reviewer_role %q", s.ID, s.ReviewerRole)
+			}
+			if _, ok := pb.Roles[s.AuthorRole]; !ok {
+				return fmt.Errorf("review_loop %q unknown author_role %q", s.ID, s.AuthorRole)
+			}
+		case "loop_group":
+			if s.MaxLoops < 1 || s.MaxLoops > MaxAllowedLoops {
+				return fmt.Errorf("loop_group %q max_loops=%d must be between 1 and %d", s.ID, s.MaxLoops, MaxAllowedLoops)
+			}
+			if len(s.Stages) == 0 {
+				return fmt.Errorf("loop_group %q stages cannot be empty", s.ID)
+			}
+			if err := validateStageList(pb, s.Stages, rp, seenIDs); err != nil {
+				return err
+			}
+			if err := detectStageCycles(s.Stages); err != nil {
+				return err
+			}
+		case "hitl_gate":
+			// Policy OK: explicit approval gate
+		}
+	}
+	return nil
+}
+
+func detectStageCycles(stages []Stage) error {
+	adj := map[string][]string{}
+	for _, s := range stages {
+		adj[s.ID] = s.DependsOn
+	}
+	const (
+		unvisited = 0
+		visiting  = 1
+		visited   = 2
+	)
+	state := map[string]int{}
+	var visit func(id string) error
+	visit = func(id string) error {
+		switch state[id] {
+		case visiting:
+			return fmt.Errorf("cycle detected in stage depends_on involving %q", id)
+		case visited:
+			return nil
+		}
+		state[id] = visiting
+		for _, dep := range adj[id] {
+			if err := visit(dep); err != nil {
+				return err
+			}
+		}
+		state[id] = visited
+		return nil
+	}
+	for _, s := range stages {
+		if err := visit(s.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}

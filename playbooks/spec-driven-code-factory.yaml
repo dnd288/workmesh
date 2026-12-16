@@ -1,0 +1,166 @@
+id: spec-driven-code-factory
+name: Spec-Driven Code & Game Factory (Worktree + Jev 3-Tier Loop)
+workspace_mode: git_worktree
+batch:
+  mode: sequential_children
+  intake_adapter: local_repo
+
+roles:
+  lore_researcher:
+    label: Domain & Web Researcher
+    mention: "@researcher"
+    profile: agy_flash
+  data_extractor:
+    label: Static Catalog Extractor
+    mention: "@extractor"
+    profile: omp_coder
+  game_designer:
+    label: Game Designer & OpenSpec Architect
+    mention: "@designer"
+    profile: agy_pro
+    can_write_artifacts: [openspec_design]
+  dotnet_dev:
+    label: Pure .NET TDD Engineer
+    mention: "@dev"
+    profile: muse_coder
+    can_write_artifacts: [tdd_report]
+  balance_qa:
+    label: Monte Carlo Balance QA
+    mention: "@qa"
+    profile: omp_coder
+    can_write_artifacts: [balance_report]
+
+stages:
+  - id: research
+    kind: sequential
+    title: Domain Lore & Web Research
+    when: "item.needs_research == true"
+    role: lore_researcher
+    prompt: |
+      Làm việc trong {{room.worktree_path}} (nhánh {{room.branch_name}}).
+      Tra cứu tư liệu và đối chiếu tài liệu nguồn [ev:...], xuất báo cáo vào docs/research/{{item.change_id}}.md.
+
+  - id: extract_data
+    kind: sequential
+    title: Extract Static Data Catalogs
+    depends_on: [research]
+    when: "item.needs_heavy_data_extract == true"
+    role: data_extractor
+    prompt: |
+      Bóc bảng hằng số tĩnh liên quan tới {{item.change_id}} từ tài liệu nguồn [ev:...]
+      vào data/*.json theo schema sạch, giữ nguyên thuật ngữ gốc, không hardcode trong source code.
+
+  - id: design_to_balance_loop
+    kind: loop_group
+    title: Design -> Implement -> Balance Outer Loop
+    depends_on: [extract_data]
+    max_loops: 3
+    stages:
+      - id: design_spec
+        kind: sequential
+        title: OpenSpec & Math Decision Design
+        role: game_designer
+        produces_artifact: openspec_design
+        prompt: |
+          Thiết kế bộ OpenSpec (proposal.md, specs/, design.md, tasks.md) trong openspec/changes/{{item.change_id}}/.
+          Tự chốt toàn bộ công thức/hằng số còn thiếu trong mục `### [DECISION LOG]` của design.md.
+          Feedback vòng trước (nếu có): {{loop.feedback}}.
+
+      - id: gate_openspec
+        kind: command_gate
+        title: Validate OpenSpec Gate
+        cmd: "if command -v openspec >/dev/null 2>&1; then openspec validate {{item.change_id}}; else workmesh step validate-openspec --change {{item.change_id}}; fi"
+        on_fail: retry_stage(design_spec)
+
+      - id: impl_inner_loop
+        kind: loop_group
+        title: TDD Implement <-> Unit Test Inner Loop
+        max_loops: 3
+        stages:
+          - id: implement_tdd
+            kind: sequential
+            title: Pure .NET TDD Implementation
+            role: dotnet_dev
+            prompt: |
+              Đọc openspec/changes/{{item.change_id}}/ và data/*.json.
+              Triển khai TDD sạch (deterministic, inject clock/rng, không hardcode hằng số cân bằng)
+              và chạy dotnet test đến khi xanh. Feedback: {{loop.feedback}}.
+
+          - id: gate_dotnet_test
+            kind: command_gate
+            title: Run dotnet test Gate
+            cmd: "dotnet test --nologo --verbosity minimal"
+            on_pass: break_inner_loop
+            on_fail: next
+
+          - id: triage_test_fail
+            kind: decision_gate
+            title: Jev Test Failure Triage
+            provider: jev
+            state_from: ["gate_dotnet_test.stderr", "gate_dotnet_test.stdout_tail", "git.diff_stat", "artifacts.openspec_design"]
+            questions:
+              - id: root_cause
+                kind: choice
+                prompt: "Nguyên nhân chính làm `dotnet test` thất bại?"
+                options:
+                  code_bug: "Lỗi compile C#, bug logic trong Domain hoặc test xUnit viết sai"
+                  spec_flaw: "Công thức hoặc yêu cầu trong design.md mâu thuẫn/thiếu định nghĩa"
+                  env_error: "Lỗi môi trường SDK, thiếu tool hoặc file lock"
+              - id: safe_auto_retry
+                kind: noul
+                prompt: "Lỗi này có rõ ràng để agent tự sửa không cần hỏi người dùng?"
+            routes:
+              - when: "root_cause == 'code_bug' && min_confidence >= 0.70 && safe_auto_retry >= 0.65"
+                goto: continue_inner_loop(implement_tdd)
+              - when: "root_cause == 'spec_flaw' && min_confidence >= 0.70"
+                goto: continue_outer_loop(design_spec)
+              - default: escalate_hitl
+
+      - id: balance_sim
+        kind: sequential
+        title: Monte Carlo Balance Simulation
+        when: "item.needs_balance_sim == true"
+        role: balance_qa
+        produces_artifact: balance_report
+        output_schema: balance_report
+        prompt: |
+          Cập nhật và chạy `dotnet run --project tests/TDAH.BalanceSim`,
+          xuất báo cáo docs/reports/{{item.change_id}}.md và docs/reports/{{item.change_id}}.kpi.json.
+
+      - id: gate_balance_kpi
+        kind: command_gate
+        title: Balance KPI Assert Gate
+        when: "item.needs_balance_sim == true"
+        cmd: "workmesh step assert-json --file docs/reports/{{item.change_id}}.kpi.json --expr 'win_rate_min >= 0.38 && win_rate_max <= 0.62 && overflow == false'"
+        on_fail: continue_outer_loop(design_spec)
+
+  - id: pre_merge_confidence
+    kind: decision_gate
+    title: Jev Pre-Merge Canon Gate
+    depends_on: [design_to_balance_loop]
+    provider: jev
+    state_from: ["artifacts.openspec_design", "git.diff_summary", "evidence.repo_canon"]
+    questions:
+      - id: matches_canon
+        kind: noul
+        prompt: "Các công thức và hằng số có nhất quán với tài liệu canon gốc không?"
+      - id: hardcoded_constants
+        kind: noul
+        prompt: "Có dấu hiệu hardcode hằng số cân bằng trong C# thay vì đọc từ data/*.json không?"
+    routes:
+      - when: "matches_canon >= 0.85 && hardcoded_constants <= 0.20"
+        goto: archive_and_merge
+      - default: hitl_approval
+
+  - id: archive_and_merge
+    kind: command_gate
+    title: Archive OpenSpec & Merge Main
+    depends_on: [pre_merge_confidence]
+    cmd: "if command -v openspec >/dev/null 2>&1; then openspec archive {{item.change_id}} --yes; fi && workmesh step merge-worktree --change {{item.change_id}} && dotnet test {{room.repo_path}} --nologo --verbosity minimal"
+
+  - id: hitl_approval
+    kind: hitl_gate
+    title: Escalated HITL Code Review
+    depends_on: [pre_merge_confidence]
+    auto_verify_diff_on_mention: true
+    requires_explicit_approval_for: [local_merge, github_comment]

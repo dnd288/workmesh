@@ -1,0 +1,510 @@
+export type ActorKind = "human" | "agent" | "system";
+
+export type RoomStatus =
+  | "INTAKE"
+  | "RUNNING"
+  | "WAITING_HITL"
+  | "APPROVED"
+  | "MERGED"
+  | "FAILED"
+  | string;
+
+export type WorkspaceMode = "scratch_ro" | "git_worktree" | string;
+
+export type RunStatus =
+  | "RUNNING"
+  | "WAITING_HITL"
+  | "FINISHING_EARLY"
+  | "INTERRUPTED"
+  | "COMPLETED"
+  | "FAILED"
+  | "CANCELLED"
+  | string;
+
+export type StageStatus =
+  | "PENDING"
+  | "RUNNING"
+  | "SUCCEEDED"
+  | "FAILED"
+  | "SKIPPED"
+  | "EARLY_FINISHED"
+  | string;
+
+export type AttemptStatus =
+  | "RUNNING"
+  | "SUCCEEDED"
+  | "FAILED"
+  | "TIMED_OUT"
+  | "CANCELLED"
+  | string;
+
+export type FindingSeverity =
+  | "HALLUCINATION"
+  | "MUST_FIX"
+  | "RISK"
+  | "JUDGMENT_CALL"
+  | string;
+
+export type FindingStatus =
+  | "OPEN"
+  | "FIXED"
+  | "REJECTED_WITH_REASON"
+  | "NEEDS_HITL"
+  | "RESOLVED_BY_HITL"
+  | string;
+
+export type HumanVerdict = "ACCEPTED" | "DISMISSED" | "OVERRIDDEN" | string;
+
+export interface Actor {
+  id: string;
+  kind: ActorKind;
+  slug: string;
+  displayName: string;
+  runtimeProfileId?: string;
+  createdAt: string;
+}
+
+export interface Room {
+  id: string;
+  parentRoomId?: string;
+  batchOrder: number;
+  playbookId: string;
+  title: string;
+  status: RoomStatus;
+  workspaceMode: WorkspaceMode;
+  repoPath?: string;
+  baseBranch?: string;
+  branchName?: string;
+  worktreePath?: string;
+  isolatedGitMeta: boolean;
+  externalRefType?: string;
+  externalRefId?: string;
+  mezonChannelId?: string;
+  meworkJobId?: string;
+  contextMeta: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EvidenceItem {
+  id: string;
+  roomId: string;
+  evKey: string;
+  sourceKind: string;
+  title: string;
+  sourceUrl?: string;
+  contentText: string;
+  sha256: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface ResumeCursor {
+  stage_id: string;
+  outer_loop: number;
+  inner_loop: number;
+  completed_nodes: string[];
+  last_feedback?: string;
+  paused_at_hitl_id?: string;
+  active_child_room?: string;
+}
+
+export interface Run {
+  id: string;
+  roomId: string;
+  triggerKind: string;
+  triggerPrompt?: string;
+  status: RunStatus;
+  currentStageId?: string;
+  resumeCursor: ResumeCursor;
+  startedAt: string;
+  finishedAt?: string;
+}
+
+export interface StageExecution {
+  id: string;
+  runId: string;
+  roomId: string;
+  stageId: string;
+  stageKind: string;
+  outerLoopIndex: number;
+  innerLoopIndex: number;
+  roleId?: string;
+  actorId?: string;
+  status: StageStatus;
+  gateVerdictJson?: string;
+  citations: string[];
+  missingCites: string[];
+  startedAt: string;
+  finishedAt?: string;
+}
+
+export interface ExecutionAttempt {
+  id: string;
+  stageExecId: string;
+  runId: string;
+  roomId: string;
+  attemptNumber: number;
+  profileId: string;
+  executorType: string;
+  modelName?: string;
+  workerId: string;
+  fallbackReason?: string;
+  exitCode?: number | null;
+  status: AttemptStatus;
+  rawOutputText?: string;
+  structuredJson?: string;
+  durationMs: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  errorMessage?: string;
+  startedAt: string;
+  finishedAt?: string;
+}
+
+export interface DecisionGateLog {
+  id: string;
+  stageExecId: string;
+  roomId: string;
+  provider: string;
+  stateHash: string;
+  stateTokensEst: number;
+  longContextUsed: boolean;
+  questionsJson: string;
+  answersJson: string;
+  chosenRoute: string;
+  minConfidence: number;
+  latencyMs: number;
+  inputTokens: number;
+  costUsd: number;
+  createdAt: string;
+}
+
+export interface RoomMessage {
+  id: number;
+  roomId: string;
+  runId?: string;
+  stageExecId?: string;
+  actorId: string;
+  actorSlug?: string;
+  actorName?: string;
+  actorKind?: ActorKind;
+  authorBadge?: string;
+  summaryMd: string;
+  mentions: string[];
+  createdVia: string;
+  createdAt: string;
+}
+
+export interface Artifact {
+  id: string;
+  roomId: string;
+  runId: string;
+  artifactKey: string;
+  version: number;
+  title: string;
+  format: string;
+  contentMd: string;
+  baseEvKey?: string;
+  gitSha?: string;
+  producedByActor: string;
+  changeNote?: string;
+  createdAt: string;
+}
+
+export interface DebateFinding {
+  id: string;
+  roomId: string;
+  runId: string;
+  artifactKey: string;
+  artifactVersion: number;
+  raisedByRole: string;
+  raisedByModel?: string;
+  targetRole: string;
+  targetModel?: string;
+  severity: FindingSeverity;
+  title: string;
+  critiqueMd: string;
+  evidenceKeys: string[];
+  optionALabel?: string;
+  optionBLabel?: string;
+  status: FindingStatus;
+  humanVerdict?: HumanVerdict;
+  resolutionNote?: string;
+  resolvedInVer?: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface HitlDecision {
+  id: number;
+  roomId: string;
+  decisionKind: string;
+  findingId?: string;
+  chosenOption?: string;
+  note?: string;
+  syncResultJson?: string;
+  createdAt: string;
+}
+
+export interface Worker {
+  id: string;
+  displayName: string;
+  endpointUrl?: string;
+  capabilities: string[];
+  status: string;
+  lastHeartbeatAt: string;
+}
+
+export interface ModelROIRow {
+  reviewerModel: string;
+  authorModel: string;
+  totalFindings: number;
+  acceptedCriticalCount: number;
+  frictionRejectedCount: number;
+  frictionRate: number;
+  reviewerCostUsd: number;
+  acceptedCriticalPerUsd: number;
+}
+
+export interface RoomDetail {
+  room: Room;
+  childRooms: Room[];
+  actors: Actor[];
+  evidence: EvidenceItem[];
+  runs: Run[];
+  executions: StageExecution[];
+  attempts: ExecutionAttempt[];
+  decisionGateLogs: DecisionGateLog[];
+  messages: RoomMessage[];
+  artifacts: Artifact[];
+  debateFindings: DebateFinding[];
+  hitlDecisions: HitlDecision[];
+}
+
+export interface ToolCheck {
+  name: string;
+  required: boolean;
+  available: boolean;
+  path?: string;
+  note?: string;
+}
+
+export interface HealthReport {
+  status: string;
+  tools: ToolCheck[];
+  envFlags: Record<string, boolean>;
+  tailscaleIp?: string;
+  dbWritable: boolean;
+  profilesLoaded: number;
+}
+
+export interface EvaluatorConfig {
+  baseUrl: string;
+  model: string;
+  apiKeyEnv: string;
+  timeoutMs: number;
+  maxStateTokens: number;
+  maxQuestionTokens: number;
+  allowLongContext262k: boolean;
+  fallbackProfile: string;
+}
+
+export interface PermissionPreset {
+  read: string;
+  writeWorktree: string;
+  externalWrite: string;
+  destructive: string;
+}
+
+export interface ProfileConfig {
+  executor: string;
+  provider?: string;
+  baseUrl?: string;
+  apiKeyEnv?: string;
+  model?: string;
+  binary?: string;
+  unsetEnv?: string[];
+  permissions: string;
+  timeoutSec: number;
+  maxTime?: string;
+  retryOnSignals?: string[];
+  fallback?: string[];
+  skills?: string[];
+}
+
+export interface RuntimeProfilesResponse {
+  evaluators: Record<string, EvaluatorConfig>;
+  permissionPresets: Record<string, PermissionPreset>;
+  profiles: Record<string, ProfileConfig>;
+}
+
+export interface PlaybookBatchConfig {
+  mode: string;
+  intakeAdapter: string;
+}
+
+export interface PlaybookRole {
+  label: string;
+  mention: string;
+  profile: string;
+  canWriteArtifacts?: string[];
+}
+
+export interface ParallelTask {
+  role: string;
+  producesArtifact?: string;
+  outputSchema?: string;
+  prompt: string;
+}
+
+export interface DecisionQuestion {
+  id: string;
+  kind: string;
+  prompt: string;
+  options?: Record<string, string>;
+  scale?: string[];
+}
+
+export interface DecisionRoute {
+  when?: string;
+  goto?: string;
+  default?: string;
+}
+
+export interface PlaybookStage {
+  id: string;
+  kind:
+    | "parallel"
+    | "sequential"
+    | "command_gate"
+    | "decision_gate"
+    | "review_loop"
+    | "loop_group"
+    | "hitl_gate"
+    | string;
+  title?: string;
+  dependsOn?: string[];
+  when?: string;
+  tasks?: ParallelTask[];
+  role?: string;
+  producesArtifact?: string;
+  outputSchema?: string;
+  prompt?: string;
+  cmd?: string;
+  onPass?: string;
+  onFail?: string;
+  timeoutSec?: number;
+  provider?: string;
+  stateFrom?: string[];
+  allowLongContext?: boolean;
+  questions?: DecisionQuestion[];
+  routes?: DecisionRoute[];
+  maxLoops?: number;
+  reviewerRole?: string;
+  authorRole?: string;
+  targetArtifact?: string;
+  extraArtifact?: string;
+  reviewerReceivesRawEvidence?: boolean;
+  triggerLoopOnSeverities?: string[];
+  stages?: PlaybookStage[];
+  autoVerifyDiffOnMention?: boolean;
+  requiresExplicitApprovalFor?: string[];
+}
+
+export interface Playbook {
+  id: string;
+  name: string;
+  workspaceMode: string;
+  evidenceProfile?: string;
+  batch?: PlaybookBatchConfig;
+  roles: Record<string, PlaybookRole>;
+  stages: PlaybookStage[];
+}
+
+export interface CrmDeal {
+  id: string;
+  title: string;
+  kind: string;
+  clientName: string;
+  stage: string;
+  valueUsd: number;
+  currency: string;
+  mezonChannelId: string;
+  summary: string;
+}
+
+export interface DiffRow {
+  type: string;
+  leftLine: number | null;
+  rightLine: number | null;
+  leftText: string;
+  rightText: string;
+}
+
+export interface DiffResponse {
+  oldLabel: string;
+  newLabel: string;
+  oldText: string;
+  newText: string;
+  unifiedPatch: string;
+  addedLines: number;
+  removedLines: number;
+  rows: DiffRow[];
+}
+
+export interface BatchIntakeItem {
+  changeId: string;
+  title: string;
+  summary?: string;
+  needsResearch?: boolean;
+  needsHeavyDataExtract?: boolean;
+  needsBalanceSim?: boolean;
+}
+
+export interface CreateRoomPayload {
+  playbookId: string;
+  title: string;
+  externalRefType: string;
+  externalRefId?: string;
+  repoPath?: string;
+  baseBranch?: string;
+  mezonChannelId?: string;
+  prompt?: string;
+  docPaths?: string[];
+  batchItems?: BatchIntakeItem[];
+  autoStart?: boolean;
+}
+
+export interface CreateRoomResponse {
+  room: Room;
+  childRooms?: Room[];
+  run?: Run;
+}
+
+export type SSEEventName =
+  | "run.started"
+  | "stage.started"
+  | "stage.finished"
+  | "attempt.started"
+  | "attempt.fallback"
+  | "agent.delta"
+  | "gate.evaluated"
+  | "message.created"
+  | "artifact.created"
+  | "debate.updated"
+  | "run.waiting_hitl"
+  | "run.failed"
+  | "run.completed";
+
+export interface StreamingDeltaEntry {
+  key: string;
+  stageExecId?: string;
+  attemptId?: string;
+  actorSlug: string;
+  profileId?: string;
+  modelName?: string;
+  text: string;
+  updatedAt: number;
+}

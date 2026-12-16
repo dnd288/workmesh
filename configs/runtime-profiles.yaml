@@ -1,0 +1,103 @@
+# Workmesh Runtime Profiles & Evaluators
+# Tách vai trò nghiệp vụ khỏi cấu hình CLI harness / API cụ thể.
+
+evaluators:
+  jev:
+    base_url: "https://api.typesafe.ai/v1"
+    model: "jev-latest"
+    api_key_env: "TYPESAFE_JEV_API_KEY"
+    timeout_ms: 8000
+    max_state_tokens: 64000
+    max_question_tokens: 32000
+    allow_long_context_262k: false
+    fallback_profile: "deepseek_flash"
+
+permission_presets:
+  read_only_scratch:
+    read: auto
+    write_worktree: deny
+    external_write: deny
+    destructive: deny
+  worktree_coder:
+    read: auto
+    write_worktree: auto
+    external_write: confirm     # Ghi CRM/GitHub/Merge main chờ Approve
+    destructive: deny           # Cấm push --force, đọc .env ngoài, sửa tay openspec/specs
+
+profiles:
+  deepseek_flash:
+    executor: api
+    provider: openai_compatible
+    base_url: "https://api.deepseek.com/v1"
+    api_key_env: "DEEPSEEK_API_KEY"
+    model: "deepseek-chat"
+    permissions: read_only_scratch
+    timeout_sec: 300
+    skills: [citation-discipline]
+
+  agy_pro:
+    executor: agy
+    binary: "/home/mrdnd/.local/bin/agy"
+    model: "gemini-pro"
+    permissions: worktree_coder
+    timeout_sec: 900
+    skills: [citation-discipline]
+
+  agy_flash:
+    executor: agy
+    binary: "/home/mrdnd/.local/bin/agy"
+    model: "gemini-flash"
+    permissions: read_only_scratch
+    timeout_sec: 300
+    skills: [citation-discipline]
+
+  claude_reviewer:
+    executor: claude
+    binary: "/home/mrdnd/.local/state/omarchy/agent-accounts/bin/claude"
+    model: "sonnet"
+    permissions: read_only_scratch
+    timeout_sec: 600
+    retry_on_signals: ["429", "rate limit", "rate_limit", "quota", "too many requests", "timeout"]
+    fallback: [codex_reviewer, deepseek_flash]
+    skills: [adversarial-reviewer, citation-discipline]
+
+  codex_reviewer:
+    executor: codex
+    binary: "/home/mrdnd/.local/state/omarchy/agent-accounts/bin/codex"
+    permissions: read_only_scratch
+    timeout_sec: 600
+    fallback: [deepseek_flash]
+    skills: [adversarial-reviewer, citation-discipline]
+
+  muse_coder:
+    executor: muse
+    binary: "/home/mrdnd/.local/share/mise/shims/muse"
+    unset_env: ["META_API_KEY"]   # Bắt buộc: ép chạy subscription quota, không đốt pay-as-you-go
+    permissions: worktree_coder
+    timeout_sec: 1200
+    retry_on_signals: ["429", "rate limit", "rate_limit", "quota", "too many requests", "5-hour", "weekly limit", "timeout"]
+    fallback: [omp_coder]
+    skills: [openspec-tdd-worker]
+
+  omp_coder:
+    executor: omp
+    binary: "/home/mrdnd/.local/share/mise/shims/omp"
+    max_time: "25m"
+    permissions: worktree_coder
+    timeout_sec: 1500
+    skills: [openspec-tdd-worker]
+
+  opencode_matcher:
+    executor: opencode
+    binary: "/usr/bin/opencode"
+    permissions: read_only_scratch
+    timeout_sec: 600
+    fallback: [pi_fast, deepseek_flash]
+    skills: [citation-discipline]
+
+  pi_fast:
+    executor: pi
+    binary: "/usr/bin/pi"
+    permissions: read_only_scratch
+    timeout_sec: 480
+    skills: [citation-discipline]

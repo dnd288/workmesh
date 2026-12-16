@@ -1,0 +1,17 @@
+# Runtime data, local DB, worktrees & bare clones
+data/
+.worktrees/
+.workmesh/
+*.db
+*.db-wal
+*.db-shm
+*.log
+.env
+
+# Binaries
+/workmesh
+workmesh.exe
+
+# Frontend
+web/node_modules/
+web/dist/
