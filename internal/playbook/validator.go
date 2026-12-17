@@ -68,6 +68,80 @@ func LoadDir(dir string, rp config.RuntimeProfilesConfig) (map[string]Playbook, 
 	return byID, list, nil
 }
 
+// FindPlaybookPath locates the YAML file inside dir whose parsed ID equals playbookID.
+func FindPlaybookPath(dir, playbookID string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", fmt.Errorf("read playbooks dir %s: %w", dir, err)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(e.Name()))
+		if ext != ".yaml" && ext != ".yml" {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		raw, rerr := os.ReadFile(p)
+		if rerr != nil {
+			continue
+		}
+		var hdr struct {
+			ID string `yaml:"id"`
+		}
+		if yaml.Unmarshal(raw, &hdr) == nil && strings.TrimSpace(hdr.ID) == playbookID {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("playbook %q not found in %s", playbookID, dir)
+}
+
+// SaveFile validates pb against rp and writes it atomically to path.
+func SaveFile(path string, pb Playbook, rp config.RuntimeProfilesConfig) error {
+	if err := Validate(pb, rp); err != nil {
+		return err
+	}
+	out, err := yaml.Marshal(&pb)
+	if err != nil {
+		return fmt.Errorf("marshal playbook %s: %w", pb.ID, err)
+	}
+	dir := filepath.Dir(path)
+	if dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("mkdir playbooks dir: %w", err)
+		}
+	}
+	tmp, err := os.CreateTemp(dir, ".playbook-*.yaml")
+	if err != nil {
+		return fmt.Errorf("create temp playbook: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(out); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return fmt.Errorf("rename playbook: %w", err)
+	}
+	cleanup = false
+	return nil
+}
+
 func Validate(pb Playbook, rp config.RuntimeProfilesConfig) error {
 	if strings.TrimSpace(pb.ID) == "" {
 		return fmt.Errorf("playbook id is required")

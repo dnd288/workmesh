@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"os"
 	"path"
 	"path/filepath"
 	"sort"
@@ -24,6 +25,7 @@ import (
 	"workmesh/internal/domain"
 	"workmesh/internal/executor"
 	"workmesh/internal/export"
+	"workmesh/internal/gate"
 	"workmesh/internal/playbook"
 	"workmesh/internal/runtime"
 	"workmesh/internal/store"
@@ -39,6 +41,7 @@ type Deps struct {
 	Engine         *runtime.Engine
 	BatchRunner    *runtime.BatchRunner
 	MentionPlanner *runtime.MentionPlanner
+	Chain          *executor.FallbackChain
 	Hub            *SSEHub
 	WorkerHub      *worker.RemoteWorkerHub
 	Playbooks      map[string]playbook.Playbook
@@ -56,11 +59,13 @@ type Deps struct {
 
 // Server serves Workmesh REST APIs, SSE streams, worker poll/result routes, and the embedded React SPA.
 type Server struct {
+	cfgMu          sync.RWMutex
 	cfg            *config.Config
 	store          *store.Store
 	engine         *runtime.Engine
 	batchRunner    *runtime.BatchRunner
 	mentionPlanner *runtime.MentionPlanner
+	chain          *executor.FallbackChain
 	hub            *SSEHub
 	workerHub      *worker.RemoteWorkerHub
 	playbooks      map[string]playbook.Playbook
@@ -168,6 +173,7 @@ func NewServer(deps Deps) *Server {
 		engine:         deps.Engine,
 		batchRunner:    batchRunner,
 		mentionPlanner: mentionPlanner,
+		chain:          deps.Chain,
 		hub:            hub,
 		workerHub:      deps.WorkerHub,
 		playbooks:      pbs,
@@ -189,7 +195,9 @@ func NewServer(deps Deps) *Server {
 	if s.engine != nil {
 		s.engine.SetEventCallback(s.hub.Publish)
 		s.engine.SetWaitingHITLCallback(func(ctx context.Context, room domain.Room, summary string) {
-			if s.mework == nil || !s.mework.IsConfigured() {
+			cfg := s.snapshotConfig()
+			_, _, _, _, meworkAdp, _ := s.snapshotAdapters()
+			if meworkAdp == nil || !meworkAdp.IsConfigured() {
 				return
 			}
 			pending := 0
@@ -200,15 +208,15 @@ func NewServer(deps Deps) *Server {
 					}
 				}
 			}
-			host := s.cfg.Bind
+			host := cfg.Bind
 			if host == "" {
 				host = "127.0.0.1"
 			}
-			if s.cfg.Tailscale && s.cfg.TailscaleIP != "" {
-				host = s.cfg.TailscaleIP
+			if cfg.Tailscale && cfg.TailscaleIP != "" {
+				host = cfg.TailscaleIP
 			}
-			uiURL := fmt.Sprintf("http://%s:%d/?room=%s", host, s.cfg.Port, room.ID)
-			_ = s.mework.SendHITLWebhook(ctx, room, uiURL, pending, summary)
+			uiURL := fmt.Sprintf("http://%s:%d/?room=%s", host, cfg.Port, room.ID)
+			_ = meworkAdp.SendHITLWebhook(ctx, room, uiURL, pending, summary)
 		})
 	}
 
@@ -219,10 +227,15 @@ func NewServer(deps Deps) *Server {
 func (s *Server) registerRoutes() {
 	m := s.mux
 
-	// System & Metadata
+	// System, Settings & Metadata
 	m.HandleFunc("GET /api/health", s.handleHealth)
 	m.HandleFunc("GET /api/runtime-profiles", s.handleRuntimeProfiles)
 	m.HandleFunc("GET /api/playbooks", s.handlePlaybooks)
+	m.HandleFunc("GET /api/settings", s.handleGetSettings)
+	m.HandleFunc("PUT /api/settings/secrets", s.handleSaveSecrets)
+	m.HandleFunc("PUT /api/settings/profiles", s.handleSaveProfiles)
+	m.HandleFunc("PUT /api/settings/playbooks/{id}/roles", s.handleUpdatePlaybookRoles)
+	m.HandleFunc("POST /api/settings/test", s.handleTestSetting)
 	m.HandleFunc("GET /api/crm/deals", s.handleCrmDeals)
 
 	// Rooms & Runs
@@ -302,16 +315,122 @@ func (s *Server) ListenAddrs() []string {
 	return out
 }
 
+func (s *Server) snapshotConfig() *config.Config {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return s.cfg
+}
+
+func (s *Server) getPlaybook(id string) (playbook.Playbook, bool) {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	pb, ok := s.playbooks[id]
+	return pb, ok
+}
+
+func (s *Server) snapshotPlaybooks() (map[string]playbook.Playbook, []playbook.Playbook) {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	m := make(map[string]playbook.Playbook, len(s.playbooks))
+	for k, v := range s.playbooks {
+		m[k] = v
+	}
+	list := make([]playbook.Playbook, len(s.playbookList))
+	copy(list, s.playbookList)
+	return m, list
+}
+
+func (s *Server) snapshotAdapters() (
+	*adapter.LocalRepoAdapter,
+	*adapter.GitHubAdapter,
+	*adapter.NccCrmAdapter,
+	*adapter.CvPoolAdapter,
+	*adapter.MeworkAdapter,
+	*adapter.MelloSyncAdapter,
+) {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return s.localRepo, s.github, s.crm, s.cvPool, s.mework, s.mello
+}
+
+// ReloadRuntime refreshes env vars, adapters, FallbackChain, and Engine evaluators/playbooks atomically.
+func (s *Server) ReloadRuntime(updatedRP *config.RuntimeProfilesConfig, updatedPB *playbook.Playbook) error {
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+
+	var cfgCopy config.Config
+	if s.cfg != nil {
+		cfgCopy = *s.cfg
+	}
+	cfgCopy.RefreshFromEnv()
+	if updatedRP != nil {
+		cfgCopy.RuntimeProfiles = *updatedRP
+	} else if cfgCopy.ProfilesPath != "" {
+		if _, err := os.Stat(cfgCopy.ProfilesPath); err == nil {
+			rp, err := config.LoadRuntimeProfiles(cfgCopy.ProfilesPath, cfgCopy.SkillsDir)
+			if err != nil {
+				return err
+			}
+			cfgCopy.RuntimeProfiles = rp
+		}
+	}
+
+	nextPBs := make(map[string]playbook.Playbook, len(s.playbooks))
+	for k, v := range s.playbooks {
+		nextPBs[k] = v
+	}
+	if cfgCopy.PlaybooksDir != "" {
+		if _, err := os.Stat(cfgCopy.PlaybooksDir); err == nil {
+			loaded, _, err := playbook.LoadDir(cfgCopy.PlaybooksDir, cfgCopy.RuntimeProfiles)
+			if err == nil {
+				nextPBs = loaded
+			}
+		}
+	}
+	if updatedPB != nil {
+		nextPBs[updatedPB.ID] = *updatedPB
+	}
+
+	ids := make([]string, 0, len(nextPBs))
+	for id := range nextPBs {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	nextList := make([]playbook.Playbook, 0, len(ids))
+	for _, id := range ids {
+		nextList = append(nextList, nextPBs[id])
+	}
+
+	s.cfg = &cfgCopy
+	s.playbooks = nextPBs
+	s.playbookList = nextList
+	s.github = adapter.NewGitHubAdapterFromConfig(&cfgCopy)
+	s.crm = adapter.NewNccCrmAdapterFromConfig(&cfgCopy)
+	s.cvPool = adapter.NewCvPoolAdapterFromConfig(&cfgCopy, s.normalizer)
+	s.mework = adapter.NewMeworkAdapterFromConfig(&cfgCopy)
+	s.mello = adapter.NewMelloSyncAdapterFromConfig(&cfgCopy)
+
+	if s.chain != nil {
+		s.chain.UpdateConfig(&cfgCopy)
+	}
+	if s.engine != nil {
+		primaryEval, fallbackEval := gate.BuildEvaluators(&cfgCopy)
+		s.engine.UpdateRuntime(&cfgCopy, nextPBs, primaryEval, fallbackEval)
+	}
+	return nil
+}
+
 // ResolveBindAddresses returns the explicit host:port addresses that Start will bind.
 // It never permits wildcard 0.0.0.0/:: and deduplicates addresses in --tailscale mode.
 func (s *Server) ResolveBindAddresses() ([]string, error) {
-	port := s.cfg.Port
+	cfg := s.snapshotConfig()
+	port := cfg.Port
 	if port < 0 {
 		return nil, fmt.Errorf("invalid port %d", port)
 	}
 	portStr := strconv.Itoa(port)
 
-	bind := strings.TrimSpace(s.cfg.Bind)
+	bind := strings.TrimSpace(cfg.Bind)
 	if bind == "" {
 		bind = "127.0.0.1"
 	}
@@ -319,7 +438,7 @@ func (s *Server) ResolveBindAddresses() ([]string, error) {
 		return nil, fmt.Errorf("wildcard bind %q is forbidden; bind explicitly or use --tailscale", bind)
 	}
 
-	if !s.cfg.Tailscale {
+	if !cfg.Tailscale {
 		return []string{net.JoinHostPort(bind, portStr)}, nil
 	}
 
@@ -346,7 +465,7 @@ func (s *Server) ResolveBindAddresses() ([]string, error) {
 	if err := addHost(bind); err != nil {
 		return nil, err
 	}
-	tsIP := strings.TrimSpace(s.cfg.TailscaleIP)
+	tsIP := strings.TrimSpace(cfg.TailscaleIP)
 	if tsIP == "" {
 		tsIP = config.DetectTailscaleIP()
 	}

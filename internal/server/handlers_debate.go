@@ -489,7 +489,7 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var mentionedRoles []string
-	if pb, ok := s.playbooks[room.PlaybookID]; ok {
+	if pb, ok := s.getPlaybook(room.PlaybookID); ok {
 		mentionedRoles = runtime.ParseMentions(pb, text)
 	}
 
@@ -728,6 +728,7 @@ func (s *Server) executeApprovalAndSync(
 	results := make([]adapter.ActionResult, 0, len(actions))
 	merged := false
 
+	localAdp, ghAdp, crmAdp, _, meworkAdp, melloAdp := s.snapshotAdapters()
 	for _, rawAct := range actions {
 		act := strings.ToLower(strings.TrimSpace(rawAct))
 		if act == "" {
@@ -739,7 +740,7 @@ func (s *Server) executeApprovalAndSync(
 			if s.engine != nil && strings.TrimSpace(room.WorktreePath) != "" {
 				_, _ = s.engine.FinishWorktreeAttempt(ctx, room.WorktreePath, fmt.Sprintf("workmesh: approve room %s", room.ID))
 			}
-			res, aerr := s.localRepo.ExecuteAction(ctx, s.store, adapter.ActionRequest{
+			res, aerr := localAdp.ExecuteAction(ctx, s.store, adapter.ActionRequest{
 				Room:            room,
 				ActionKind:      "local_merge",
 				SummaryMD:       summaryMD,
@@ -771,7 +772,7 @@ func (s *Server) executeApprovalAndSync(
 			}
 
 		case "github_comment", "github_close":
-			res, _ := s.github.ExecuteAction(ctx, s.store, adapter.ActionRequest{
+			res, _ := ghAdp.ExecuteAction(ctx, s.store, adapter.ActionRequest{
 				Room:            room,
 				ActionKind:      act,
 				SummaryMD:       summaryMD,
@@ -780,7 +781,7 @@ func (s *Server) executeApprovalAndSync(
 			results = append(results, res)
 
 		case "crm_write_back":
-			res, _ := s.crm.ExecuteAction(ctx, s.store, adapter.ActionRequest{
+			res, _ := crmAdp.ExecuteAction(ctx, s.store, adapter.ActionRequest{
 				Room:               room,
 				ActionKind:         "crm_write_back",
 				Title:              room.Title,
@@ -792,7 +793,7 @@ func (s *Server) executeApprovalAndSync(
 			results = append(results, res)
 
 		case "mework_notify", "mezon_notify":
-			if s.mework == nil || !s.mework.IsConfigured() {
+			if meworkAdp == nil || !meworkAdp.IsConfigured() {
 				results = append(results, adapter.ActionResult{
 					Adapter:    "mework",
 					ActionKind: act,
@@ -801,7 +802,7 @@ func (s *Server) executeApprovalAndSync(
 				})
 				continue
 			}
-			res, _ := s.mework.ExecuteAction(ctx, s.store, adapter.ActionRequest{
+			res, _ := meworkAdp.ExecuteAction(ctx, s.store, adapter.ActionRequest{
 				Room:            room,
 				ActionKind:      "mezon_notify",
 				SummaryMD:       summaryMD,
@@ -811,7 +812,7 @@ func (s *Server) executeApprovalAndSync(
 			results = append(results, res)
 
 		case "mello_sync":
-			if s.mello == nil || (s.mello.MelloBin == "" && s.mello.BaseURL == "") {
+			if melloAdp == nil || (melloAdp.MelloBin == "" && melloAdp.BaseURL == "") {
 				results = append(results, adapter.ActionResult{
 					Adapter:    "mello_sync",
 					ActionKind: "mello_sync",
@@ -820,7 +821,7 @@ func (s *Server) executeApprovalAndSync(
 				})
 				continue
 			}
-			res, _ := s.mello.ExecuteAction(ctx, s.store, adapter.ActionRequest{
+			res, _ := melloAdp.ExecuteAction(ctx, s.store, adapter.ActionRequest{
 				Room:            room,
 				ActionKind:      "mello_sync",
 				Title:           room.Title,

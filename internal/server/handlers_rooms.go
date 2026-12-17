@@ -92,12 +92,14 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			_ = tx.Rollback()
 		}
 	}
-	report := s.cfg.BuildHealthReport(dbWritable)
+	cfg := s.snapshotConfig()
+	report := cfg.BuildHealthReport(dbWritable)
 	writeJSON(w, http.StatusOK, report)
 }
 
 func (s *Server) handleRuntimeProfiles(w http.ResponseWriter, _ *http.Request) {
-	rp := s.cfg.RuntimeProfiles
+	cfg := s.snapshotConfig()
+	rp := cfg.RuntimeProfiles
 	if rp.Evaluators == nil {
 		rp.Evaluators = map[string]config.EvaluatorConfig{}
 	}
@@ -111,7 +113,7 @@ func (s *Server) handleRuntimeProfiles(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handlePlaybooks(w http.ResponseWriter, _ *http.Request) {
-	list := s.playbookList
+	_, list := s.snapshotPlaybooks()
 	if list == nil {
 		list = []playbook.Playbook{}
 	}
@@ -119,7 +121,8 @@ func (s *Server) handlePlaybooks(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleCrmDeals(w http.ResponseWriter, r *http.Request) {
-	deals, err := s.crm.ListDeals(r.Context())
+	_, _, crmAdp, _, _, _ := s.snapshotAdapters()
+	deals, err := crmAdp.ListDeals(r.Context())
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -142,8 +145,8 @@ func (s *Server) handleCrmDeals(w http.ResponseWriter, r *http.Request) {
 				channelID = strings.TrimSpace(v)
 			}
 		}
-		if channelID == "" && s.crm.MockMode {
-			if bundle, berr := s.crm.GetDealBundle(r.Context(), d.ID); berr == nil && len(bundle.MezonTargets) > 0 {
+		if channelID == "" && crmAdp.MockMode {
+			if bundle, berr := crmAdp.GetDealBundle(r.Context(), d.ID); berr == nil && len(bundle.MezonTargets) > 0 {
 				channelID = bundle.MezonTargets[0].ChannelID
 			}
 		}
@@ -200,10 +203,11 @@ func (s *Server) createRoomFromIntake(ctx context.Context, req createRoomIntake)
 	if playbookID == "" {
 		return domain.Room{}, nil, nil, http.StatusBadRequest, fmt.Errorf("playbookId is required")
 	}
-	pb, ok := s.playbooks[playbookID]
+	pb, ok := s.getPlaybook(playbookID)
 	if !ok {
 		return domain.Room{}, nil, nil, http.StatusBadRequest, fmt.Errorf("unknown playbookId %q", playbookID)
 	}
+	localAdp, ghAdp, crmAdp, cvAdp, _, _ := s.snapshotAdapters()
 
 	repoPath := firstNonEmpty(req.RepoPath, req.RepoPathSnake)
 	baseBranch := firstNonEmpty(req.BaseBranch, req.BaseBranchSnake, "main")
@@ -267,7 +271,7 @@ func (s *Server) createRoomFromIntake(ctx context.Context, req createRoomIntake)
 		if extRefID == "" {
 			extRefID = repoPath
 		}
-		items, err := s.localRepo.CollectEvidence(ctx, adapter.EvidenceCollectRequest{
+		items, err := localAdp.CollectEvidence(ctx, adapter.EvidenceCollectRequest{
 			RoomID:          roomID,
 			ExternalRefType: extRefType,
 			ExternalRefID:   extRefID,
@@ -284,7 +288,7 @@ func (s *Server) createRoomFromIntake(ctx context.Context, req createRoomIntake)
 		if extRefID == "" {
 			return domain.Room{}, nil, nil, http.StatusBadRequest, fmt.Errorf("externalRefId (e.g. owner/repo#15) is required for github intake")
 		}
-		items, err := s.github.CollectEvidence(ctx, adapter.EvidenceCollectRequest{
+		items, err := ghAdp.CollectEvidence(ctx, adapter.EvidenceCollectRequest{
 			RoomID:          roomID,
 			ExternalRefType: extRefType,
 			ExternalRefID:   extRefID,
@@ -297,7 +301,7 @@ func (s *Server) createRoomFromIntake(ctx context.Context, req createRoomIntake)
 			derivedTitle = items[0].Title
 		}
 		if repoPath != "" {
-			if repoItems, rerr := s.localRepo.CollectEvidence(ctx, adapter.EvidenceCollectRequest{
+			if repoItems, rerr := localAdp.CollectEvidence(ctx, adapter.EvidenceCollectRequest{
 				RoomID:   roomID,
 				RepoPath: repoPath,
 				Files:    docPaths,
@@ -320,7 +324,7 @@ func (s *Server) createRoomFromIntake(ctx context.Context, req createRoomIntake)
 		if len(mezonMsgs) > 0 {
 			params["mezonMessages"] = mezonMsgs
 		}
-		items, err := s.crm.CollectEvidence(ctx, adapter.EvidenceCollectRequest{
+		items, err := crmAdp.CollectEvidence(ctx, adapter.EvidenceCollectRequest{
 			RoomID:          roomID,
 			ExternalRefType: extRefType,
 			ExternalRefID:   extRefID,
@@ -331,7 +335,7 @@ func (s *Server) createRoomFromIntake(ctx context.Context, req createRoomIntake)
 		}
 		evidence = append(evidence, items...)
 
-		if bundle, berr := s.crm.GetDealBundle(ctx, extRefID); berr == nil {
+		if bundle, berr := crmAdp.GetDealBundle(ctx, extRefID); berr == nil {
 			if bundle.Deal.Title != "" {
 				derivedTitle = fmt.Sprintf("CRM #%s: %s", bundle.Deal.ID, bundle.Deal.Title)
 			}
@@ -340,8 +344,8 @@ func (s *Server) createRoomFromIntake(ctx context.Context, req createRoomIntake)
 			}
 		}
 
-		if pb.EvidenceProfile == "crm_resource_deal" && s.cvPool != nil {
-			cvItems, cerr := s.cvPool.CollectEvidence(ctx, adapter.EvidenceCollectRequest{
+		if pb.EvidenceProfile == "crm_resource_deal" && cvAdp != nil {
+			cvItems, cerr := cvAdp.CollectEvidence(ctx, adapter.EvidenceCollectRequest{
 				RoomID: roomID,
 				Files:  docPaths,
 			})
@@ -359,7 +363,7 @@ func (s *Server) createRoomFromIntake(ctx context.Context, req createRoomIntake)
 
 	default: // manual or custom
 		if repoPath != "" {
-			items, err := s.localRepo.CollectEvidence(ctx, adapter.EvidenceCollectRequest{
+			items, err := localAdp.CollectEvidence(ctx, adapter.EvidenceCollectRequest{
 				RoomID:   roomID,
 				RepoPath: repoPath,
 				Files:    docPaths,

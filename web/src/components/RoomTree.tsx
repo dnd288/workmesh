@@ -28,17 +28,24 @@ import type {
   Room,
 } from "../types";
 
+export type IntakeTab = "local_repo" | "github" | "crm_deal" | "manual";
+
+export interface IntakeLaunchRequest {
+  nonce: number;
+  playbookId?: string;
+  tab?: IntakeTab;
+}
+
 interface RoomTreeProps {
   rooms: Room[];
   playbooks: Playbook[];
   selectedRoomId: string | null;
   loading?: boolean;
+  launchIntake?: IntakeLaunchRequest | null;
   onSelectRoom: (roomId: string) => void;
   onCreated: (res: CreateRoomResponse) => void;
   onRefresh: () => void;
 }
-
-type IntakeTab = "local_repo" | "github" | "crm_deal" | "manual";
 
 interface PendingUploadFile {
   id: string;
@@ -113,6 +120,7 @@ export const RoomTree: React.FC<RoomTreeProps> = ({
   playbooks,
   selectedRoomId,
   loading = false,
+  launchIntake = null,
   onSelectRoom,
   onCreated,
   onRefresh,
@@ -121,6 +129,12 @@ export const RoomTree: React.FC<RoomTreeProps> = ({
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [collapsedParents, setCollapsedParents] = useState<Record<string, boolean>>({});
   const [modalOpen, setModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (launchIntake && launchIntake.nonce > 0) {
+      setModalOpen(true);
+    }
+  }, [launchIntake?.nonce]);
 
   const { topRooms, childrenByParent } = useMemo(() => {
     const byId = new Map<string, Room>();
@@ -356,6 +370,8 @@ export const RoomTree: React.FC<RoomTreeProps> = ({
       {modalOpen && (
         <IntakeModal
           playbooks={playbooks}
+          initialPlaybookId={launchIntake?.playbookId}
+          initialTab={launchIntake?.tab}
           onClose={() => setModalOpen(false)}
           onCreated={(res) => {
             setModalOpen(false);
@@ -369,13 +385,23 @@ export const RoomTree: React.FC<RoomTreeProps> = ({
 
 interface IntakeModalProps {
   playbooks: Playbook[];
+  initialPlaybookId?: string;
+  initialTab?: IntakeTab;
   onClose: () => void;
   onCreated: (res: CreateRoomResponse) => void;
 }
 
-const IntakeModal: React.FC<IntakeModalProps> = ({ playbooks, onClose, onCreated }) => {
-  const [tab, setTab] = useState<IntakeTab>("local_repo");
-  const [playbookId, setPlaybookId] = useState<string>(playbooks[0]?.id ?? "");
+const IntakeModal: React.FC<IntakeModalProps> = ({
+  playbooks,
+  initialPlaybookId,
+  initialTab,
+  onClose,
+  onCreated,
+}) => {
+  const [tab, setTab] = useState<IntakeTab>(initialTab ?? "local_repo");
+  const [playbookId, setPlaybookId] = useState<string>(
+    initialPlaybookId || playbooks[0]?.id || ""
+  );
   const [title, setTitle] = useState("");
   const [autoStart, setAutoStart] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -444,7 +470,7 @@ const IntakeModal: React.FC<IntakeModalProps> = ({ playbooks, onClose, onCreated
       setTitle("TDAH Pure .NET Engine — 7-Frame Batch");
     }
     if (!repoPath.trim()) {
-      setRepoPath("/home/mrdnd/src/tdah");
+      setRepoPath("/home/mrdnd/src/tdah-mezon-dotnet");
     }
     setBaseBranch("main");
     setBatchItems(TDAH_SEVEN_FRAMES.map((item) => ({ ...item })));

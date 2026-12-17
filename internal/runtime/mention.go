@@ -117,7 +117,7 @@ func (p *MentionPlanner) RunMentionRevision(ctx context.Context, roomID, message
 	if err != nil {
 		return domain.Run{}, fmt.Errorf("load room %s: %w", roomID, err)
 	}
-	pb, ok := p.engine.playbooks[room.PlaybookID]
+	pb, ok := p.engine.GetPlaybook(room.PlaybookID)
 	if !ok {
 		return domain.Run{}, fmt.Errorf("unknown playbook %q", room.PlaybookID)
 	}

@@ -68,6 +68,7 @@ type Engine struct {
 	onWaitingHITL     func(ctx context.Context, room domain.Room, summary string)
 	FinishGracePeriod time.Duration
 
+	cfgMu      sync.RWMutex
 	mu         sync.Mutex
 	activeRuns map[string]*activeRunState
 }
@@ -149,15 +150,45 @@ func (e *Engine) SetWaitingHITLCallback(fn func(ctx context.Context, room domain
 	e.mu.Unlock()
 }
 
+// UpdateRuntime hot-reloads runtime config, playbooks, and System 1 evaluators cleanly.
+func (e *Engine) UpdateRuntime(cfg *config.Config, playbooks map[string]playbook.Playbook, primaryEval, fallbackEval gate.EvaluatorProvider) {
+	if e == nil {
+		return
+	}
+	e.cfgMu.Lock()
+	defer e.cfgMu.Unlock()
+	if cfg != nil {
+		e.cfg = cfg
+	}
+	if playbooks != nil {
+		pbs := make(map[string]playbook.Playbook, len(playbooks))
+		for k, v := range playbooks {
+			pbs[k] = v
+		}
+		e.playbooks = pbs
+	}
+	e.evaluator = primaryEval
+	e.fallbackEvaluator = fallbackEval
+}
+
+func (e *Engine) snapshotConfig() *config.Config {
+	e.cfgMu.RLock()
+	defer e.cfgMu.RUnlock()
+	return e.cfg
+}
+
 // GetPlaybook looks up a loaded playbook by ID.
 func (e *Engine) GetPlaybook(id string) (playbook.Playbook, bool) {
+	e.cfgMu.RLock()
+	defer e.cfgMu.RUnlock()
 	pb, ok := e.playbooks[id]
 	return pb, ok
 }
 
 func (e *Engine) dataDir() string {
-	if e.cfg != nil && strings.TrimSpace(e.cfg.DataDir) != "" {
-		return e.cfg.DataDir
+	cfg := e.snapshotConfig()
+	if cfg != nil && strings.TrimSpace(cfg.DataDir) != "" {
+		return cfg.DataDir
 	}
 	return "data"
 }
@@ -380,7 +411,7 @@ func (e *Engine) StartRun(ctx context.Context, roomID string, opts RunOpts) (dom
 	if err != nil {
 		return domain.Run{}, fmt.Errorf("load room %s: %w", roomID, err)
 	}
-	pb, ok := e.playbooks[room.PlaybookID]
+	pb, ok := e.GetPlaybook(room.PlaybookID)
 	if !ok {
 		return domain.Run{}, fmt.Errorf("unknown playbook %q for room %s", room.PlaybookID, roomID)
 	}
@@ -853,14 +884,15 @@ func (e *Engine) executeCommandGateStage(ctx context.Context, st *execState, sta
 		"WORKMESH_ROOM_ID": freshRoom.ID,
 		"WORKMESH_RUN_ID":  st.run.ID,
 	}
-	if e.cfg != nil && strings.TrimSpace(e.cfg.SelfBinPath) != "" {
-		binDir := filepath.Dir(e.cfg.SelfBinPath)
+	cfg := e.snapshotConfig()
+	if cfg != nil && strings.TrimSpace(cfg.SelfBinPath) != "" {
+		binDir := filepath.Dir(cfg.SelfBinPath)
 		if binDir != "" && binDir != "." {
 			extraEnv["PATH"] = prependPathDir(os.Getenv("PATH"), binDir)
 		}
 	}
-	if e.cfg != nil && e.cfg.Port > 0 {
-		extraEnv["WORKMESH_SERVER_URL"] = fmt.Sprintf("http://127.0.0.1:%d", e.cfg.Port)
+	if cfg != nil && cfg.Port > 0 {
+		extraEnv["WORKMESH_SERVER_URL"] = fmt.Sprintf("http://127.0.0.1:%d", cfg.Port)
 	}
 	if cwd != "" {
 		ctxFile := filepath.Join(cwd, ".workmesh", "context.json")
@@ -1819,14 +1851,15 @@ func (e *Engine) invokeRoleAttempt(
 		}
 	}
 
+	cfg := e.snapshotConfig()
 	serverURL := ""
-	if e.cfg != nil && e.cfg.Port > 0 {
-		serverURL = fmt.Sprintf("http://127.0.0.1:%d", e.cfg.Port)
+	if cfg != nil && cfg.Port > 0 {
+		serverURL = fmt.Sprintf("http://127.0.0.1:%d", cfg.Port)
 	}
 
 	var timeout time.Duration
-	if e.cfg != nil {
-		if prof, ok := e.cfg.RuntimeProfiles.Profiles[role.Profile]; ok && prof.TimeoutSec > 0 {
+	if cfg != nil {
+		if prof, ok := cfg.RuntimeProfiles.Profiles[role.Profile]; ok && prof.TimeoutSec > 0 {
 			timeout = time.Duration(prof.TimeoutSec) * time.Second
 		}
 	}
@@ -2257,19 +2290,22 @@ func (e *Engine) buildDecisionState(ctx context.Context, st *execState, room dom
 }
 
 func (e *Engine) resolveEvaluators() (gate.EvaluatorProvider, gate.EvaluatorProvider) {
+	e.cfgMu.RLock()
 	primary := e.evaluator
 	fallback := e.fallbackEvaluator
+	cfg := e.cfg
+	e.cfgMu.RUnlock()
 
-	if primary == nil && e.cfg != nil {
-		if evCfg, ok := e.cfg.RuntimeProfiles.Evaluators["jev"]; ok && strings.TrimSpace(e.cfg.JevAPIKey) != "" {
-			primary = gate.NewJevClientFromConfig(evCfg, e.cfg.JevAPIKey)
+	if primary == nil && cfg != nil {
+		if evCfg, ok := cfg.RuntimeProfiles.Evaluators["jev"]; ok && strings.TrimSpace(cfg.JevAPIKey) != "" {
+			primary = gate.NewJevClientFromConfig(evCfg, cfg.JevAPIKey)
 		}
-		if fallback == nil && evCfgHasFallback(e.cfg) {
-			evCfg := e.cfg.RuntimeProfiles.Evaluators["jev"]
-			prof := e.cfg.RuntimeProfiles.Profiles[evCfg.FallbackProfile]
+		if fallback == nil && evCfgHasFallback(cfg) {
+			evCfg := cfg.RuntimeProfiles.Evaluators["jev"]
+			prof := cfg.RuntimeProfiles.Profiles[evCfg.FallbackProfile]
 			apiKey := os.Getenv(prof.APIKeyEnv)
 			if apiKey == "" && prof.APIKeyEnv == "DEEPSEEK_API_KEY" {
-				apiKey = e.cfg.DeepSeekAPIKey
+				apiKey = cfg.DeepSeekAPIKey
 			}
 			if apiKey != "" {
 				fb := gate.NewFallbackLLMEvaluatorFromProfile(prof, apiKey)
@@ -2429,8 +2465,8 @@ func (e *Engine) resolveAttemptModel(res executor.ChainResult, role playbook.Rol
 	if strings.TrimSpace(res.Result.ModelName) != "" {
 		return res.Result.ModelName
 	}
-	if e.cfg != nil {
-		if prof, ok := e.cfg.RuntimeProfiles.Profiles[role.Profile]; ok {
+	if cfg := e.snapshotConfig(); cfg != nil {
+		if prof, ok := cfg.RuntimeProfiles.Profiles[role.Profile]; ok {
 			return firstNonEmpty(prof.Model, prof.Executor, role.Profile)
 		}
 	}
@@ -2458,8 +2494,8 @@ func (e *Engine) resolveTargetModel(ctx context.Context, roomID, authorRoleID st
 			}
 		}
 	}
-	if e.cfg != nil {
-		if prof, ok := e.cfg.RuntimeProfiles.Profiles[authorRole.Profile]; ok {
+	if cfg := e.snapshotConfig(); cfg != nil {
+		if prof, ok := cfg.RuntimeProfiles.Profiles[authorRole.Profile]; ok {
 			return firstNonEmpty(prof.Model, prof.Executor, authorRole.Profile)
 		}
 	}

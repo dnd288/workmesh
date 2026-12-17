@@ -24,7 +24,7 @@ func (e *Engine) ResumeRun(ctx context.Context, roomID, runID string) (domain.Ru
 	if err != nil {
 		return domain.Run{}, fmt.Errorf("load room %s: %w", roomID, err)
 	}
-	pb, ok := e.playbooks[room.PlaybookID]
+	pb, ok := e.GetPlaybook(room.PlaybookID)
 	if !ok {
 		return domain.Run{}, fmt.Errorf("unknown playbook %q for room %s", room.PlaybookID, roomID)
 	}

@@ -1,0 +1,257 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"workmesh/internal/config"
+	"workmesh/internal/executor"
+	"workmesh/internal/gate"
+	"workmesh/internal/playbook"
+	"workmesh/internal/runtime"
+	"workmesh/internal/store"
+	"workmesh/internal/worker"
+)
+
+func copyDirFile(t *testing.T, src, dst string) {
+	t.Helper()
+	raw, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatalf("read %s: %v", src, err)
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newSettingsTestServer(t *testing.T) (*Server, *httptest.Server, string) {
+	t.Helper()
+	tmp := t.TempDir()
+	dataDir := filepath.Join(tmp, "data")
+	secPath := filepath.Join(dataDir, "secrets.env")
+	profPath := filepath.Join(tmp, "configs", "runtime-profiles.yaml")
+	pbDir := filepath.Join(tmp, "playbooks")
+	skillsDir := filepath.Join("..", "..", "skills")
+
+	copyDirFile(t, filepath.Join("..", "..", "configs", "runtime-profiles.yaml"), profPath)
+	for _, fname := range []string{"project-deal-proposal.yaml", "resource-cv-enrich.yaml", "spec-driven-code-factory.yaml"} {
+		copyDirFile(t, filepath.Join("..", "..", "playbooks", fname), filepath.Join(pbDir, fname))
+	}
+
+	rp, err := config.LoadRuntimeProfiles(profPath, skillsDir)
+	if err != nil {
+		t.Fatalf("LoadRuntimeProfiles: %v", err)
+	}
+	pbMap, _, err := playbook.LoadDir(pbDir, rp)
+	if err != nil {
+		t.Fatalf("LoadDir: %v", err)
+	}
+
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	cfg := &config.Config{
+		Port:            3090,
+		Bind:            "127.0.0.1",
+		DataDir:         dataDir,
+		SecretsPath:     secPath,
+		ProfilesPath:    profPath,
+		PlaybooksDir:    pbDir,
+		SkillsDir:       skillsDir,
+		CRMMockMode:     true,
+		RuntimeProfiles: rp,
+	}
+
+	wsMgr := executor.NewWorkspaceManager(dataDir, skillsDir)
+	chain := executor.NewFallbackChain(cfg, st, wsMgr, nil)
+	inProc := worker.NewInProcessWorker(chain, st)
+	wHub := worker.NewRemoteWorkerHub(inProc, st, cfg)
+	ev1, ev2 := gate.BuildEvaluators(cfg)
+	eng := runtime.NewEngine(runtime.EngineOpts{
+		Store:             st,
+		Config:            cfg,
+		Playbooks:         pbMap,
+		Worker:            wHub,
+		WorkspaceMgr:      wsMgr,
+		CommandGate:       gate.NewCommandGateRunner(),
+		Evaluator:         ev1,
+		FallbackEvaluator: ev2,
+	})
+	srv := NewServer(Deps{
+		Config:       cfg,
+		Store:        st,
+		Engine:       eng,
+		Chain:        chain,
+		WorkerHub:    wHub,
+		Playbooks:    pbMap,
+		WorkspaceMgr: wsMgr,
+	})
+	httpSrv := httptest.NewServer(srv.Handler())
+	t.Cleanup(httpSrv.Close)
+	return srv, httpSrv, secPath
+}
+
+func TestSettingsCenterCRUDHotReloadAndProbes(t *testing.T) {
+	t.Setenv("TYPESAFE_JEV_API_KEY", "")
+	t.Setenv("DEEPSEEK_API_KEY", "")
+	t.Setenv("OPENROUTER_API_KEY", "")
+
+	// Mock TypeSafe Jev & OpenAI-compatible provider servers
+	mockJev := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/systemone" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"model":"jev-1.14.0","answers":{"ping":{"type":"noul","noul":0.97}},"usage":{"prompt_tokens":12}}`))
+	}))
+	defer mockJev.Close()
+
+	mockOpenAI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer sk-openrouter-secret-1234" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"bad auth"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"anthropic/claude-sonnet-4"}]}`))
+	}))
+	defer mockOpenAI.Close()
+
+	_, httpSrv, secPath := newSettingsTestServer(t)
+
+	// 1. PUT /api/settings/secrets saves masked keys to 0600 file and hot-reloads env
+	saveSecBody, _ := json.Marshal(map[string]any{
+		"values": map[string]string{
+			"TYPESAFE_JEV_API_KEY": "jev-super-secret-9999",
+			"OPENROUTER_API_KEY":   "sk-openrouter-secret-1234",
+		},
+	})
+	req, _ := http.NewRequest(http.MethodPut, httpSrv.URL+"/api/settings/secrets", bytes.NewReader(saveSecBody))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /api/settings/secrets failed: %v status=%v", err, resp.StatusCode)
+	}
+	rawSecResp, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+
+	// Verify raw secret is NEVER leaked in API response, only masked
+	if strings.Contains(string(rawSecResp), "sk-openrouter-secret-1234") || strings.Contains(string(rawSecResp), "jev-super-secret-9999") {
+		t.Fatalf("raw secret leaked in /api/settings response: %s", string(rawSecResp))
+	}
+	if !strings.Contains(string(rawSecResp), "sk-o…1234") {
+		t.Fatalf("expected masked OpenRouter secret sk-o…1234, got: %s", string(rawSecResp))
+	}
+	info, err := os.Stat(secPath)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("expected 0600 %s, got err=%v perm=%v", secPath, err, info.Mode().Perm())
+	}
+
+	// 2. GET /api/settings returns masked secrets + profiles + playbooks + presets
+	gResp, err := http.Get(httpSrv.URL + "/api/settings")
+	if err != nil || gResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/settings failed: %v", err)
+	}
+	var settingsPayload struct {
+		RuntimeProfiles config.RuntimeProfilesConfig `json:"runtimeProfiles"`
+		ProviderPresets []ProviderPreset             `json:"providerPresets"`
+	}
+	if err := json.NewDecoder(gResp.Body).Decode(&settingsPayload); err != nil {
+		t.Fatal(err)
+	}
+	gResp.Body.Close()
+	if len(settingsPayload.ProviderPresets) < 5 {
+		t.Fatalf("expected provider presets in /api/settings")
+	}
+
+	// 3. Reject deleting profile currently bound to a playbook role
+	badRP := settingsPayload.RuntimeProfiles
+	badProfiles := make(map[string]config.ProfileConfig, len(badRP.Profiles))
+	for k, v := range badRP.Profiles {
+		if k != "agy_pro" {
+			badProfiles[k] = v
+		}
+	}
+	badRP.Profiles = badProfiles
+	badBytes, _ := json.Marshal(badRP)
+	breq, _ := http.NewRequest(http.MethodPut, httpSrv.URL+"/api/settings/profiles", bytes.NewReader(badBytes))
+	breq.Header.Set("Content-Type", "application/json")
+	bresp, err := http.DefaultClient.Do(breq)
+	if err != nil || bresp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 rejecting deletion of profile referenced by playbook, got status=%d err=%v", bresp.StatusCode, err)
+	}
+	_ = bresp.Body.Close()
+
+	// 4. Add OpenRouter custom profile & point Jev to mock URL, persist atomically
+	rp := settingsPayload.RuntimeProfiles
+	ev := rp.Evaluators["jev"]
+	ev.BaseURL = mockJev.URL
+	rp.Evaluators["jev"] = ev
+	rp.Profiles["openrouter_sonnet"] = config.ProfileConfig{
+		Executor:    "api",
+		Provider:    "openai_compatible",
+		BaseURL:     mockOpenAI.URL,
+		APIKeyEnv:   "OPENROUTER_API_KEY",
+		Model:       "anthropic/claude-sonnet-4",
+		Permissions: "worktree_coder",
+		TimeoutSec:  120,
+	}
+	rpBytes, _ := json.Marshal(rp)
+	preq, _ := http.NewRequest(http.MethodPut, httpSrv.URL+"/api/settings/profiles", bytes.NewReader(rpBytes))
+	preq.Header.Set("Content-Type", "application/json")
+	presp, err := http.DefaultClient.Do(preq)
+	if err != nil || presp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /api/settings/profiles failed: %v status=%d", err, presp.StatusCode)
+	}
+	_ = presp.Body.Close()
+
+	// 5. PUT /api/settings/playbooks/project-deal-proposal/roles swaps @ba -> openrouter_sonnet cleanly
+	roleBytes, _ := json.Marshal(map[string]any{
+		"roles": map[string]string{
+			"ba": "openrouter_sonnet",
+		},
+	})
+	rreq, _ := http.NewRequest(http.MethodPut, httpSrv.URL+"/api/settings/playbooks/project-deal-proposal/roles", bytes.NewReader(roleBytes))
+	rreq.Header.Set("Content-Type", "application/json")
+	rresp, err := http.DefaultClient.Do(rreq)
+	if err != nil || rresp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT playbook roles failed: %v status=%d", err, rresp.StatusCode)
+	}
+	_ = rresp.Body.Close()
+
+	// 6. POST /api/settings/test probes Jev and OpenRouter profile live!
+	for _, probeBody := range []map[string]string{
+		{"target": "jev"},
+		{"target": "profile", "profileId": "openrouter_sonnet"},
+		{"target": "crm"},
+	} {
+		pb, _ := json.Marshal(probeBody)
+		tresp, err := http.Post(httpSrv.URL+"/api/settings/test", "application/json", bytes.NewReader(pb))
+		if err != nil || tresp.StatusCode != http.StatusOK {
+			t.Fatalf("POST /api/settings/test %v failed: %v", probeBody, err)
+		}
+		var out struct {
+			OK      bool   `json:"ok"`
+			Message string `json:"message"`
+		}
+		_ = json.NewDecoder(tresp.Body).Decode(&out)
+		tresp.Body.Close()
+		if !out.OK {
+			t.Fatalf("expected test %v to succeed, got ok=false msg=%q", probeBody, out.Message)
+		}
+	}
+}

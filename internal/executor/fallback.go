@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"workmesh/internal/config"
@@ -63,6 +64,7 @@ type ChainResult struct {
 // FallbackChain orchestrates workspace prep, attempt token issuance, SQLite attempt persistence,
 // OTLP span export, SSE fallback notifications, and automatic profile fallback.
 type FallbackChain struct {
+	cfgMu     sync.RWMutex
 	cfg       *config.Config
 	store     *store.Store
 	wsMgr     *WorkspaceManager
@@ -70,6 +72,25 @@ type FallbackChain struct {
 	executors map[string]RoleExecutor
 	serverURL string
 	onEvent   func(domain.SSEEvent)
+}
+
+// UpdateConfig hot-reloads the config snapshot used by subsequent attempts.
+func (fc *FallbackChain) UpdateConfig(cfg *config.Config) {
+	if fc == nil || cfg == nil {
+		return
+	}
+	fc.cfgMu.Lock()
+	fc.cfg = cfg
+	fc.cfgMu.Unlock()
+}
+
+func (fc *FallbackChain) snapshotConfig() *config.Config {
+	if fc == nil {
+		return nil
+	}
+	fc.cfgMu.RLock()
+	defer fc.cfgMu.RUnlock()
+	return fc.cfg
 }
 
 // NewFallbackChain builds a FallbackChain wired with all 7 CLI drivers + DirectApiExecutor.
@@ -116,11 +137,12 @@ func (fc *FallbackChain) SetServerURL(serverURL string) {
 // or matching retry_on_signals, recording every attempt in SQLite and emitting SSE/OTLP events.
 func (fc *FallbackChain) Execute(ctx context.Context, req ChainRequest) (ChainResult, error) {
 	var out ChainResult
-	if fc.cfg == nil {
+	cfg := fc.snapshotConfig()
+	if cfg == nil {
 		return out, fmt.Errorf("fallback chain requires config")
 	}
 
-	chain, err := fc.resolveChain(req.ProfileID)
+	chain, err := fc.resolveChain(cfg, req.ProfileID)
 	if err != nil {
 		return out, err
 	}
@@ -133,8 +155,8 @@ func (fc *FallbackChain) Execute(ctx context.Context, req ChainRequest) (ChainRe
 	if serverURL == "" {
 		serverURL = fc.serverURL
 	}
-	if serverURL == "" && fc.cfg.Port > 0 {
-		serverURL = fmt.Sprintf("http://127.0.0.1:%d", fc.cfg.Port)
+	if serverURL == "" && cfg.Port > 0 {
+		serverURL = fmt.Sprintf("http://127.0.0.1:%d", cfg.Port)
 	}
 
 	workerID := strings.TrimSpace(req.WorkerID)
@@ -146,7 +168,7 @@ func (fc *FallbackChain) Execute(ctx context.Context, req ChainRequest) (ChainRe
 	var lastErr error
 
 	for idx, profID := range chain {
-		prof := fc.cfg.RuntimeProfiles.Profiles[profID]
+		prof := cfg.RuntimeProfiles.Profiles[profID]
 		attemptNum := idx + 1
 		attemptID := domain.NewID("att")
 		rawToken := domain.NewSecretToken()
@@ -388,8 +410,8 @@ func (fc *FallbackChain) Execute(ctx context.Context, req ChainRequest) (ChainRe
 	return out, lastErr
 }
 
-func (fc *FallbackChain) resolveChain(primary string) ([]string, error) {
-	if _, ok := fc.cfg.RuntimeProfiles.Profiles[primary]; !ok {
+func (fc *FallbackChain) resolveChain(cfg *config.Config, primary string) ([]string, error) {
+	if _, ok := cfg.RuntimeProfiles.Profiles[primary]; !ok {
 		return nil, fmt.Errorf("unknown runtime profile %q", primary)
 	}
 	visited := map[string]bool{}
@@ -399,7 +421,7 @@ func (fc *FallbackChain) resolveChain(primary string) ([]string, error) {
 		if visited[id] {
 			return
 		}
-		prof, ok := fc.cfg.RuntimeProfiles.Profiles[id]
+		prof, ok := cfg.RuntimeProfiles.Profiles[id]
 		if !ok {
 			return
 		}

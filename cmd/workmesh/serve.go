@@ -5,9 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -87,7 +85,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 
 	inProc := worker.NewInProcessWorker(chain, st)
 	workerHub := worker.NewRemoteWorkerHub(inProc, st, cfg)
-	primaryEval, fallbackEval := buildEvaluators(cfg)
+	primaryEval, fallbackEval := gate.BuildEvaluators(cfg)
 
 	engine := runtime.NewEngine(runtime.EngineOpts{
 		Store:             st,
@@ -105,6 +103,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		Config:       cfg,
 		Store:        st,
 		Engine:       engine,
+		Chain:        chain,
 		WorkerHub:    workerHub,
 		Playbooks:    pbMap,
 		WorkspaceMgr: wsMgr,
@@ -135,37 +134,4 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
-}
-
-func buildEvaluators(cfg *config.Config) (gate.EvaluatorProvider, gate.EvaluatorProvider) {
-	var jevClient gate.EvaluatorProvider
-	var fbLLM gate.EvaluatorProvider
-
-	if cfg != nil {
-		if evCfg, ok := cfg.RuntimeProfiles.Evaluators["jev"]; ok {
-			if strings.TrimSpace(cfg.JevAPIKey) != "" {
-				jevClient = gate.NewJevClientFromConfig(evCfg, cfg.JevAPIKey)
-			}
-			if evCfg.FallbackProfile != "" {
-				if prof, exists := cfg.RuntimeProfiles.Profiles[evCfg.FallbackProfile]; exists {
-					apiKey := strings.TrimSpace(os.Getenv(prof.APIKeyEnv))
-					if apiKey == "" && prof.APIKeyEnv == "DEEPSEEK_API_KEY" {
-						apiKey = strings.TrimSpace(cfg.DeepSeekAPIKey)
-					}
-					if apiKey != "" {
-						fbLLM = gate.NewFallbackLLMEvaluatorFromProfile(prof, apiKey)
-					}
-				}
-			}
-		}
-	}
-
-	offline := gate.NewOfflineFallbackEvaluator()
-	if jevClient != nil {
-		return jevClient, gate.NewChainedEvaluator(fbLLM, offline)
-	}
-	if fbLLM != nil {
-		return fbLLM, offline
-	}
-	return offline, nil
 }

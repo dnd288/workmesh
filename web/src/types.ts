@@ -508,3 +508,48 @@ export interface StreamingDeltaEntry {
   text: string;
   updatedAt: number;
 }
+
+export interface SettingStatus {
+  key: string;
+  group: "providers" | "integrations" | string;
+  label: string;
+  hint: string;
+  isSecret: boolean;
+  inputType: "password" | "text" | "boolean" | string;
+  isSet: boolean;
+  maskedValue?: string;
+  value?: string;
+}
+
+export interface ProviderPreset {
+  key: string;
+  profileId: string;
+  label: string;
+  executor: string;
+  provider?: string;
+  baseUrl?: string;
+  apiKeyEnv?: string;
+  model?: string;
+  permissions: string;
+  timeoutSec: number;
+}
+
+export interface SettingsResponse {
+  settings: SettingStatus[];
+  runtimeProfiles: RuntimeProfilesResponse;
+  playbooks: Playbook[];
+  providerPresets: ProviderPreset[];
+  secretsPath: string;
+  profilesPath: string;
+  health?: HealthReport;
+}
+
+export interface TestConnectionResponse {
+  ok: boolean;
+  target: string;
+  profileId?: string;
+  latencyMs: number;
+  model?: string;
+  detail?: string;
+  message: string;
+}

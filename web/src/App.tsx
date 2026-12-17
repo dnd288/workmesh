@@ -7,10 +7,13 @@ import {
   Copy,
   Database,
   GitBranch,
+  KeyRound,
   Layers,
   Loader2,
+  Plus,
   Radio,
   ShieldCheck,
+  Sliders,
   Sparkles,
   Wrench,
   XCircle,
@@ -21,7 +24,8 @@ import { DagStrip } from "./components/DagStrip";
 import { DebateMatrix } from "./components/DebateMatrix";
 import { EvidenceContext } from "./components/EvidenceContext";
 import { RoomFeed } from "./components/RoomFeed";
-import { RoomTree } from "./components/RoomTree";
+import { RoomTree, type IntakeLaunchRequest, type IntakeTab } from "./components/RoomTree";
+import { SettingsModal } from "./components/SettingsModal";
 import { api, openRoomStream } from "./lib/api";
 import { copyToClipboard } from "./lib/clipboard";
 import { extractHitlApprovalActions, statusPillClass } from "./lib/format";
@@ -33,6 +37,7 @@ import type {
   Room,
   RoomDetail,
   RuntimeProfilesResponse,
+  SettingsResponse,
   StageExecution,
   StreamingDeltaEntry,
   Worker,
@@ -62,6 +67,11 @@ export function App() {
   const [streamingDeltas, setStreamingDeltas] = useState<Record<string, StreamingDeltaEntry>>({});
 
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<
+    "keys" | "profiles" | "roles" | "integrations"
+  >("keys");
+  const [launchIntake, setLaunchIntake] = useState<IntakeLaunchRequest | null>(null);
   const [copiedPath, setCopiedPath] = useState(false);
 
   // Bottom HITL bar state
@@ -419,6 +429,38 @@ export function App() {
     [health]
   );
 
+  const configuredKeysCount = useMemo(() => {
+    if (!health?.envFlags) return 0;
+    return [
+      "TYPESAFE_JEV_API_KEY",
+      "DEEPSEEK_API_KEY",
+      "OPENAI_API_KEY",
+      "ANTHROPIC_API_KEY",
+      "OPENROUTER_API_KEY",
+      "CUSTOM_OPENAI_API_KEY",
+    ].filter((k) => health.envFlags[k]).length;
+  }, [health]);
+
+  const openSettings = (tab: "keys" | "profiles" | "roles" | "integrations" = "keys") => {
+    setToolsMenuOpen(false);
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  };
+
+  const handleSettingsSaved = (res: SettingsResponse) => {
+    setRuntimeProfiles(res.runtimeProfiles);
+    if (res.playbooks) setPlaybooks(res.playbooks);
+    if (res.health) setHealth(res.health);
+    else void loadBootstrap();
+  };
+
+  const launchQuickPlaybook = (pb: Playbook) => {
+    let tab: IntakeTab = "manual";
+    if (pb.workspaceMode === "git_worktree") tab = "local_repo";
+    else if (pb.evidenceProfile?.includes("crm")) tab = "crm_deal";
+    setLaunchIntake({ nonce: Date.now(), playbookId: pb.id, tab });
+  };
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-zinc-950 text-zinc-100">
       {/* Top Health / Tools Status Bar */}
@@ -481,6 +523,22 @@ export function App() {
             <Database className="h-3 w-3" />
             <span>{health?.dbWritable ? "SQLite WAL" : "DB check..."}</span>
           </span>
+
+          <button
+            type="button"
+            onClick={() => openSettings("keys")}
+            className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 font-mono text-[11px] transition-colors ${
+              configuredKeysCount === 0
+                ? "border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+                : "border-sky-500/40 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
+            }`}
+          >
+            <Sliders className="h-3 w-3" />
+            <span>Settings &amp; Keys</span>
+            <span className="rounded bg-zinc-950/80 px-1 py-0.2 text-[9.5px]">
+              {configuredKeysCount > 0 ? `${configuredKeysCount} keys` : "setup"}
+            </span>
+          </button>
 
           <button
             type="button"
@@ -570,8 +628,18 @@ export function App() {
 
                 {runtimeProfiles && (
                   <div>
-                    <div className="mb-1 font-mono text-[10px] uppercase text-zinc-400">
-                      Profiles &amp; Fallback Chains ({Object.keys(runtimeProfiles.profiles).length})
+                    <div className="mb-1 flex items-center justify-between font-mono text-[10px] uppercase text-zinc-400">
+                      <span>
+                        Profiles &amp; Fallback Chains (
+                        {Object.keys(runtimeProfiles.profiles).length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => openSettings("profiles")}
+                        className="text-sky-400 hover:underline"
+                      >
+                        Edit Providers →
+                      </button>
                     </div>
                     <div className="max-h-40 space-y-1 overflow-y-auto pr-1">
                       {Object.entries(runtimeProfiles.profiles).map(([id, prof]) => (
@@ -611,6 +679,7 @@ export function App() {
             playbooks={playbooks}
             selectedRoomId={selectedRoomId}
             loading={roomsLoading}
+            launchIntake={launchIntake}
             onSelectRoom={(id) => setSelectedRoomId(id)}
             onCreated={handleRoomCreated}
             onRefresh={() => void loadRooms(false)}
@@ -619,15 +688,127 @@ export function App() {
 
         {/* Column 2 & 3 */}
         {!selectedRoomId ? (
-          <div className="flex flex-1 flex-col items-center justify-center bg-zinc-950 p-6 text-center">
-            <Layers className="mb-3 h-10 w-10 text-zinc-700" />
-            <h2 className="text-sm font-semibold text-zinc-200">
-              Select or Create a War-Room
-            </h2>
-            <p className="mt-1 max-w-md text-xs text-zinc-500">
-              Workmesh coordinates System 0 deterministic gates, System 1 Jev confidence routing,
-              and System 2 cross-model adversarial review in one unified workbench.
-            </p>
+          <div className="flex flex-1 flex-col overflow-y-auto bg-zinc-950 p-6">
+            <div className="mx-auto w-full max-w-3xl space-y-5 pt-4">
+              {/* Welcome & Readiness Card */}
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-5">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Layers className="h-5 w-5 text-sky-400" />
+                      <h2 className="text-base font-bold text-zinc-100">
+                        Workmesh Multi-Agent War-Room
+                      </h2>
+                    </div>
+                    <p className="mt-1 max-w-xl text-xs text-zinc-400">
+                      Configure LLM provider keys, TypeSafe Jev System 1 routing, and runtime
+                      profiles below—or launch a playbook immediately with your local CLI tools.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openSettings("keys")}
+                    className="inline-flex items-center gap-2 rounded-md border border-sky-500/50 bg-sky-500/15 px-3.5 py-2 text-xs font-bold text-sky-200 hover:bg-sky-500/25"
+                  >
+                    <KeyRound className="h-4 w-4" />
+                    <span>Configure Keys &amp; Providers</span>
+                  </button>
+                </div>
+
+                {/* Live Environment Readiness Pills */}
+                <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <div className="rounded-md border border-zinc-800 bg-zinc-950/80 px-3 py-2">
+                    <div className="font-mono text-[10px] uppercase text-zinc-500">
+                      Local Harnesses &amp; Tools
+                    </div>
+                    <div className="mt-0.5 font-mono text-xs font-bold text-zinc-100">
+                      {health ? `${availableToolsCount}/${health.tools.length} ready` : "..."}
+                    </div>
+                  </div>
+                  <div className="rounded-md border border-zinc-800 bg-zinc-950/80 px-3 py-2">
+                    <div className="font-mono text-[10px] uppercase text-zinc-500">
+                      System 1 Decision Gate (Jev)
+                    </div>
+                    <div
+                      className={`mt-0.5 font-mono text-xs font-bold ${
+                        health?.envFlags?.TYPESAFE_JEV_API_KEY
+                          ? "text-emerald-300"
+                          : "text-amber-300"
+                      }`}
+                    >
+                      {health?.envFlags?.TYPESAFE_JEV_API_KEY
+                        ? "TYPESAFE_JEV_API_KEY SET"
+                        : "UNSET (Offline Safe Fallback)"}
+                    </div>
+                  </div>
+                  <div className="rounded-md border border-zinc-800 bg-zinc-950/80 px-3 py-2">
+                    <div className="font-mono text-[10px] uppercase text-zinc-500">
+                      LLM Provider API Keys
+                    </div>
+                    <div className="mt-0.5 font-mono text-xs font-bold text-zinc-100">
+                      {configuredKeysCount > 0
+                        ? `${configuredKeysCount} configured`
+                        : "CLI-only (0 API keys set)"}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Dynamic Playbook Quick-Launch Cards */}
+              <div>
+                <div className="mb-2.5 flex items-center justify-between">
+                  <h3 className="font-mono text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                    Quick-Start Playbooks ({playbooks.length})
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => openSettings("roles")}
+                    className="font-mono text-[11px] text-sky-400 hover:underline"
+                  >
+                    Customize Role → Profile Mapping
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                  {playbooks.map((pb) => (
+                    <button
+                      key={pb.id}
+                      type="button"
+                      onClick={() => launchQuickPlaybook(pb)}
+                      className="flex flex-col justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5 text-left transition-all hover:border-sky-500/50 hover:bg-zinc-900"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[10.5px] font-bold text-sky-300">
+                            {pb.id}
+                          </span>
+                          <span className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-400">
+                            {pb.workspaceMode}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 text-xs font-semibold text-zinc-100">
+                          {pb.name}
+                        </div>
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          {Object.entries(pb.roles).map(([rid, r]) => (
+                            <span
+                              key={rid}
+                              className="rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-400"
+                            >
+                              {r.mention || `@${rid}`}→{r.profile}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="mt-3 flex items-center gap-1 border-t border-zinc-800/80 pt-2 font-mono text-[10.5px] font-semibold text-emerald-300">
+                        <Plus className="h-3 w-3" />
+                        <span>Launch Room ({pb.stages.length} stages)</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
           </div>
         ) : roomLoading && !roomDetail ? (
           <div className="flex flex-1 items-center justify-center bg-zinc-950 text-xs text-zinc-400">
@@ -965,6 +1146,14 @@ export function App() {
             </div>
           </div>
         </footer>
+      )}
+
+      {settingsOpen && (
+        <SettingsModal
+          initialTab={settingsTab}
+          onClose={() => setSettingsOpen(false)}
+          onSaved={handleSettingsSaved}
+        />
       )}
     </div>
   );

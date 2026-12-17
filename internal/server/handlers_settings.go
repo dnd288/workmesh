@@ -1,0 +1,563 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"workmesh/internal/config"
+	"workmesh/internal/gate"
+	"workmesh/internal/playbook"
+)
+
+type ProviderPreset struct {
+	Key         string `json:"key"`
+	ProfileID   string `json:"profileId"`
+	Label       string `json:"label"`
+	Executor    string `json:"executor"`
+	Provider    string `json:"provider,omitempty"`
+	BaseURL     string `json:"baseUrl,omitempty"`
+	APIKeyEnv   string `json:"apiKeyEnv,omitempty"`
+	Model       string `json:"model,omitempty"`
+	Permissions string `json:"permissions"`
+	TimeoutSec  int    `json:"timeoutSec"`
+}
+
+func defaultProviderPresets() []ProviderPreset {
+	return []ProviderPreset{
+		{
+			Key:         "deepseek",
+			ProfileID:   "deepseek_custom",
+			Label:       "DeepSeek (Chat / Reasoner)",
+			Executor:    "api",
+			Provider:    "openai_compatible",
+			BaseURL:     "https://api.deepseek.com/v1",
+			APIKeyEnv:   "DEEPSEEK_API_KEY",
+			Model:       "deepseek-chat",
+			Permissions: "read_only_scratch",
+			TimeoutSec:  300,
+		},
+		{
+			Key:         "openrouter",
+			ProfileID:   "openrouter_sonnet",
+			Label:       "OpenRouter (Claude / Gemini / Qwen)",
+			Executor:    "api",
+			Provider:    "openai_compatible",
+			BaseURL:     "https://openrouter.ai/api/v1",
+			APIKeyEnv:   "OPENROUTER_API_KEY",
+			Model:       "anthropic/claude-sonnet-4",
+			Permissions: "worktree_coder",
+			TimeoutSec:  600,
+		},
+		{
+			Key:         "openai",
+			ProfileID:   "openai_gpt",
+			Label:       "OpenAI Official",
+			Executor:    "api",
+			Provider:    "openai_compatible",
+			BaseURL:     "https://api.openai.com/v1",
+			APIKeyEnv:   "OPENAI_API_KEY",
+			Model:       "gpt-4.1",
+			Permissions: "worktree_coder",
+			TimeoutSec:  600,
+		},
+		{
+			Key:         "anthropic",
+			ProfileID:   "anthropic_sonnet",
+			Label:       "Anthropic Official (/v1/messages)",
+			Executor:    "api",
+			Provider:    "anthropic",
+			BaseURL:     "https://api.anthropic.com",
+			APIKeyEnv:   "ANTHROPIC_API_KEY",
+			Model:       "claude-sonnet-4-20250514",
+			Permissions: "worktree_coder",
+			TimeoutSec:  600,
+		},
+		{
+			Key:         "newapi",
+			ProfileID:   "newapi_gateway",
+			Label:       "New-API / LiteLLM / Custom Proxy",
+			Executor:    "api",
+			Provider:    "openai_compatible",
+			BaseURL:     "http://127.0.0.1:3000/v1",
+			APIKeyEnv:   "CUSTOM_OPENAI_API_KEY",
+			Model:       "deepseek-chat",
+			Permissions: "worktree_coder",
+			TimeoutSec:  600,
+		},
+		{
+			Key:         "ollama",
+			ProfileID:   "ollama_local",
+			Label:       "Ollama Local (OpenAI-Compatible)",
+			Executor:    "api",
+			Provider:    "openai_compatible",
+			BaseURL:     "http://127.0.0.1:11434/v1",
+			APIKeyEnv:   "CUSTOM_OPENAI_API_KEY",
+			Model:       "qwen2.5-coder:32b",
+			Permissions: "worktree_coder",
+			TimeoutSec:  600,
+		},
+	}
+}
+
+func (s *Server) buildSettingsPayload() map[string]any {
+	cfg := s.snapshotConfig()
+	_, pbList := s.snapshotPlaybooks()
+	rp := cfg.RuntimeProfiles
+	if rp.Evaluators == nil {
+		rp.Evaluators = map[string]config.EvaluatorConfig{}
+	}
+	if rp.PermissionPresets == nil {
+		rp.PermissionPresets = map[string]config.PermissionPreset{}
+	}
+	if rp.Profiles == nil {
+		rp.Profiles = map[string]config.ProfileConfig{}
+	}
+	if pbList == nil {
+		pbList = []playbook.Playbook{}
+	}
+	return map[string]any{
+		"settings":        config.BuildSettingsStatuses(cfg),
+		"runtimeProfiles": rp,
+		"playbooks":       pbList,
+		"providerPresets": defaultProviderPresets(),
+		"secretsPath":     cfg.SecretsPath,
+		"profilesPath":    cfg.ProfilesPath,
+	}
+}
+
+func (s *Server) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.buildSettingsPayload())
+}
+
+func (s *Server) handleSaveSecrets(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Values    map[string]string `json:"values"`
+		ClearKeys []string          `json:"clearKeys"`
+	}
+	if err := decodeJSONBody(r, &body, false); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON payload: "+err.Error())
+		return
+	}
+
+	cfg := s.snapshotConfig()
+	secPath := strings.TrimSpace(cfg.SecretsPath)
+	if secPath == "" {
+		dataDir := strings.TrimSpace(cfg.DataDir)
+		if dataDir == "" {
+			dataDir = "data"
+		}
+		secPath = filepath.Join(dataDir, "secrets.env")
+		s.cfgMu.Lock()
+		if s.cfg != nil {
+			s.cfg.SecretsPath = secPath
+		}
+		s.cfgMu.Unlock()
+	}
+
+	if err := config.SaveSecretsFile(secPath, body.Values, body.ClearKeys); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.ReloadRuntime(nil, nil); err != nil {
+		writeError(w, http.StatusInternalServerError, "saved secrets but reload failed: "+err.Error())
+		return
+	}
+
+	payload := s.buildSettingsPayload()
+	payload["health"] = s.snapshotConfig().BuildHealthReport(true)
+	writeJSON(w, http.StatusOK, payload)
+}
+
+func (s *Server) handleSaveProfiles(w http.ResponseWriter, r *http.Request) {
+	var rp config.RuntimeProfilesConfig
+	if err := decodeJSONBody(r, &rp, false); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON payload: "+err.Error())
+		return
+	}
+	if rp.Evaluators == nil {
+		rp.Evaluators = map[string]config.EvaluatorConfig{}
+	}
+	if rp.PermissionPresets == nil {
+		rp.PermissionPresets = map[string]config.PermissionPreset{}
+	}
+	if rp.Profiles == nil {
+		rp.Profiles = map[string]config.ProfileConfig{}
+	}
+
+	cfg := s.snapshotConfig()
+	if err := config.ValidateRuntimeProfiles(rp, cfg.SkillsDir); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	// Verify all loaded playbooks remain valid (blocks deleting a profile currently bound to a role).
+	_, pbList := s.snapshotPlaybooks()
+	for _, pb := range pbList {
+		if err := playbook.Validate(pb, rp); err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("playbook %q conflict: %v", pb.ID, err))
+			return
+		}
+	}
+
+	if strings.TrimSpace(cfg.ProfilesPath) != "" {
+		if err := config.SaveRuntimeProfiles(cfg.ProfilesPath, rp, cfg.SkillsDir); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if err := s.ReloadRuntime(&rp, nil); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	payload := s.buildSettingsPayload()
+	payload["health"] = s.snapshotConfig().BuildHealthReport(true)
+	writeJSON(w, http.StatusOK, payload)
+}
+
+func (s *Server) handleUpdatePlaybookRoles(w http.ResponseWriter, r *http.Request) {
+	playbookID := r.PathValue("id")
+	pb, ok := s.getPlaybook(playbookID)
+	if !ok {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("unknown playbook %q", playbookID))
+		return
+	}
+
+	var body struct {
+		Roles        map[string]string `json:"roles"`
+		RoleProfiles map[string]string `json:"roleProfiles"`
+	}
+	if err := decodeJSONBody(r, &body, false); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON payload: "+err.Error())
+		return
+	}
+	updates := body.Roles
+	if len(updates) == 0 {
+		updates = body.RoleProfiles
+	}
+	if len(updates) == 0 {
+		writeError(w, http.StatusBadRequest, "roles map is required")
+		return
+	}
+
+	// Deep copy roles map cleanly
+	nextRoles := make(map[string]playbook.Role, len(pb.Roles))
+	for k, v := range pb.Roles {
+		nextRoles[k] = v
+	}
+	for roleID, profID := range updates {
+		role, exists := nextRoles[roleID]
+		if !exists {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown role %q in playbook %q", roleID, playbookID))
+			return
+		}
+		role.Profile = strings.TrimSpace(profID)
+		nextRoles[roleID] = role
+	}
+	pb.Roles = nextRoles
+
+	cfg := s.snapshotConfig()
+	if err := playbook.Validate(pb, cfg.RuntimeProfiles); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	if strings.TrimSpace(cfg.PlaybooksDir) != "" {
+		if path, ferr := playbook.FindPlaybookPath(cfg.PlaybooksDir, playbookID); ferr == nil {
+			if serr := playbook.SaveFile(path, pb, cfg.RuntimeProfiles); serr != nil {
+				writeError(w, http.StatusInternalServerError, serr.Error())
+				return
+			}
+		}
+	}
+
+	if err := s.ReloadRuntime(nil, &pb); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	resp := s.buildSettingsPayload()
+	resp["playbook"] = pb
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleTestSetting(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Target    string `json:"target"` // jev | profile | crm | github | mework
+		ProfileID string `json:"profileId"`
+	}
+	if err := decodeJSONBody(r, &body, false); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON payload: "+err.Error())
+		return
+	}
+
+	target := strings.ToLower(strings.TrimSpace(body.Target))
+	cfg := s.snapshotConfig()
+	start := time.Now()
+
+	switch target {
+	case "jev":
+		evCfg, ok := cfg.RuntimeProfiles.Evaluators["jev"]
+		if !ok {
+			evCfg = config.EvaluatorConfig{
+				BaseURL:   gate.DefaultJevBaseURL,
+				Model:     gate.DefaultJevModel,
+				APIKeyEnv: "TYPESAFE_JEV_API_KEY",
+			}
+		}
+		apiKey := strings.TrimSpace(os.Getenv(firstNonEmpty(evCfg.APIKeyEnv, "TYPESAFE_JEV_API_KEY")))
+		if apiKey == "" {
+			apiKey = strings.TrimSpace(cfg.JevAPIKey)
+		}
+		if apiKey == "" {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":        false,
+				"target":    "jev",
+				"latencyMs": time.Since(start).Milliseconds(),
+				"message":   fmt.Sprintf("%s is not set — Jev currently uses fallback (%s or offline safe fallback)", firstNonEmpty(evCfg.APIKeyEnv, "TYPESAFE_JEV_API_KEY"), firstNonEmpty(evCfg.FallbackProfile, "none")),
+			})
+			return
+		}
+		client := gate.NewJevClientFromConfig(evCfg, apiKey)
+		client.Timeout = 6 * time.Second
+		resp, err := client.Evaluate(r.Context(), gate.EvalRequest{
+			State: "Workmesh connectivity probe: 1 + 1 = 2.",
+			Questions: []playbook.DecisionQuestion{
+				{ID: "ping", Kind: "noul", Prompt: "Does state confirm 1 + 1 = 2?"},
+			},
+			Model: evCfg.Model,
+		})
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":        false,
+				"target":    "jev",
+				"latencyMs": time.Since(start).Milliseconds(),
+				"message":   err.Error(),
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":        true,
+			"target":    "jev",
+			"latencyMs": resp.LatencyMs,
+			"model":     resp.Model,
+			"message":   fmt.Sprintf("Connected to %s (%s), confidence=%.2f", evCfg.BaseURL, resp.Model, resp.MinConfidence),
+		})
+
+	case "profile":
+		profID := strings.TrimSpace(body.ProfileID)
+		prof, ok := cfg.RuntimeProfiles.Profiles[profID]
+		if !ok {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown profile %q", profID))
+			return
+		}
+		if prof.Executor == "api" {
+			ok, detail, msg := probeAPIProfile(r.Context(), prof)
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":        ok,
+				"target":    "profile",
+				"profileId": profID,
+				"latencyMs": time.Since(start).Milliseconds(),
+				"detail":    detail,
+				"message":   msg,
+			})
+			return
+		}
+		check := config.CheckBinary(prof.Executor, prof.Binary, false, profID)
+		if !check.Available {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":        false,
+				"target":    "profile",
+				"profileId": profID,
+				"latencyMs": time.Since(start).Milliseconds(),
+				"message":   fmt.Sprintf("Binary not found: %s", firstNonEmpty(prof.Binary, prof.Executor)),
+			})
+			return
+		}
+		pCtx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(pCtx, check.Path, "--version").CombinedOutput()
+		verLine := strings.TrimSpace(strings.Split(strings.TrimSpace(string(out)), "\n")[0])
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":        true,
+				"target":    "profile",
+				"profileId": profID,
+				"latencyMs": time.Since(start).Milliseconds(),
+				"detail":    check.Path,
+				"message":   fmt.Sprintf("Binary exists at %s (--version returned: %v)", check.Path, err),
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":        true,
+			"target":    "profile",
+			"profileId": profID,
+			"latencyMs": time.Since(start).Milliseconds(),
+			"detail":    check.Path,
+			"message":   fmt.Sprintf("CLI ready (%s): %s", check.Path, firstNonEmpty(verLine, "ok")),
+		})
+
+	case "crm":
+		_, _, crmAdp, _, _, _ := s.snapshotAdapters()
+		deals, err := crmAdp.ListDeals(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":        false,
+				"target":    "crm",
+				"latencyMs": time.Since(start).Milliseconds(),
+				"message":   err.Error(),
+			})
+			return
+		}
+		mode := "live"
+		if crmAdp.MockMode {
+			mode = "mock"
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":        true,
+			"target":    "crm",
+			"latencyMs": time.Since(start).Milliseconds(),
+			"message":   fmt.Sprintf("CRM %s mode OK — %d deal(s) available", mode, len(deals)),
+		})
+
+	case "github":
+		ghCheck := config.CheckBinary("gh", "", false, "gh")
+		hasToken := strings.TrimSpace(cfg.GitHubToken) != "" || strings.TrimSpace(os.Getenv("GITHUB_TOKEN")) != ""
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":        ghCheck.Available || hasToken,
+			"target":    "github",
+			"latencyMs": time.Since(start).Milliseconds(),
+			"message":   fmt.Sprintf("gh CLI=%v (%s), GITHUB_TOKEN set=%v", ghCheck.Available, ghCheck.Path, hasToken),
+		})
+
+	case "mework":
+		_, _, _, _, mwAdp, _ := s.snapshotAdapters()
+		if mwAdp == nil || !mwAdp.IsConfigured() {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":        false,
+				"target":    "mework",
+				"latencyMs": time.Since(start).Milliseconds(),
+				"message":   "WORKMESH_MEWORK_URL is not configured",
+			})
+			return
+		}
+		pCtx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+		defer cancel()
+		req, _ := http.NewRequestWithContext(pCtx, http.MethodGet, strings.TrimRight(cfg.MeworkURL, "/")+"/health", nil)
+		resp, err := (&http.Client{Timeout: 4 * time.Second}).Do(req)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":        false,
+				"target":    "mework",
+				"latencyMs": time.Since(start).Milliseconds(),
+				"message":   err.Error(),
+			})
+			return
+		}
+		_ = resp.Body.Close()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":        resp.StatusCode < 500,
+			"target":    "mework",
+			"latencyMs": time.Since(start).Milliseconds(),
+			"message":   fmt.Sprintf("Mework responded HTTP %d from %s", resp.StatusCode, cfg.MeworkURL),
+		})
+
+	default:
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("unsupported test target %q", target))
+	}
+}
+
+func probeAPIProfile(ctx context.Context, prof config.ProfileConfig) (bool, string, string) {
+	base := strings.TrimRight(strings.TrimSpace(prof.BaseURL), "/")
+	if base == "" {
+		return false, "", "base_url is required for api profile"
+	}
+	isLocal := strings.Contains(base, "127.0.0.1") || strings.Contains(base, "localhost")
+	apiKey := ""
+	if prof.APIKeyEnv != "" {
+		apiKey = strings.TrimSpace(os.Getenv(prof.APIKeyEnv))
+	}
+	if apiKey == "" && !isLocal {
+		return false, prof.APIKeyEnv, fmt.Sprintf("Environment key %s is not set", firstNonEmpty(prof.APIKeyEnv, "API_KEY"))
+	}
+
+	pCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	client := &http.Client{Timeout: 8 * time.Second}
+
+	if strings.EqualFold(prof.Provider, "anthropic") {
+		payload, _ := json.Marshal(map[string]any{
+			"model":      firstNonEmpty(prof.Model, "claude-sonnet-4-20250514"),
+			"max_tokens": 1,
+			"messages":   []map[string]string{{"role": "user", "content": "ping"}},
+		})
+		req, err := http.NewRequestWithContext(pCtx, http.MethodPost, base+"/v1/messages", bytes.NewReader(payload))
+		if err != nil {
+			return false, "", err.Error()
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("x-api-key", apiKey)
+		req.Header.Set("anthropic-version", "2023-06-01")
+		resp, err := client.Do(req)
+		if err != nil {
+			return false, "", err.Error()
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		_ = resp.Body.Close()
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return true, base, fmt.Sprintf("Anthropic OK (HTTP %d, model %s)", resp.StatusCode, prof.Model)
+		}
+		return false, base, fmt.Sprintf("Anthropic HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+
+	req, err := http.NewRequestWithContext(pCtx, http.MethodGet, base+"/models", nil)
+	if err != nil {
+		return false, "", err.Error()
+	}
+	if apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, "", err.Error()
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return true, base, fmt.Sprintf("OpenAI-compatible OK (HTTP %d, model %s)", resp.StatusCode, prof.Model)
+	}
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+		// Some gateways disable GET /models: probe minimal chat completion instead
+		cBody, _ := json.Marshal(map[string]any{
+			"model":      prof.Model,
+			"max_tokens": 1,
+			"messages":   []map[string]string{{"role": "user", "content": "ping"}},
+		})
+		creq, _ := http.NewRequestWithContext(pCtx, http.MethodPost, base+"/chat/completions", bytes.NewReader(cBody))
+		creq.Header.Set("Content-Type", "application/json")
+		if apiKey != "" {
+			creq.Header.Set("Authorization", "Bearer "+apiKey)
+		}
+		cresp, cerr := client.Do(creq)
+		if cerr != nil {
+			return false, base, cerr.Error()
+		}
+		cb, _ := io.ReadAll(io.LimitReader(cresp.Body, 512))
+		_ = cresp.Body.Close()
+		if cresp.StatusCode >= 200 && cresp.StatusCode < 300 {
+			return true, base, fmt.Sprintf("Chat Completions OK (HTTP %d, model %s)", cresp.StatusCode, prof.Model)
+		}
+		return false, base, fmt.Sprintf("HTTP %d: %s", cresp.StatusCode, strings.TrimSpace(string(cb)))
+	}
+	return false, base, fmt.Sprintf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+}

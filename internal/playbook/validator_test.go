@@ -1,6 +1,7 @@
 package playbook
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -74,5 +75,39 @@ func TestValidatorRejectsCyclesMaxLoopsAndUnknownProfile(t *testing.T) {
 	}
 	if err := Validate(pbProfile, rp); err == nil {
 		t.Fatalf("expected unknown profile error, got nil")
+	}
+}
+
+func TestSaveFileAndFindPlaybookPath(t *testing.T) {
+	rp := loadTestProfiles(t)
+	tmp := t.TempDir()
+
+	pb := Playbook{
+		ID:            "custom-test-pb",
+		Name:          "Custom Test PB",
+		WorkspaceMode: "scratch_ro",
+		Roles: map[string]Role{
+			"ba": {Label: "BA", Mention: "@ba", Profile: "deepseek_flash"},
+		},
+		Stages: []Stage{
+			{ID: "step1", Kind: "sequential", Role: "ba", Prompt: "Analyze"},
+		},
+	}
+	target := filepath.Join(tmp, "custom.yaml")
+	if err := SaveFile(target, pb, rp); err != nil {
+		t.Fatalf("SaveFile: %v", err)
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("expected file on disk: %v", err)
+	}
+
+	found, err := FindPlaybookPath(tmp, "custom-test-pb")
+	if err != nil || found != target {
+		t.Fatalf("FindPlaybookPath got (%q, %v), want %q", found, err, target)
+	}
+
+	loaded, err := LoadFile(found, rp)
+	if err != nil || loaded.ID != pb.ID {
+		t.Fatalf("LoadFile after SaveFile failed: %v", err)
 	}
 }

@@ -18,27 +18,30 @@ type Config struct {
 	Bind            string
 	Tailscale       bool
 	TailscaleIP     string
-	DBPath          string
-	DataDir         string
-	ProfilesPath    string
-	PlaybooksDir    string
-	SkillsDir       string
-	HMACSecret      string
-	CRMURL          string
-	CRMAPIToken     string
-	CRMMockMode     bool
-	CVDir           string
-	MeworkURL       string
-	MeworkSecret    string
-	JevAPIKey       string
-	DeepSeekAPIKey  string
-	OpenAIAPIKey    string
-	AnthropicAPIKey string
-	GitHubToken     string
-	MelloAPIKey     string
-	MelloBaseURL    string
-	BlazoEndpoint   string
-	SelfBinPath     string
+	DBPath             string
+	DataDir            string
+	SecretsPath        string
+	ProfilesPath       string
+	PlaybooksDir       string
+	SkillsDir          string
+	HMACSecret         string
+	CRMURL             string
+	CRMAPIToken        string
+	CRMMockMode        bool
+	CVDir              string
+	MeworkURL          string
+	MeworkSecret       string
+	JevAPIKey          string
+	DeepSeekAPIKey     string
+	OpenAIAPIKey       string
+	AnthropicAPIKey    string
+	OpenRouterAPIKey   string
+	CustomOpenAIAPIKey string
+	GitHubToken        string
+	MelloAPIKey        string
+	MelloBaseURL       string
+	BlazoEndpoint      string
+	SelfBinPath        string
 
 	RuntimeProfiles RuntimeProfilesConfig
 }
@@ -116,39 +119,30 @@ func envBool(key string, fallback bool) bool {
 }
 
 func Load() (*Config, error) {
+	dataDir := envOr("WORKMESH_DATA_DIR", "data")
+	secretsPath := filepath.Join(dataDir, "secrets.env")
+	LoadEnvFiles(false, ".env", secretsPath)
+
 	port, err := strconv.Atoi(envOr("WORKMESH_PORT", "3090"))
 	if err != nil || port <= 0 {
 		port = 3090
 	}
 	selfBin, _ := os.Executable()
-	crmURL := envOr("WORKMESH_CRM_URL", "")
 	cfg := &Config{
-		Port:            port,
-		Bind:            envOr("WORKMESH_BIND", "127.0.0.1"),
-		Tailscale:       envBool("WORKMESH_TAILSCALE", false),
-		TailscaleIP:     DetectTailscaleIP(),
-		DBPath:          envOr("WORKMESH_DB_PATH", "data/workmesh.db"),
-		DataDir:         envOr("WORKMESH_DATA_DIR", "data"),
-		ProfilesPath:    envOr("WORKMESH_PROFILES_PATH", "configs/runtime-profiles.yaml"),
-		PlaybooksDir:    envOr("WORKMESH_PLAYBOOKS_DIR", "playbooks"),
-		SkillsDir:       envOr("WORKMESH_SKILLS_DIR", "skills"),
-		HMACSecret:      envOr("WORKMESH_HMAC_SECRET", "workmesh-dev-hmac-secret"),
-		CRMURL:          crmURL,
-		CRMAPIToken:     envOr("CRM_API_TOKEN", ""),
-		CRMMockMode:     envBool("CRM_MOCK_MODE", crmURL == ""),
-		CVDir:           envOr("WORKMESH_CV_DIR", ""),
-		MeworkURL:       envOr("WORKMESH_MEWORK_URL", ""),
-		MeworkSecret:    envOr("MEWORK_WEBHOOK_SECRET", envOr("WORKMESH_HMAC_SECRET", "workmesh-dev-hmac-secret")),
-		JevAPIKey:       envOr("TYPESAFE_JEV_API_KEY", ""),
-		DeepSeekAPIKey:  envOr("DEEPSEEK_API_KEY", ""),
-		OpenAIAPIKey:    envOr("OPENAI_API_KEY", ""),
-		AnthropicAPIKey: envOr("ANTHROPIC_API_KEY", ""),
-		GitHubToken:     envOr("GITHUB_TOKEN", ""),
-		MelloAPIKey:     envOr("MELLO_API_KEY", ""),
-		MelloBaseURL:    envOr("MELLO_BASE_URL", ""),
-		BlazoEndpoint:   envOr("BLAZO_ENDPOINT", envOr("OTEL_EXPORTER_OTLP_ENDPOINT", "")),
-		SelfBinPath:     selfBin,
+		Port:         port,
+		Bind:         envOr("WORKMESH_BIND", "127.0.0.1"),
+		Tailscale:    envBool("WORKMESH_TAILSCALE", false),
+		TailscaleIP:  DetectTailscaleIP(),
+		DBPath:       envOr("WORKMESH_DB_PATH", filepath.Join(dataDir, "workmesh.db")),
+		DataDir:      dataDir,
+		SecretsPath:  secretsPath,
+		ProfilesPath: envOr("WORKMESH_PROFILES_PATH", "configs/runtime-profiles.yaml"),
+		PlaybooksDir: envOr("WORKMESH_PLAYBOOKS_DIR", "playbooks"),
+		SkillsDir:    envOr("WORKMESH_SKILLS_DIR", "skills"),
+		HMACSecret:   envOr("WORKMESH_HMAC_SECRET", "workmesh-dev-hmac-secret"),
+		SelfBinPath:  selfBin,
 	}
+	cfg.RefreshFromEnv()
 
 	if _, err := os.Stat(cfg.ProfilesPath); err == nil {
 		rp, err := LoadRuntimeProfiles(cfg.ProfilesPath, cfg.SkillsDir)
@@ -158,6 +152,76 @@ func Load() (*Config, error) {
 		cfg.RuntimeProfiles = rp
 	}
 	return cfg, nil
+}
+
+// RefreshFromEnv reloads environment variables (including managed secrets) into Config fields.
+func (c *Config) RefreshFromEnv() {
+	if c == nil {
+		return
+	}
+	c.CRMURL = envOr("WORKMESH_CRM_URL", "")
+	c.CRMAPIToken = envOr("CRM_API_TOKEN", "")
+	c.CRMMockMode = envBool("CRM_MOCK_MODE", c.CRMURL == "")
+	c.CVDir = envOr("WORKMESH_CV_DIR", "")
+	c.MeworkURL = envOr("WORKMESH_MEWORK_URL", "")
+	c.MeworkSecret = envOr("MEWORK_WEBHOOK_SECRET", envOr("WORKMESH_HMAC_SECRET", "workmesh-dev-hmac-secret"))
+	c.JevAPIKey = envOr("TYPESAFE_JEV_API_KEY", "")
+	c.DeepSeekAPIKey = envOr("DEEPSEEK_API_KEY", "")
+	c.OpenAIAPIKey = envOr("OPENAI_API_KEY", "")
+	c.AnthropicAPIKey = envOr("ANTHROPIC_API_KEY", "")
+	c.OpenRouterAPIKey = envOr("OPENROUTER_API_KEY", "")
+	c.CustomOpenAIAPIKey = envOr("CUSTOM_OPENAI_API_KEY", "")
+	c.GitHubToken = envOr("GITHUB_TOKEN", "")
+	c.MelloAPIKey = envOr("MELLO_API_KEY", "")
+	c.MelloBaseURL = envOr("MELLO_BASE_URL", "")
+	c.BlazoEndpoint = envOr("BLAZO_ENDPOINT", envOr("OTEL_EXPORTER_OTLP_ENDPOINT", ""))
+}
+
+// SaveRuntimeProfiles validates rp against skillsDir and writes it atomically to path.
+func SaveRuntimeProfiles(path string, rp RuntimeProfilesConfig, skillsDir string) error {
+	if strings.TrimSpace(path) == "" {
+		return fmt.Errorf("profiles path cannot be empty")
+	}
+	if err := ValidateRuntimeProfiles(rp, skillsDir); err != nil {
+		return err
+	}
+	out, err := yaml.Marshal(&rp)
+	if err != nil {
+		return fmt.Errorf("marshal runtime profiles: %w", err)
+	}
+	dir := filepath.Dir(path)
+	if dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("mkdir profiles dir: %w", err)
+		}
+	}
+	tmp, err := os.CreateTemp(dir, ".runtime-profiles-*.yaml")
+	if err != nil {
+		return fmt.Errorf("create temp profiles file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(out); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return fmt.Errorf("rename runtime profiles: %w", err)
+	}
+	cleanup = false
+	return nil
 }
 
 func LoadRuntimeProfiles(path, skillsDir string) (RuntimeProfilesConfig, error) {
@@ -316,14 +380,16 @@ func (c *Config) BuildHealthReport(dbWritable bool) HealthReport {
 	}
 
 	envFlags := map[string]bool{
-		"TYPESAFE_JEV_API_KEY": strings.TrimSpace(c.JevAPIKey) != "",
-		"DEEPSEEK_API_KEY":     strings.TrimSpace(c.DeepSeekAPIKey) != "",
-		"OPENAI_API_KEY":       strings.TrimSpace(c.OpenAIAPIKey) != "",
-		"ANTHROPIC_API_KEY":    strings.TrimSpace(c.AnthropicAPIKey) != "",
-		"CRM_API_TOKEN":        strings.TrimSpace(c.CRMAPIToken) != "",
-		"CRM_MOCK_MODE":        c.CRMMockMode,
-		"MEWORK_CONFIGURED":    strings.TrimSpace(c.MeworkURL) != "",
-		"BLAZO_CONFIGURED":     strings.TrimSpace(c.BlazoEndpoint) != "",
+		"TYPESAFE_JEV_API_KEY":  strings.TrimSpace(c.JevAPIKey) != "",
+		"DEEPSEEK_API_KEY":      strings.TrimSpace(c.DeepSeekAPIKey) != "",
+		"OPENAI_API_KEY":        strings.TrimSpace(c.OpenAIAPIKey) != "",
+		"ANTHROPIC_API_KEY":     strings.TrimSpace(c.AnthropicAPIKey) != "",
+		"OPENROUTER_API_KEY":    strings.TrimSpace(c.OpenRouterAPIKey) != "",
+		"CUSTOM_OPENAI_API_KEY": strings.TrimSpace(c.CustomOpenAIAPIKey) != "",
+		"CRM_API_TOKEN":         strings.TrimSpace(c.CRMAPIToken) != "",
+		"CRM_MOCK_MODE":         c.CRMMockMode,
+		"MEWORK_CONFIGURED":     strings.TrimSpace(c.MeworkURL) != "",
+		"BLAZO_CONFIGURED":      strings.TrimSpace(c.BlazoEndpoint) != "",
 	}
 
 	return HealthReport{

@@ -1,0 +1,1254 @@
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  CheckCircle2,
+  Cpu,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  Plug,
+  Plus,
+  RefreshCw,
+  Save,
+  Shield,
+  Sliders,
+  Trash2,
+  Workflow,
+  X,
+  XCircle,
+  Zap,
+} from "lucide-react";
+import { api } from "../lib/api";
+import type {
+  EvaluatorConfig,
+  Playbook,
+  ProfileConfig,
+  ProviderPreset,
+  RuntimeProfilesResponse,
+  SettingStatus,
+  SettingsResponse,
+  TestConnectionResponse,
+} from "../types";
+
+type SettingsTab = "keys" | "profiles" | "roles" | "integrations";
+
+interface SettingsModalProps {
+  initialTab?: SettingsTab;
+  onClose: () => void;
+  onSaved: (res: SettingsResponse) => void;
+}
+
+const EXECUTOR_OPTIONS = ["api", "claude", "agy", "opencode", "pi", "codex", "muse", "omp"];
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  initialTab = "keys",
+  onClose,
+  onSaved,
+}) => {
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<SettingsResponse | null>(null);
+
+  // Editable secret/setting drafts
+  const [secretDrafts, setSecretDrafts] = useState<Record<string, string>>({});
+  const [clearQueue, setClearQueue] = useState<Record<string, boolean>>({});
+  const [revealed, setRevealed] = useState<Record<string, boolean>>({});
+  const [customKeyName, setCustomKeyName] = useState("");
+  const [customKeyVal, setCustomKeyVal] = useState("");
+
+  // Editable Jev + Profiles copy
+  const [rpDraft, setRpDraft] = useState<RuntimeProfilesResponse | null>(null);
+  const [newProfileId, setNewProfileId] = useState("");
+
+  // Playbook Roles editing
+  const [selectedPbId, setSelectedPbId] = useState<string>("");
+  const [roleDrafts, setRoleDrafts] = useState<Record<string, string>>({});
+
+  // Save / Probe feedback
+  const [saving, setSaving] = useState(false);
+  const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [probeBusy, setProbeBusy] = useState<string | null>(null);
+  const [probeResults, setProbeResults] = useState<Record<string, TestConnectionResponse>>({});
+
+  const applySettingsPayload = (res: SettingsResponse) => {
+    setData(res);
+    setRpDraft(structuredClone(res.runtimeProfiles));
+
+    const nextDrafts: Record<string, string> = {};
+    for (const st of res.settings) {
+      if (!st.isSecret) {
+        nextDrafts[st.key] = st.value ?? (st.inputType === "boolean" ? "false" : "");
+      } else {
+        nextDrafts[st.key] = "";
+      }
+    }
+    setSecretDrafts(nextDrafts);
+    setClearQueue({});
+
+    const activePb =
+      res.playbooks.find((p) => p.id === selectedPbId) ?? res.playbooks[0];
+    if (activePb) {
+      setSelectedPbId(activePb.id);
+      const map: Record<string, string> = {};
+      for (const [roleId, role] of Object.entries(activePb.roles)) {
+        map[roleId] = role.profile;
+      }
+      setRoleDrafts(map);
+    }
+  };
+
+  const loadSettings = async () => {
+    setLoading(true);
+    setBanner(null);
+    try {
+      const res = await api.getSettings();
+      applySettingsPayload(res);
+    } catch (err) {
+      setBanner({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Failed to load settings",
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadSettings();
+  }, []);
+
+  const selectedPlaybook: Playbook | undefined = useMemo(
+    () => data?.playbooks.find((p) => p.id === selectedPbId),
+    [data?.playbooks, selectedPbId]
+  );
+
+  useEffect(() => {
+    if (!selectedPlaybook) return;
+    const map: Record<string, string> = {};
+    for (const [roleId, role] of Object.entries(selectedPlaybook.roles)) {
+      map[roleId] = role.profile;
+    }
+    setRoleDrafts(map);
+  }, [selectedPlaybook]);
+
+  const providerSettings = useMemo(
+    () => (data?.settings ?? []).filter((s) => s.group === "providers"),
+    [data?.settings]
+  );
+  const integrationSettings = useMemo(
+    () => (data?.settings ?? []).filter((s) => s.group === "integrations"),
+    [data?.settings]
+  );
+
+  const jevEvaluator: EvaluatorConfig = rpDraft?.evaluators?.jev ?? {
+    baseUrl: "https://api.typesafe.ai/v1",
+    model: "jev-latest",
+    apiKeyEnv: "TYPESAFE_JEV_API_KEY",
+    timeoutMs: 8000,
+    maxStateTokens: 64000,
+    maxQuestionTokens: 32000,
+    allowLongContext262k: false,
+    fallbackProfile: "deepseek_flash",
+  };
+
+  const updateJevField = <K extends keyof EvaluatorConfig>(key: K, val: EvaluatorConfig[K]) => {
+    setRpDraft((prev) => {
+      if (!prev) return prev;
+      const cur = prev.evaluators?.jev ?? jevEvaluator;
+      return {
+        ...prev,
+        evaluators: {
+          ...prev.evaluators,
+          jev: { ...cur, [key]: val },
+        },
+      };
+    });
+  };
+
+  const handleSaveKeysAndJev = async () => {
+    setSaving(true);
+    setBanner(null);
+    try {
+      // 1. Save secret/env updates (including optional custom key)
+      const values: Record<string, string> = {};
+      const clearKeys: string[] = [];
+
+      for (const st of providerSettings) {
+        if (clearQueue[st.key]) {
+          clearKeys.push(st.key);
+          continue;
+        }
+        const v = (secretDrafts[st.key] ?? "").trim();
+        if (v !== "") values[st.key] = v;
+      }
+
+      if (customKeyName.trim() && customKeyVal.trim()) {
+        values[customKeyName.trim().toUpperCase()] = customKeyVal.trim();
+      }
+
+      let latest = await api.saveSecrets({ values, clearKeys });
+
+      // 2. Also save Jev evaluator config if edited
+      if (rpDraft) {
+        latest = await api.saveProfiles({
+          ...latest.runtimeProfiles,
+          evaluators: rpDraft.evaluators,
+        });
+      }
+
+      setCustomKeyName("");
+      setCustomKeyVal("");
+      applySettingsPayload(latest);
+      onSaved(latest);
+      setBanner({
+        kind: "ok",
+        text: `Saved & hot-reloaded to ${latest.secretsPath || "data/secrets.env"} (no restart needed).`,
+      });
+    } catch (err) {
+      setBanner({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Failed to save API keys",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveIntegrations = async () => {
+    setSaving(true);
+    setBanner(null);
+    try {
+      const values: Record<string, string> = {};
+      const clearKeys: string[] = [];
+
+      for (const st of integrationSettings) {
+        if (clearQueue[st.key]) {
+          clearKeys.push(st.key);
+          continue;
+        }
+        const v = (secretDrafts[st.key] ?? "").trim();
+        if (st.isSecret) {
+          if (v !== "") values[st.key] = v;
+        } else {
+          if (v === "" && st.isSet) {
+            clearKeys.push(st.key);
+          } else if (v !== "") {
+            values[st.key] = v;
+          }
+        }
+      }
+
+      const latest = await api.saveSecrets({ values, clearKeys });
+      applySettingsPayload(latest);
+      onSaved(latest);
+      setBanner({
+        kind: "ok",
+        text: "Saved integration settings & reloaded adapters live.",
+      });
+    } catch (err) {
+      setBanner({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Failed to save integrations",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveProfiles = async () => {
+    if (!rpDraft) return;
+    setSaving(true);
+    setBanner(null);
+    try {
+      const latest = await api.saveProfiles(rpDraft);
+      applySettingsPayload(latest);
+      onSaved(latest);
+      setBanner({
+        kind: "ok",
+        text: `Saved ${Object.keys(latest.runtimeProfiles.profiles).length} profiles to ${latest.profilesPath} & hot-reloaded.`,
+      });
+    } catch (err) {
+      setBanner({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Failed to save profiles",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveRoles = async () => {
+    if (!selectedPlaybook) return;
+    setSaving(true);
+    setBanner(null);
+    try {
+      const latest = await api.updatePlaybookRoles(selectedPlaybook.id, roleDrafts);
+      applySettingsPayload(latest);
+      onSaved(latest);
+      setBanner({
+        kind: "ok",
+        text: `Saved role profile mapping for ${selectedPlaybook.id} & reloaded engine.`,
+      });
+    } catch (err) {
+      setBanner({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Failed to update playbook roles",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTest = async (
+    target: "jev" | "profile" | "crm" | "github" | "mework",
+    profileId?: string
+  ) => {
+    const key = profileId ? `profile:${profileId}` : target;
+    setProbeBusy(key);
+    try {
+      const res = await api.testConnection({ target, profileId });
+      setProbeResults((prev) => ({ ...prev, [key]: res }));
+    } catch (err) {
+      setProbeResults((prev) => ({
+        ...prev,
+        [key]: {
+          ok: false,
+          target,
+          profileId,
+          latencyMs: 0,
+          message: err instanceof Error ? err.message : "Probe error",
+        },
+      }));
+    } finally {
+      setProbeBusy(null);
+    }
+  };
+
+  const addProfileFromPreset = (preset: ProviderPreset) => {
+    if (!rpDraft) return;
+    let id = preset.profileId;
+    let suffix = 2;
+    while (rpDraft.profiles[id]) {
+      id = `${preset.profileId}_${suffix}`;
+      suffix++;
+    }
+    const nextProf: ProfileConfig = {
+      executor: preset.executor,
+      provider: preset.provider,
+      baseUrl: preset.baseUrl,
+      apiKeyEnv: preset.apiKeyEnv,
+      model: preset.model,
+      permissions: preset.permissions || "worktree_coder",
+      timeoutSec: preset.timeoutSec || 600,
+    };
+    setRpDraft({
+      ...rpDraft,
+      profiles: { ...rpDraft.profiles, [id]: nextProf },
+    });
+    setBanner({
+      kind: "ok",
+      text: `Added preset profile "${id}". Click Save Profiles below to persist & activate.`,
+    });
+  };
+
+  const addCustomCLIProfile = () => {
+    if (!rpDraft) return;
+    const raw = newProfileId
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, "_");
+    const id = raw || `custom_cli_${Object.keys(rpDraft.profiles).length + 1}`;
+    if (rpDraft.profiles[id]) {
+      setBanner({ kind: "err", text: `Profile "${id}" already exists.` });
+      return;
+    }
+    setRpDraft({
+      ...rpDraft,
+      profiles: {
+        ...rpDraft.profiles,
+        [id]: {
+          executor: "claude",
+          model: "sonnet",
+          permissions: "worktree_coder",
+          timeoutSec: 600,
+        },
+      },
+    });
+    setNewProfileId("");
+  };
+
+  const updateProfile = (id: string, patch: Partial<ProfileConfig>) => {
+    setRpDraft((prev) => {
+      if (!prev || !prev.profiles[id]) return prev;
+      return {
+        ...prev,
+        profiles: {
+          ...prev.profiles,
+          [id]: { ...prev.profiles[id], ...patch },
+        },
+      };
+    });
+  };
+
+  const deleteProfile = (id: string) => {
+    setRpDraft((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev.profiles };
+      delete next[id];
+      return { ...prev, profiles: next };
+    });
+  };
+
+  const renderSettingRow = (st: SettingStatus) => {
+    const isRevealed = !!revealed[st.key];
+    const isCleared = !!clearQueue[st.key];
+
+    if (st.inputType === "boolean") {
+      const checked = (secretDrafts[st.key] ?? "false").toLowerCase() === "true";
+      return (
+        <div
+          key={st.key}
+          className="flex items-center justify-between rounded-md border border-zinc-800 bg-zinc-900/50 px-3 py-2"
+        >
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-zinc-100">{st.label}</span>
+              <span className="font-mono text-[10px] text-zinc-500">{st.key}</span>
+            </div>
+            <p className="text-[11px] text-zinc-400">{st.hint}</p>
+          </div>
+          <label className="flex cursor-pointer items-center gap-2 font-mono text-xs text-zinc-200">
+            <input
+              type="checkbox"
+              checked={checked}
+              onChange={(e) =>
+                setSecretDrafts((prev) => ({
+                  ...prev,
+                  [st.key]: e.target.checked ? "true" : "false",
+                }))
+              }
+            />
+            <span>{checked ? "ON (Mock)" : "OFF (Live)"}</span>
+          </label>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        key={st.key}
+        className="rounded-md border border-zinc-800 bg-zinc-900/50 px-3 py-2.5"
+      >
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-zinc-100">{st.label}</span>
+              <span className="rounded bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                {st.key}
+              </span>
+            </div>
+            <p className="mt-0.5 text-[11px] text-zinc-400">{st.hint}</p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {isCleared ? (
+              <span className="rounded border border-rose-500/40 bg-rose-500/10 px-1.5 py-0.5 font-mono text-[10px] text-rose-300">
+                will clear on save
+              </span>
+            ) : st.isSet ? (
+              <span className="rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                SET {st.maskedValue ? `(${st.maskedValue})` : ""}
+              </span>
+            ) : (
+              <span className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
+                UNSET
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <input
+            type={st.isSecret && !isRevealed ? "password" : "text"}
+            value={secretDrafts[st.key] ?? ""}
+            onChange={(e) => {
+              const val = e.target.value;
+              setSecretDrafts((prev) => ({ ...prev, [st.key]: val }));
+              if (clearQueue[st.key]) {
+                setClearQueue((prev) => ({ ...prev, [st.key]: false }));
+              }
+            }}
+            placeholder={
+              st.isSecret
+                ? st.isSet
+                  ? `Leave blank to keep existing (${st.maskedValue || "set"}) or paste new key...`
+                  : `Paste ${st.key}...`
+                : `Enter ${st.key}...`
+            }
+            className="min-w-0 flex-1 rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-sky-500 focus:outline-none"
+          />
+          {st.isSecret && (
+            <button
+              type="button"
+              onClick={() =>
+                setRevealed((prev) => ({ ...prev, [st.key]: !prev[st.key] }))
+              }
+              className="rounded border border-zinc-700 bg-zinc-900 p-1.5 text-zinc-400 hover:text-zinc-100"
+              title={isRevealed ? "Hide input" : "Show input"}
+            >
+              {isRevealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            </button>
+          )}
+          {(st.isSet || (secretDrafts[st.key] ?? "") !== "") && (
+            <button
+              type="button"
+              onClick={() => {
+                setSecretDrafts((prev) => ({ ...prev, [st.key]: "" }));
+                setClearQueue((prev) => ({ ...prev, [st.key]: !prev[st.key] }));
+              }}
+              className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 font-mono text-[10.5px] text-zinc-300 hover:border-rose-500/40 hover:text-rose-300"
+            >
+              {isCleared ? "Undo" : "Clear"}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
+      <div className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-zinc-700 bg-zinc-950 shadow-2xl">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900/70 px-4 py-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-7 w-7 items-center justify-center rounded-md border border-sky-500/40 bg-sky-500/15 text-sky-300">
+              <Sliders className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-zinc-100">
+                Workmesh Settings &amp; Provider Center
+              </h2>
+              <p className="font-mono text-[10.5px] text-zinc-400">
+                Hot-reloads immediately without server restart · Secrets stored mode 0600 in{" "}
+                {data?.secretsPath || "data/secrets.env"}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadSettings()}
+              className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono text-[11px] text-zinc-300 hover:bg-zinc-800"
+            >
+              <RefreshCw className="h-3 w-3" />
+              <span>Reload</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded border border-zinc-800 p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Navigation Tabs */}
+        <div className="grid grid-cols-4 border-b border-zinc-800 bg-zinc-900/40">
+          {(
+            [
+              { id: "keys", label: "API Keys & Jev", icon: KeyRound },
+              { id: "profiles", label: "Providers & Profiles", icon: Cpu },
+              { id: "roles", label: "Playbook Roles", icon: Workflow },
+              { id: "integrations", label: "Integrations", icon: Plug },
+            ] as const
+          ).map((t) => {
+            const Icon = t.icon;
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setTab(t.id);
+                  setBanner(null);
+                }}
+                className={`flex items-center justify-center gap-2 border-b-2 px-3 py-2.5 text-xs font-semibold transition-colors ${
+                  active
+                    ? "border-sky-400 bg-zinc-950 text-sky-200"
+                    : "border-transparent text-zinc-400 hover:bg-zinc-900/70 hover:text-zinc-200"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Status Banner */}
+        {banner && (
+          <div
+            className={`mx-4 mt-3 flex items-center justify-between rounded-md border px-3 py-2 text-xs ${
+              banner.kind === "ok"
+                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
+                : "border-rose-500/40 bg-rose-500/10 text-rose-200"
+            }`}
+          >
+            <span>{banner.text}</span>
+            <button
+              type="button"
+              onClick={() => setBanner(null)}
+              className="font-mono text-[10px] underline"
+            >
+              dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Tab Body */}
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          {loading || !data || !rpDraft ? (
+            <div className="flex h-48 items-center justify-center text-xs text-zinc-400">
+              <Loader2 className="mr-2 h-4 w-4 animate-spin text-sky-400" />
+              Loading settings...
+            </div>
+          ) : tab === "keys" ? (
+            <div className="space-y-4">
+              {/* System 1 Jev Configuration */}
+              <div className="rounded-lg border border-sky-500/30 bg-sky-950/15 p-3.5">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Zap className="h-4 w-4 text-sky-400" />
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-sky-200">
+                        System 1 Decision Gate — TypeSafe Jev
+                      </h3>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-zinc-400">
+                      Evaluates noul/choice/score (~$0.042/1M input). Automatically falls back if
+                      key is unset or unreachable.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={probeBusy === "jev"}
+                    onClick={() => void handleTest("jev")}
+                    className="inline-flex items-center gap-1.5 rounded border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
+                  >
+                    {probeBusy === "jev" ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Zap className="h-3 w-3" />
+                    )}
+                    <span>Test Jev</span>
+                  </button>
+                </div>
+
+                {probeResults["jev"] && (
+                  <div
+                    className={`mb-3 flex items-center gap-2 rounded border px-2.5 py-1.5 font-mono text-[11px] ${
+                      probeResults["jev"].ok
+                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
+                        : "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                    }`}
+                  >
+                    {probeResults["jev"].ok ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <XCircle className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span>
+                      {probeResults["jev"].message} ({probeResults["jev"].latencyMs}ms)
+                    </span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+                  <label className="block">
+                    <span className="font-mono text-[10px] uppercase text-zinc-400">
+                      Base URL
+                    </span>
+                    <input
+                      type="text"
+                      value={jevEvaluator.baseUrl}
+                      onChange={(e) => updateJevField("baseUrl", e.target.value)}
+                      className="mt-1 w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="font-mono text-[10px] uppercase text-zinc-400">Model</span>
+                    <input
+                      type="text"
+                      value={jevEvaluator.model}
+                      onChange={(e) => updateJevField("model", e.target.value)}
+                      className="mt-1 w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="font-mono text-[10px] uppercase text-zinc-400">
+                      Fallback LLM Profile
+                    </span>
+                    <select
+                      value={jevEvaluator.fallbackProfile}
+                      onChange={(e) => updateJevField("fallbackProfile", e.target.value)}
+                      className="mt-1 w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                    >
+                      <option value="">(None — use Offline Safe Fallback)</option>
+                      {Object.keys(rpDraft.profiles)
+                        .sort()
+                        .map((pid) => (
+                          <option key={pid} value={pid}>
+                            {pid} ({rpDraft.profiles[pid]?.executor}
+                            {rpDraft.profiles[pid]?.model ? `/${rpDraft.profiles[pid]?.model}` : ""})
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                </div>
+
+                <div className="mt-2.5 flex flex-wrap items-center gap-4 text-[11px] text-zinc-300">
+                  <label className="flex items-center gap-1.5 font-mono">
+                    <span>Timeout (ms):</span>
+                    <input
+                      type="number"
+                      value={jevEvaluator.timeoutMs}
+                      onChange={(e) =>
+                        updateJevField("timeoutMs", Number(e.target.value) || 8000)
+                      }
+                      className="w-24 rounded border border-zinc-700 bg-zinc-950 px-2 py-0.5 font-mono text-xs text-zinc-100"
+                    />
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={jevEvaluator.allowLongContext262k}
+                      onChange={(e) =>
+                        updateJevField("allowLongContext262k", e.target.checked)
+                      }
+                    />
+                    <span>Allow 262k Danger-Zone Long Context header</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* LLM & Provider Keys */}
+              <div className="space-y-2">
+                <h3 className="font-mono text-[11px] font-bold uppercase tracking-wider text-zinc-300">
+                  Provider API Keys
+                </h3>
+                {providerSettings.map(renderSettingRow)}
+              </div>
+
+              {/* Add Arbitrary Key */}
+              <div className="rounded-md border border-dashed border-zinc-700 bg-zinc-900/30 p-3">
+                <div className="mb-2 font-mono text-[10.5px] font-semibold uppercase text-zinc-400">
+                  + Add Custom Environment Key (e.g. MY_PROXY_API_KEY)
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    value={customKeyName}
+                    onChange={(e) => setCustomKeyName(e.target.value.toUpperCase())}
+                    placeholder="ENV_VAR_NAME"
+                    className="rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-600"
+                  />
+                  <input
+                    type="password"
+                    value={customKeyVal}
+                    onChange={(e) => setCustomKeyVal(e.target.value)}
+                    placeholder="Secret value..."
+                    className="rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-600"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleSaveKeysAndJev()}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/50 bg-emerald-500/20 px-4 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50"
+                >
+                  {saving ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  <span>Save Keys &amp; Jev Config</span>
+                </button>
+              </div>
+            </div>
+          ) : tab === "profiles" ? (
+            <div className="space-y-4">
+              {/* Quick-Add Presets */}
+              <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-3">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-zinc-300">
+                    Quick-Add API Provider Preset
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={newProfileId}
+                      onChange={(e) => setNewProfileId(e.target.value)}
+                      placeholder="custom_cli_profile"
+                      className="w-40 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-[11px] text-zinc-100"
+                    />
+                    <button
+                      type="button"
+                      onClick={addCustomCLIProfile}
+                      className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono text-[11px] text-zinc-200 hover:bg-zinc-800"
+                    >
+                      <Plus className="h-3 w-3" />
+                      <span>Add CLI</span>
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {data.providerPresets.map((preset) => (
+                    <button
+                      key={preset.key}
+                      type="button"
+                      onClick={() => addProfileFromPreset(preset)}
+                      className="inline-flex items-center gap-1 rounded border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 font-mono text-[11px] text-sky-200 hover:bg-sky-500/20"
+                    >
+                      <Plus className="h-3 w-3" />
+                      <span>{preset.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Profiles Editor List */}
+              <div className="space-y-2.5">
+                {Object.entries(rpDraft.profiles)
+                  .sort(([a], [b]) => a.localeCompare(b))
+                  .map(([pid, prof]) => {
+                    const probeKey = `profile:${pid}`;
+                    const probe = probeResults[probeKey];
+                    const isAPI = prof.executor === "api";
+                    return (
+                      <div
+                        key={pid}
+                        className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-3"
+                      >
+                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-bold text-sky-300">
+                              {pid}
+                            </span>
+                            <span className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                              {prof.executor}
+                            </span>
+                            {prof.unsetEnv && prof.unsetEnv.length > 0 && (
+                              <span className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                                <Shield className="h-2.5 w-2.5" />
+                                unset: {prof.unsetEnv.join(", ")}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={probeBusy === probeKey}
+                              onClick={() => void handleTest("profile", pid)}
+                              className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono text-[10.5px] text-zinc-200 hover:border-sky-500/50 hover:text-sky-200 disabled:opacity-50"
+                            >
+                              {probeBusy === probeKey ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Zap className="h-3 w-3 text-sky-400" />
+                              )}
+                              <span>Test</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteProfile(pid)}
+                              className="rounded border border-zinc-800 p-1 text-zinc-500 hover:border-rose-500/40 hover:text-rose-300"
+                              title="Delete profile (blocked if bound to any playbook role)"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {probe && (
+                          <div
+                            className={`mb-2 flex items-center gap-2 rounded border px-2 py-1 font-mono text-[10.5px] ${
+                              probe.ok
+                                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
+                                : "border-rose-500/40 bg-rose-500/10 text-rose-200"
+                            }`}
+                          >
+                            {probe.ok ? (
+                              <CheckCircle2 className="h-3 w-3 shrink-0" />
+                            ) : (
+                              <XCircle className="h-3 w-3 shrink-0" />
+                            )}
+                            <span>
+                              {probe.message} ({probe.latencyMs}ms)
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+                          <label className="block">
+                            <span className="font-mono text-[9.5px] uppercase text-zinc-500">
+                              Executor
+                            </span>
+                            <select
+                              value={prof.executor}
+                              onChange={(e) =>
+                                updateProfile(pid, { executor: e.target.value })
+                              }
+                              className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-[11px] text-zinc-100"
+                            >
+                              {EXECUTOR_OPTIONS.map((ex) => (
+                                <option key={ex} value={ex}>
+                                  {ex}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label className="block">
+                            <span className="font-mono text-[9.5px] uppercase text-zinc-500">
+                              Model
+                            </span>
+                            <input
+                              type="text"
+                              value={prof.model ?? ""}
+                              onChange={(e) =>
+                                updateProfile(pid, { model: e.target.value })
+                              }
+                              placeholder="model name..."
+                              className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-[11px] text-zinc-100"
+                            />
+                          </label>
+
+                          <label className="block">
+                            <span className="font-mono text-[9.5px] uppercase text-zinc-500">
+                              Permissions
+                            </span>
+                            <select
+                              value={prof.permissions}
+                              onChange={(e) =>
+                                updateProfile(pid, { permissions: e.target.value })
+                              }
+                              className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-[11px] text-zinc-100"
+                            >
+                              {Object.keys(rpDraft.permissionPresets).map((pk) => (
+                                <option key={pk} value={pk}>
+                                  {pk}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label className="block">
+                            <span className="font-mono text-[9.5px] uppercase text-zinc-500">
+                              Timeout (sec)
+                            </span>
+                            <input
+                              type="number"
+                              value={prof.timeoutSec ?? 600}
+                              onChange={(e) =>
+                                updateProfile(pid, {
+                                  timeoutSec: Number(e.target.value) || 600,
+                                })
+                              }
+                              className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-[11px] text-zinc-100"
+                            />
+                          </label>
+
+                          {isAPI ? (
+                            <>
+                              <label className="block">
+                                <span className="font-mono text-[9.5px] uppercase text-zinc-500">
+                                  API Provider
+                                </span>
+                                <select
+                                  value={prof.provider || "openai_compatible"}
+                                  onChange={(e) =>
+                                    updateProfile(pid, { provider: e.target.value })
+                                  }
+                                  className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-[11px] text-zinc-100"
+                                >
+                                  <option value="openai_compatible">openai_compatible</option>
+                                  <option value="anthropic">anthropic</option>
+                                </select>
+                              </label>
+                              <label className="col-span-2 block">
+                                <span className="font-mono text-[9.5px] uppercase text-zinc-500">
+                                  Base URL
+                                </span>
+                                <input
+                                  type="text"
+                                  value={prof.baseUrl ?? ""}
+                                  onChange={(e) =>
+                                    updateProfile(pid, { baseUrl: e.target.value })
+                                  }
+                                  className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-[11px] text-zinc-100"
+                                />
+                              </label>
+                              <label className="block">
+                                <span className="font-mono text-[9.5px] uppercase text-zinc-500">
+                                  API Key Env
+                                </span>
+                                <input
+                                  type="text"
+                                  value={prof.apiKeyEnv ?? ""}
+                                  onChange={(e) =>
+                                    updateProfile(pid, {
+                                      apiKeyEnv: e.target.value.toUpperCase(),
+                                    })
+                                  }
+                                  className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-[11px] text-zinc-100"
+                                />
+                              </label>
+                            </>
+                          ) : (
+                            <>
+                              <label className="col-span-2 block">
+                                <span className="font-mono text-[9.5px] uppercase text-zinc-500">
+                                  CLI Binary Path
+                                </span>
+                                <input
+                                  type="text"
+                                  value={prof.binary ?? ""}
+                                  onChange={(e) =>
+                                    updateProfile(pid, { binary: e.target.value })
+                                  }
+                                  className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-[11px] text-zinc-100"
+                                />
+                              </label>
+                              <label className="col-span-2 block">
+                                <span className="font-mono text-[9.5px] uppercase text-zinc-500">
+                                  Unset Env (comma-separated)
+                                </span>
+                                <input
+                                  type="text"
+                                  value={(prof.unsetEnv ?? []).join(", ")}
+                                  onChange={(e) =>
+                                    updateProfile(pid, {
+                                      unsetEnv: e.target.value
+                                        .split(",")
+                                        .map((s) => s.trim())
+                                        .filter(Boolean),
+                                    })
+                                  }
+                                  placeholder="META_API_KEY"
+                                  className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-[11px] text-zinc-100"
+                                />
+                              </label>
+                            </>
+                          )}
+
+                          <label className="col-span-2 block md:col-span-4">
+                            <span className="font-mono text-[9.5px] uppercase text-zinc-500">
+                              Fallback Chain (comma-separated profile IDs)
+                            </span>
+                            <input
+                              type="text"
+                              value={(prof.fallback ?? []).join(", ")}
+                              onChange={(e) =>
+                                updateProfile(pid, {
+                                  fallback: e.target.value
+                                    .split(",")
+                                    .map((s) => s.trim())
+                                    .filter(Boolean),
+                                })
+                              }
+                              placeholder="e.g. omp_coder, deepseek_flash"
+                              className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-[11px] text-zinc-100"
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleSaveProfiles()}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/50 bg-emerald-500/20 px-4 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50"
+                >
+                  {saving ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  <span>Save Profiles &amp; Hot-Reload</span>
+                </button>
+              </div>
+            </div>
+          ) : tab === "roles" ? (
+            <div className="space-y-4">
+              <div className="flex flex-wrap gap-1.5">
+                {data.playbooks.map((pb) => (
+                  <button
+                    key={pb.id}
+                    type="button"
+                    onClick={() => setSelectedPbId(pb.id)}
+                    className={`rounded-md border px-3 py-1.5 text-left transition-colors ${
+                      pb.id === selectedPbId
+                        ? "border-sky-500/60 bg-sky-500/15 text-sky-200"
+                        : "border-zinc-800 bg-zinc-900/50 text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    <div className="font-mono text-[11px] font-bold">{pb.id}</div>
+                    <div className="text-[10px] opacity-80">{pb.workspaceMode}</div>
+                  </button>
+                ))}
+              </div>
+
+              {selectedPlaybook && (
+                <div className="space-y-2.5 rounded-lg border border-zinc-800 bg-zinc-900/40 p-3.5">
+                  <div className="mb-2 border-b border-zinc-800 pb-2">
+                    <div className="text-xs font-bold text-zinc-100">
+                      {selectedPlaybook.name}
+                    </div>
+                    <div className="font-mono text-[10.5px] text-zinc-400">
+                      Assign which runtime profile runs each Playbook role. Changes persist to
+                      YAML &amp; hot-reload immediately.
+                    </div>
+                  </div>
+
+                  {Object.entries(selectedPlaybook.roles).map(([roleId, role]) => (
+                    <div
+                      key={roleId}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-zinc-800 bg-zinc-950/80 px-3 py-2"
+                    >
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs font-bold text-sky-300">
+                            {role.mention || `@${roleId}`}
+                          </span>
+                          <span className="text-xs font-semibold text-zinc-100">
+                            {role.label}
+                          </span>
+                          <span className="font-mono text-[10px] text-zinc-500">
+                            ({roleId})
+                          </span>
+                        </div>
+                        {role.canWriteArtifacts && role.canWriteArtifacts.length > 0 && (
+                          <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
+                            artifacts: {role.canWriteArtifacts.join(", ")}
+                          </div>
+                        )}
+                      </div>
+
+                      <select
+                        value={roleDrafts[roleId] ?? role.profile}
+                        onChange={(e) =>
+                          setRoleDrafts((prev) => ({ ...prev, [roleId]: e.target.value }))
+                        }
+                        className="w-72 rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                      >
+                        {Object.entries(rpDraft.profiles)
+                          .sort(([a], [b]) => a.localeCompare(b))
+                          .map(([pid, prof]) => (
+                            <option key={pid} value={pid}>
+                              {pid} — [{prof.executor}
+                              {prof.model ? `/${prof.model}` : ""}]
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  ))}
+
+                  <div className="flex justify-end pt-2">
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void handleSaveRoles()}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/50 bg-emerald-500/20 px-4 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50"
+                    >
+                      {saving ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Save className="h-3.5 w-3.5" />
+                      )}
+                      <span>Save Role Mapping</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {/* Connection Probe Buttons */}
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900/50 p-3">
+                <span className="font-mono text-[10.5px] font-bold uppercase text-zinc-400">
+                  Live Probes:
+                </span>
+                {(["crm", "github", "mework"] as const).map((tgt) => (
+                  <button
+                    key={tgt}
+                    type="button"
+                    disabled={probeBusy === tgt}
+                    onClick={() => void handleTest(tgt)}
+                    className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1 font-mono text-[11px] text-zinc-200 hover:border-sky-500/50 hover:text-sky-200"
+                  >
+                    {probeBusy === tgt ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Zap className="h-3 w-3 text-sky-400" />
+                    )}
+                    <span>Test {tgt.toUpperCase()}</span>
+                  </button>
+                ))}
+              </div>
+
+              {(["crm", "github", "mework"] as const).map((tgt) => {
+                const p = probeResults[tgt];
+                if (!p) return null;
+                return (
+                  <div
+                    key={tgt}
+                    className={`flex items-center gap-2 rounded border px-3 py-1.5 font-mono text-[11px] ${
+                      p.ok
+                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
+                        : "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                    }`}
+                  >
+                    {p.ok ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <XCircle className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span>
+                      [{tgt}] {p.message} ({p.latencyMs}ms)
+                    </span>
+                  </div>
+                );
+              })}
+
+              <div className="space-y-2">{integrationSettings.map(renderSettingRow)}</div>
+
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleSaveIntegrations()}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/50 bg-emerald-500/20 px-4 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50"
+                >
+                  {saving ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  <span>Save Integrations</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

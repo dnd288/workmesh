@@ -20,7 +20,8 @@ func (s *Server) handleMeworkWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	secret := firstNonEmpty(s.cfg.MeworkSecret, s.cfg.HMACSecret)
+	cfg := s.snapshotConfig()
+	secret := firstNonEmpty(cfg.MeworkSecret, cfg.HMACSecret)
 	sig := strings.TrimSpace(r.Header.Get("X-Workmesh-Signature"))
 	if sig == "" {
 		writeError(w, http.StatusUnauthorized, "missing X-Workmesh-Signature header")
@@ -88,7 +89,7 @@ func (s *Server) handleMeworkWebhook(w http.ResponseWriter, r *http.Request) {
 		actions := payload.Actions
 		if len(actions) == 0 {
 			if room, err := s.store.GetRoom(r.Context(), roomID); err == nil {
-				if pb, ok := s.playbooks[room.PlaybookID]; ok {
+				if pb, ok := s.getPlaybook(room.PlaybookID); ok {
 					for _, stg := range pb.Stages {
 						if stg.Kind == "hitl_gate" && len(stg.RequiresExplicitApprovalFor) > 0 {
 							for _, a := range stg.RequiresExplicitApprovalFor {
@@ -157,7 +158,7 @@ func (s *Server) handleMeworkWebhook(w http.ResponseWriter, r *http.Request) {
 			"message":  msg,
 		}
 		if s.mentionPlanner != nil {
-			if pb, ok := s.playbooks[room.PlaybookID]; ok && len(runtime.ParseMentions(pb, note)) > 0 {
+			if pb, ok := s.getPlaybook(room.PlaybookID); ok && len(runtime.ParseMentions(pb, note)) > 0 {
 				if run, rerr := s.mentionPlanner.RunMentionRevision(r.Context(), roomID, note); rerr == nil {
 					resp["run"] = run
 				} else if !errors.Is(rerr, runtime.ErrNoRolesMentioned) {
@@ -189,14 +190,15 @@ func (s *Server) handleMeworkWebhook(w http.ResponseWriter, r *http.Request) {
 			if strings.Contains(dealType, "resource") || strings.Contains(dealType, "cv") {
 				targetProfile = "crm_resource_deal"
 			}
-			for _, pb := range s.playbookList {
+			_, pbList := s.snapshotPlaybooks()
+			for _, pb := range pbList {
 				if pb.EvidenceProfile == targetProfile {
 					pbID = pb.ID
 					break
 				}
 			}
-			if pbID == "" && len(s.playbookList) > 0 {
-				pbID = s.playbookList[0].ID
+			if pbID == "" && len(pbList) > 0 {
+				pbID = pbList[0].ID
 			}
 		}
 

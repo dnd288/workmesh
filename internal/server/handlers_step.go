@@ -498,7 +498,7 @@ func validateKeyList(keys []string, validKeys map[string]bool) (valid, missing [
 func inferTargetRoleForArtifact(s *Server, r *http.Request, roomID, artKey string) string {
 	room, err := s.store.GetRoom(r.Context(), roomID)
 	if err == nil {
-		if pb, ok := s.playbooks[room.PlaybookID]; ok {
+		if pb, ok := s.getPlaybook(room.PlaybookID); ok {
 			for roleID, role := range pb.Roles {
 				for _, ak := range role.CanWriteArtifacts {
 					if ak == artKey {

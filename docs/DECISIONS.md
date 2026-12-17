@@ -95,12 +95,20 @@
 19. **Đồng bộ danh sách 7 Khung TDAH giữa UI Preset & `examples/tdah-intake.json`:**
     - Sửa preset `Load TDAH 7-Frame Preset` trong `web/src/components/RoomTree.tsx` dùng đúng 7 ID chuẩn (`iss-2-character-progression`, `iss-4-forging`, `iss-3-combat-engine`, `iss-1-world-clock`, `iss-5-alchemy`, `iss-6-world-guilds`, `iss-7-endgame`) thay cho tên mẫu `frame-1..frame-7`.
 
+20. **Settings & Provider Center trong Web UI + Hot-Reload Zero-Restart:**
+    - API Keys và cấu hình tích hợp lưu tách biệt tại `data/secrets.env` (file gitignored, cấp quyền `0600` atomic write, ưu tiên nạp sau `.env`), chỉ trả `maskedValue` (ví dụ `sk-1…cdef`) ra REST `GET /api/settings`, tuyệt đối không lộ secret thô về trình duyệt.
+    - Cập nhật `configs/runtime-profiles.yaml` (`PUT /api/settings/profiles`) hoặc ánh xạ `role -> profile` trong `playbooks/*.yaml` (`PUT /api/settings/playbooks/{id}/roles`) đều validate chéo toàn bộ playbooks trước khi ghi nguyên tử, sau đó `Server.ReloadRuntime()` hoán đổi bản sao `Config`, `FallbackChain`, `Engine` (`Evaluator` + `Playbooks`) và `Adapters` bằng `sync.RWMutex` mà không cần restart daemon.
+    - Tích hợp sẵn Quick-Add Provider Presets (`DeepSeek`, `OpenRouter`, `OpenAI`, `Anthropic`, `New-API / Proxy`, `Ollama Local`) + nút `Test` kiểm tra kết nối trực tiếp từng provider, Jev, và adapter ngay trên UI.
+
+21. **Actionable Quick-Start Home Screen (Zero Hardcoded Playbook Branches):**
+    - Thay màn hình trống bằng Quick-Start Home hiển thị trạng thái sẵn sàng (CLIs, System 1 Jev, Provider API Keys) và render động các thẻ **Quick-Start Playbooks** từ `/api/playbooks`; bấm thẻ bất kỳ sẽ mở thẳng Intake Modal chọn sẵn Playbook và tab tương ứng dựa theo `workspaceMode` / `evidenceProfile`.
+
 ---
 
 ## 5. Kết quả Kiểm chứng Tự động (Verified Test & Build Summary)
 
 - **`web/` Frontend Build (`bun install && bun run build`):** `tsc --noEmit` & `vite build` exit `0` (`dist/index.html` + CSS + JS, nhúng vào binary qua `web/embed.go`).
-- **`go vet ./...` & `go test -race -count=1 ./...`:** Pass **100%** trên toàn bộ 15 Go packages (`cmd/workmesh`, `internal/{adapter,config,debate,executor,export,gate,mcp,playbook,runtime,server,store,telemetry,worker}`, `tests/e2e`) với `-race`, 0 fail, 0 skip.
+- **`go vet ./...` & `go test -race -count=1 ./...`:** Pass **100%** trên toàn bộ 15 Go packages (`cmd/workmesh`, `internal/{adapter,config,debate,executor,export,gate,mcp,playbook,runtime,server,store,telemetry,worker}`, `tests/e2e`) với `-race`, 0 fail, 0 skip (bao gồm `TestSecretsSaveLoadMaskAndProfilesRoundTrip`, `TestSaveFileAndFindPlaybookPath`, `TestSettingsCenterCRUDHotReloadAndProbes`).
 - **4 Kịch bản E2E Smoke (`tests/e2e/smoke_test.go`):**
   - `TestE2E_Smoke1_TdahRealDotnet10CodeFactory`: Pass trên repo `.NET 10` (`net10.0`) thật — `dotnet test` fail vòng 1 → Jev triage `code_bug` quay nội bộ `inner_loop` không gọi lại `design_spec` → `muse_coder` `429` tự fallback sang `omp_coder` → `dotnet test` pass → `TDAH.BalanceSim` + `workmesh step assert-json` pass → Jev `pre_merge_confidence` pass → `workmesh step merge-worktree` merge `--no-ff` sạch về `main`.
   - `TestE2E_Smoke2_ProjectDealProposalEndToEnd`: Pass — Mock CRM Deal #42, `PARALLEL`, `REVIEW_LOOP`, Option A & `ACCEPTED`, `@sa @presales` -> v3, Diff, `.docx`/`.pdf` export, `APPROVE_SYNC`, `v_model_friction_roi`.

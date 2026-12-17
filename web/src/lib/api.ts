@@ -14,6 +14,8 @@ import type {
   Run,
   RuntimeProfilesResponse,
   SSEEventName,
+  SettingsResponse,
+  TestConnectionResponse,
   Worker,
 } from "../types";
 
@@ -193,6 +195,42 @@ export const api = {
   },
 
   getWorkers: () => requestJson<{ workers: Worker[] }>("/api/workers"),
+
+  getSettings: () => requestJson<SettingsResponse>("/api/settings"),
+
+  saveSecrets: (payload: { values: Record<string, string>; clearKeys?: string[] }) =>
+    requestJson<SettingsResponse>("/api/settings/secrets", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  saveProfiles: (payload: RuntimeProfilesResponse) =>
+    requestJson<SettingsResponse>("/api/settings/profiles", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  updatePlaybookRoles: (playbookId: string, roles: Record<string, string>) =>
+    requestJson<SettingsResponse & { playbook: Playbook }>(
+      `/api/settings/playbooks/${encodeURIComponent(playbookId)}/roles`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ roles }),
+      }
+    ),
+
+  testConnection: (payload: {
+    target: "jev" | "profile" | "crm" | "github" | "mework";
+    profileId?: string;
+  }) =>
+    requestJson<TestConnectionResponse>("/api/settings/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
 };
 
 export const SSE_EVENT_NAMES: SSEEventName[] = [
