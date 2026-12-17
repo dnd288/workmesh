@@ -7,7 +7,7 @@ roles:
   ba:
     label: Business Analyst
     mention: "@ba"
-    profile: deepseek_flash
+    profile: agy_flash
   sa:
     label: Solution Architect
     mention: "@sa"

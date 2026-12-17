@@ -1111,7 +1111,7 @@ func TestResourceCVEnrichIntakeAndRunLifecycle(t *testing.T) {
 		}
 	}
 
-	env := newTestEnv(t, mockFast("api"), mockFast("opencode"), mockFast("claude"))
+	env := newTestEnv(t, mockFast("agy"), mockFast("opencode"), mockFast("claude"))
 
 	// 1. Create resource-cv-enrich room (Deal #43) -> collects CRM + CvPool evidence
 	resp, raw := doJSONReq(t, http.MethodPost, env.httpSrv.URL+"/api/rooms", map[string]any{

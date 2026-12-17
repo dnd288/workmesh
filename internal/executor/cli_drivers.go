@@ -21,6 +21,8 @@ var defaultHostSecretsToStrip = map[string]bool{
 	"WORKMESH_HMAC_SECRET":  true,
 	"MEWORK_WEBHOOK_SECRET": true,
 	"TYPESAFE_JEV_API_KEY":  true,
+	"GEMINI_API_KEY":        true,
+	"GOOGLE_API_KEY":        true,
 	"MELLO_API_KEY":         true,
 }
 

@@ -353,6 +353,27 @@ func TestGeminiDecisionSettingsProbeAndHotReload(t *testing.T) {
 		t.Fatalf("expected gemini_decision probe OK with gemini-decision-2, got %+v", probeOut)
 	}
 
+	// Verify parseAgyModelsOutput handles carriage-return spinners and prioritizes gemini-pro-orchestrator-neon.
+	parsedModels := parseAgyModelsOutput("\r\x1b[2K⠋ Fetching available models...\rgemini-4-neon-high             Gemini 4 Neon (High)\ngemini-pro-orchestrator-neon   Orchestrator (Neon)\n")
+	if len(parsedModels) != 2 || parsedModels[0].ID != "gemini-pro-orchestrator-neon" {
+		t.Fatalf("unexpected parsed agy models: %+v", parsedModels)
+	}
+
+	// Verify GET /api/settings returns cliModelCatalog and GET /api/settings/cli-models works.
+	cmResp, err := http.Get(httpSrv.URL + "/api/settings/cli-models?executor=agy")
+	if err != nil || cmResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/settings/cli-models failed: %v", err)
+	}
+	var cmOut struct {
+		Executor string           `json:"executor"`
+		Models   []CLIModelOption `json:"models"`
+	}
+	_ = json.NewDecoder(cmResp.Body).Decode(&cmOut)
+	cmResp.Body.Close()
+	if cmOut.Executor != "agy" || len(cmOut.Models) == 0 {
+		t.Fatalf("expected non-empty agy models list, got %+v", cmOut)
+	}
+
 	// 4. Verify live Engine hot-reloaded primary evaluator to gemini_decision
 	cfgSnap := srv.snapshotConfig()
 	prim, _, _ := gate.BuildEvaluatorRegistry(cfgSnap)

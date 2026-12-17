@@ -536,11 +536,17 @@ export interface ProviderPreset {
   timeoutSec: number;
 }
 
+export interface CLIModelOption {
+  id: string;
+  label: string;
+}
+
 export interface SettingsResponse {
   settings: SettingStatus[];
   runtimeProfiles: RuntimeProfilesResponse;
   playbooks: Playbook[];
   providerPresets: ProviderPreset[];
+  cliModelCatalog?: Record<string, CLIModelOption[]>;
   secretsPath: string;
   profilesPath: string;
   health?: HealthReport;

@@ -236,6 +236,7 @@ func (s *Server) registerRoutes() {
 	m.HandleFunc("PUT /api/settings/profiles", s.handleSaveProfiles)
 	m.HandleFunc("PUT /api/settings/playbooks/{id}/roles", s.handleUpdatePlaybookRoles)
 	m.HandleFunc("POST /api/settings/test", s.handleTestSetting)
+	m.HandleFunc("GET /api/settings/cli-models", s.handleListCLIModels)
 	m.HandleFunc("GET /api/crm/deals", s.handleCrmDeals)
 
 	// Rooms & Runs

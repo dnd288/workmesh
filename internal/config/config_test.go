@@ -17,6 +17,18 @@ func TestValidateActualRuntimeProfiles(t *testing.T) {
 	if _, ok := rp.Profiles["muse_coder"]; !ok {
 		t.Fatalf("expected muse_coder profile")
 	}
+	if rp.Profiles["agy_pro"].Model != "gemini-pro-orchestrator-neon" {
+		t.Fatalf("expected agy_pro model gemini-pro-orchestrator-neon, got %q", rp.Profiles["agy_pro"].Model)
+	}
+	if rp.Profiles["agy_flash"].Model != "gemini-4-hydrogen-medium" {
+		t.Fatalf("expected agy_flash model gemini-4-hydrogen-medium, got %q", rp.Profiles["agy_flash"].Model)
+	}
+	if _, ok := rp.Profiles["agy_neon"]; !ok {
+		t.Fatalf("expected agy_neon profile")
+	}
+	if _, ok := rp.Profiles["agy_carbon"]; !ok {
+		t.Fatalf("expected agy_carbon profile")
+	}
 	if _, ok := rp.Evaluators["jev"]; !ok {
 		t.Fatalf("expected jev evaluator")
 	}

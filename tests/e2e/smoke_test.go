@@ -652,8 +652,14 @@ func TestE2E_Smoke2_ProjectDealProposalEndToEnd(t *testing.T) {
 		fn: func(ctx context.Context, req executor.ExecutionRequest, _ func(string)) (executor.ExecutionResult, error) {
 			switch req.StageID {
 			case "discovery":
+				if req.RoleID == "ba" {
+					return executor.ExecutionResult{
+						AttemptID: req.AttemptID, ExecutorType: "agy", ModelName: "gemini-4-hydrogen-medium", CostUSD: 0.01,
+						RawOutput: "BA Scope [ev:crm_deal] + Mezon OCR/SSO [ev:mezon_thread].",
+					}, nil
+				}
 				return executor.ExecutionResult{
-					AttemptID: req.AttemptID, ExecutorType: "agy", ModelName: "gemini-pro", CostUSD: 0.03,
+					AttemptID: req.AttemptID, ExecutorType: "agy", ModelName: "gemini-pro-orchestrator-neon", CostUSD: 0.03,
 					RawOutput: "SA Architecture: OCR pipeline + Azure AD SSO [ev:mezon_thread].",
 				}, nil
 			default:
@@ -676,7 +682,7 @@ func TestE2E_Smoke2_ProjectDealProposalEndToEnd(t *testing.T) {
 					"write-artifact", "--key", "proposal", "--file", artFile, "--title", "Enterprise AI Knowledge Portal Proposal", "--note", "Draft "+versionHint)
 				callWorkmeshStepCLI(t, binPath, req.WorkDir, req.ContextFile,
 					"post-message", "--summary", "Updated proposal "+versionHint+" [ev:crm_deal]")
-				return executor.ExecutionResult{AttemptID: req.AttemptID, ExecutorType: "agy", ModelName: "gemini-pro", CostUSD: 0.04, RawOutput: "Published " + versionHint}, nil
+				return executor.ExecutionResult{AttemptID: req.AttemptID, ExecutorType: "agy", ModelName: "gemini-pro-orchestrator-neon", CostUSD: 0.04, RawOutput: "Published " + versionHint}, nil
 			}
 		},
 	}
@@ -836,8 +842,8 @@ func TestE2E_Smoke2_ProjectDealProposalEndToEnd(t *testing.T) {
 func TestE2E_Smoke3_ResourceCVEnrichEndToEnd(t *testing.T) {
 	binPath := buildRealWorkmeshBinary(t)
 
-	apiExec := &smokeMockExec{
-		execType: "api",
+	agyExec := &smokeMockExec{
+		execType: "agy",
 		fn: func(ctx context.Context, req executor.ExecutionRequest, _ func(string)) (executor.ExecutionResult, error) {
 			switch req.StageID {
 			case "profile_requirements":
@@ -857,7 +863,7 @@ func TestE2E_Smoke3_ResourceCVEnrichEndToEnd(t *testing.T) {
 				_ = os.WriteFile(kit, []byte("# Interview Verification Kit\n1. Verify production LangGraph state checkpointing [ev:mezon_thread].\n"), 0o644)
 				callWorkmeshStepCLI(t, binPath, req.WorkDir, req.ContextFile, "write-artifact", "--key", "interview_kit", "--file", kit, "--title", "Interview Kit")
 			}
-			return executor.ExecutionResult{AttemptID: req.AttemptID, ExecutorType: "api", ModelName: "deepseek-chat", CostUSD: 0.01}, nil
+			return executor.ExecutionResult{AttemptID: req.AttemptID, ExecutorType: "agy", ModelName: "gemini-4-hydrogen-medium", CostUSD: 0.01}, nil
 		},
 	}
 
@@ -882,7 +888,7 @@ func TestE2E_Smoke3_ResourceCVEnrichEndToEnd(t *testing.T) {
 		},
 	}
 
-	h := newE2EHarness(t, nil, binPath, nil, apiExec, opencodeExec, claudeExec)
+	h := newE2EHarness(t, nil, binPath, nil, agyExec, opencodeExec, claudeExec)
 
 	code, rawCreate := httpJSON(t, http.MethodPost, h.httpSrv.URL+"/api/rooms", map[string]any{
 		"playbookId":      "resource-cv-enrich",

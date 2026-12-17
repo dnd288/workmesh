@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -17,6 +18,40 @@ import (
 	"workmesh/internal/gate"
 	"workmesh/internal/playbook"
 )
+
+type CLIModelOption struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+var ansiEscapeRe = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
+
+func defaultCLIModelCatalog() map[string][]CLIModelOption {
+	return map[string][]CLIModelOption{
+		"agy": {
+			{ID: "gemini-pro-orchestrator-neon", Label: "Orchestrator (Neon) [Default]"},
+			{ID: "gemini-pro-orchestrator", Label: "Orchestrator (Carbon)"},
+			{ID: "gemini-pro-orchestrator-argon", Label: "Orchestrator (Argon)"},
+			{ID: "gemini-4-neon-high", Label: "Gemini 4 Neon (High)"},
+			{ID: "gemini-4-neon-xhigh", Label: "Gemini 4 Neon (XHigh)"},
+			{ID: "gemini-4-neon-medium", Label: "Gemini 4 Neon (Medium)"},
+			{ID: "gemini-4-neon-low", Label: "Gemini 4 Neon (Low)"},
+			{ID: "gemini-4-carbon-high", Label: "Gemini 4 Carbon (High)"},
+			{ID: "gemini-4-carbon-medium", Label: "Gemini 4 Carbon (Medium)"},
+			{ID: "gemini-4-carbon-low", Label: "Gemini 4 Carbon (Low)"},
+			{ID: "gemini-4-hydrogen-medium", Label: "Gemini 4 Hydrogen (Medium)"},
+			{ID: "gemini-4-hydrogen-high", Label: "Gemini 4 Hydrogen (High)"},
+			{ID: "gemini-4-hydrogen-xhigh", Label: "Gemini 4 Hydrogen (XHigh)"},
+			{ID: "gemini-4-hydrogen-low", Label: "Gemini 4 Hydrogen (Low)"},
+			{ID: "claude-sonnet-5-5-high", Label: "Claude Sonnet 5.5 (High)"},
+			{ID: "claude-sonnet-5-5-medium", Label: "Claude Sonnet 5.5 (Medium)"},
+			{ID: "claude-sonnet-5-5-low", Label: "Claude Sonnet 5.5 (Low)"},
+			{ID: "claude-opus-5-5-high", Label: "Claude Opus 5.5 (High)"},
+			{ID: "claude-opus-5-5-medium", Label: "Claude Opus 5.5 (Medium)"},
+			{ID: "claude-opus-5-5-low", Label: "Claude Opus 5.5 (Low)"},
+		},
+	}
+}
 
 type ProviderPreset struct {
 	Key         string `json:"key"`
@@ -141,6 +176,7 @@ func (s *Server) buildSettingsPayload() map[string]any {
 		"runtimeProfiles": rp,
 		"playbooks":       pbList,
 		"providerPresets": defaultProviderPresets(),
+		"cliModelCatalog": defaultCLIModelCatalog(),
 		"secretsPath":     cfg.SecretsPath,
 		"profilesPath":    cfg.ProfilesPath,
 	}
@@ -148,6 +184,108 @@ func (s *Server) buildSettingsPayload() map[string]any {
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.buildSettingsPayload())
+}
+
+func (s *Server) handleListCLIModels(w http.ResponseWriter, r *http.Request) {
+	executor := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("executor")))
+	if executor == "" {
+		executor = "agy"
+	}
+	fallback := defaultCLIModelCatalog()[executor]
+	if fallback == nil {
+		fallback = []CLIModelOption{}
+	}
+	if executor != "agy" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"executor": executor,
+			"source":   "catalog",
+			"models":   fallback,
+		})
+		return
+	}
+
+	cfg := s.snapshotConfig()
+	explicitBin := ""
+	if cfg != nil {
+		for _, prof := range cfg.RuntimeProfiles.Profiles {
+			if prof.Executor == "agy" && strings.TrimSpace(prof.Binary) != "" {
+				explicitBin = strings.TrimSpace(prof.Binary)
+				break
+			}
+		}
+	}
+	check := config.CheckBinary("agy", explicitBin, false, "agy")
+	if !check.Available {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"executor": "agy",
+			"source":   "catalog",
+			"models":   fallback,
+		})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, check.Path, "models").CombinedOutput()
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"executor": "agy",
+			"source":   "catalog",
+			"models":   fallback,
+		})
+		return
+	}
+	parsed := parseAgyModelsOutput(string(out))
+	if len(parsed) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"executor": "agy",
+			"source":   "catalog",
+			"models":   fallback,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"executor": "agy",
+		"source":   "live",
+		"models":   parsed,
+	})
+}
+
+func parseAgyModelsOutput(raw string) []CLIModelOption {
+	clean := ansiEscapeRe.ReplaceAllString(raw, "")
+	clean = strings.ReplaceAll(clean, "\r\n", "\n")
+	seen := make(map[string]bool)
+	var models []CLIModelOption
+	for _, rawLine := range strings.Split(clean, "\n") {
+		// Carriage-return spinner updates precede the actual first model row on the same line.
+		parts := strings.Split(rawLine, "\r")
+		line := strings.TrimSpace(parts[len(parts)-1])
+		if line == "" || strings.Contains(line, "Fetching available models") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		id := strings.TrimSpace(fields[0])
+		if id == "" || seen[id] || (!strings.Contains(id, "-") && !strings.Contains(id, ".")) {
+			continue
+		}
+		seen[id] = true
+		label := strings.TrimSpace(strings.Join(fields[1:], " "))
+		if id == "gemini-pro-orchestrator-neon" && !strings.Contains(label, "Default") {
+			label += " [Default]"
+		}
+		models = append(models, CLIModelOption{ID: id, Label: label})
+	}
+	// Put gemini-pro-orchestrator-neon first if returned by CLI.
+	for i, m := range models {
+		if m.ID == "gemini-pro-orchestrator-neon" && i > 0 {
+			models = append([]CLIModelOption{m}, append(models[:i], models[i+1:]...)...)
+			break
+		}
+	}
+	return models
 }
 
 func (s *Server) handleSaveSecrets(w http.ResponseWriter, r *http.Request) {

@@ -276,7 +276,7 @@ func TestCLIRealSubprocessUnsetEnvAndHygiene(t *testing.T) {
 	fakeMuse := filepath.Join(tmp, "fake-muse")
 	script := `#!/bin/sh
 set -eu
-echo "{\"payload_type\":\"run.output.delta\",\"payload\":{\"kind\":\"run_output_delta\",\"text\":\"ARGS=$* META=${META_API_KEY:-UNSET} CRM=${CRM_API_TOKEN:-UNSET} HMAC=${WORKMESH_HMAC_SECRET:-UNSET} MEWORK=${MEWORK_WEBHOOK_SECRET:-UNSET} JEV=${TYPESAFE_JEV_API_KEY:-UNSET} MELLO=${MELLO_API_KEY:-UNSET} CTX=${WORKMESH_CONTEXT_FILE:-UNSET} PATH=${PATH}\"}}"
+echo "{\"payload_type\":\"run.output.delta\",\"payload\":{\"kind\":\"run_output_delta\",\"text\":\"ARGS=$* META=${META_API_KEY:-UNSET} CRM=${CRM_API_TOKEN:-UNSET} HMAC=${WORKMESH_HMAC_SECRET:-UNSET} MEWORK=${MEWORK_WEBHOOK_SECRET:-UNSET} JEV=${TYPESAFE_JEV_API_KEY:-UNSET} GEMINI=${GEMINI_API_KEY:-UNSET} GOOGLE=${GOOGLE_API_KEY:-UNSET} MELLO=${MELLO_API_KEY:-UNSET} CTX=${WORKMESH_CONTEXT_FILE:-UNSET} PATH=${PATH}\"}}"
 echo '{"payload_type":"run.terminal.completed","payload":{"kind":"run_terminal","terminal":"completed"}}'
 `
 	if err := os.WriteFile(fakeMuse, []byte(script), 0o755); err != nil {
@@ -288,6 +288,8 @@ echo '{"payload_type":"run.terminal.completed","payload":{"kind":"run_terminal",
 	t.Setenv("WORKMESH_HMAC_SECRET", "secret-hmac")
 	t.Setenv("MEWORK_WEBHOOK_SECRET", "secret-mework")
 	t.Setenv("TYPESAFE_JEV_API_KEY", "secret-jev")
+	t.Setenv("GEMINI_API_KEY", "secret-gemini")
+	t.Setenv("GOOGLE_API_KEY", "secret-google")
 	t.Setenv("MELLO_API_KEY", "secret-mello")
 
 	selfBin := filepath.Join(tmp, "custom-self-dir", "workmesh")
@@ -315,6 +317,8 @@ echo '{"payload_type":"run.terminal.completed","payload":{"kind":"run_terminal",
 		"HMAC=UNSET",
 		"MEWORK=UNSET",
 		"JEV=UNSET",
+		"GEMINI=UNSET",
+		"GOOGLE=UNSET",
 		"MELLO=UNSET",
 		"CTX=" + ctxFile,
 		"--prompt-file .workmesh/PROMPT.md",

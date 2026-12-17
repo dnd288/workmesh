@@ -1,4 +1,5 @@
 import type {
+  CLIModelOption,
   CreateRoomPayload,
   CreateRoomResponse,
   CrmDeal,
@@ -231,6 +232,11 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
+
+  listCLIModels: (executor = "agy") =>
+    requestJson<{ executor: string; source: string; models: CLIModelOption[] }>(
+      `/api/settings/cli-models?executor=${encodeURIComponent(executor)}`
+    ),
 };
 
 export const SSE_EVENT_NAMES: SSEEventName[] = [

@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { api } from "../lib/api";
 import type {
+  CLIModelOption,
   EvaluatorConfig,
   Playbook,
   ProfileConfig,
@@ -59,6 +60,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // Editable Jev + Profiles copy
   const [rpDraft, setRpDraft] = useState<RuntimeProfilesResponse | null>(null);
   const [newProfileId, setNewProfileId] = useState("");
+  const [showOptionalKeys, setShowOptionalKeys] = useState(false);
+  const [agyModels, setAgyModels] = useState<CLIModelOption[]>([]);
+  const [refreshingAgyModels, setRefreshingAgyModels] = useState(false);
 
   // Playbook Roles editing
   const [selectedPbId, setSelectedPbId] = useState<string>("");
@@ -73,6 +77,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const applySettingsPayload = (res: SettingsResponse) => {
     setData(res);
     setRpDraft(structuredClone(res.runtimeProfiles));
+    if (res.cliModelCatalog?.agy) {
+      setAgyModels(res.cliModelCatalog.agy);
+    }
+    if (
+      res.settings.some(
+        (s) =>
+          s.group === "providers" &&
+          s.key !== "GEMINI_API_KEY" &&
+          s.key !== "TYPESAFE_JEV_API_KEY" &&
+          s.isSet
+      )
+    ) {
+      setShowOptionalKeys(true);
+    }
 
     const nextDrafts: Record<string, string> = {};
     for (const st of res.settings) {
@@ -134,6 +152,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const providerSettings = useMemo(
     () => (data?.settings ?? []).filter((s) => s.group === "providers"),
     [data?.settings]
+  );
+  const system1KeySettings = useMemo(
+    () =>
+      providerSettings.filter(
+        (s) => s.key === "GEMINI_API_KEY" || s.key === "TYPESAFE_JEV_API_KEY"
+      ),
+    [providerSettings]
+  );
+  const optionalApiKeySettings = useMemo(
+    () =>
+      providerSettings.filter(
+        (s) => s.key !== "GEMINI_API_KEY" && s.key !== "TYPESAFE_JEV_API_KEY"
+      ),
+    [providerSettings]
+  );
+  const optionalKeysSetCount = useMemo(
+    () => optionalApiKeySettings.filter((s) => s.isSet).length,
+    [optionalApiKeySettings]
   );
   const integrationSettings = useMemo(
     () => (data?.settings ?? []).filter((s) => s.group === "integrations"),
@@ -374,6 +410,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     });
   };
 
+  const handleRefreshAgyModels = async () => {
+    setRefreshingAgyModels(true);
+    try {
+      const res = await api.listCLIModels("agy");
+      setAgyModels(res.models ?? []);
+      setBanner({
+        kind: "ok",
+        text: `Loaded ${res.models?.length ?? 0} agy model(s) from ${res.source}.`,
+      });
+    } catch (err) {
+      setBanner({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Failed to query agy models",
+      });
+    } finally {
+      setRefreshingAgyModels(false);
+    }
+  };
+
   const addCustomCLIProfile = () => {
     if (!rpDraft) return;
     const raw = newProfileId
@@ -390,10 +445,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       profiles: {
         ...rpDraft.profiles,
         [id]: {
-          executor: "claude",
-          model: "sonnet",
+          executor: "agy",
+          model: "gemini-pro-orchestrator-neon",
           permissions: "worktree_coder",
-          timeoutSec: 600,
+          timeoutSec: 900,
         },
       },
     });
@@ -580,7 +635,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="grid grid-cols-4 border-b border-zinc-800 bg-zinc-900/40">
           {(
             [
-              { id: "keys", label: "API Keys & System 1", icon: KeyRound },
+              { id: "keys", label: "System 1 & Keys", icon: KeyRound },
               { id: "profiles", label: "Providers & Profiles", icon: Cpu },
               { id: "roles", label: "Playbook Roles", icon: Workflow },
               { id: "integrations", label: "Integrations", icon: Plug },
@@ -638,6 +693,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           ) : tab === "keys" ? (
             <div className="space-y-4">
+              {/* CLI-First Zero-Key Callout */}
+              <div className="rounded-md border border-emerald-500/35 bg-emerald-950/20 px-3.5 py-2.5 text-xs text-emerald-100">
+                <div className="font-semibold text-emerald-300">
+                  CLI-First Mode — 0 API Keys Needed for Local Agents
+                </div>
+                <p className="mt-0.5 text-[11px] text-zinc-300">
+                  Local CLI harnesses (<code className="font-mono">agy</code>,{" "}
+                  <code className="font-mono">muse</code>,{" "}
+                  <code className="font-mono">claude</code>,{" "}
+                  <code className="font-mono">codex</code>,{" "}
+                  <code className="font-mono">omp</code>,{" "}
+                  <code className="font-mono">opencode</code>,{" "}
+                  <code className="font-mono">pi</code>) use your machine&apos;s logged-in accounts
+                  automatically. Only add <code className="font-mono">GEMINI_API_KEY</code> or{" "}
+                  <code className="font-mono">TYPESAFE_JEV_API_KEY</code> below to enable live
+                  System 1 Decision Gates.
+                </p>
+              </div>
+
               {/* System 1 Decision Gate Configuration (Gemini Decision & TypeSafe Jev) */}
               <div className="space-y-3 rounded-lg border border-sky-500/30 bg-sky-950/15 p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -962,35 +1036,62 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
-              {/* LLM & Provider Keys */}
+              {/* System 1 Gate API Keys */}
               <div className="space-y-2">
                 <h3 className="font-mono text-[11px] font-bold uppercase tracking-wider text-zinc-300">
-                  Provider API Keys
+                  System 1 Gate API Keys
                 </h3>
-                {providerSettings.map(renderSettingRow)}
+                {system1KeySettings.map(renderSettingRow)}
               </div>
 
-              {/* Add Arbitrary Key */}
-              <div className="rounded-md border border-dashed border-zinc-700 bg-zinc-900/30 p-3">
-                <div className="mb-2 font-mono text-[10.5px] font-semibold uppercase text-zinc-400">
-                  + Add Custom Environment Key (e.g. MY_PROXY_API_KEY)
-                </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <input
-                    type="text"
-                    value={customKeyName}
-                    onChange={(e) => setCustomKeyName(e.target.value.toUpperCase())}
-                    placeholder="ENV_VAR_NAME"
-                    className="rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-600"
-                  />
-                  <input
-                    type="password"
-                    value={customKeyVal}
-                    onChange={(e) => setCustomKeyVal(e.target.value)}
-                    placeholder="Secret value..."
-                    className="rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-600"
-                  />
-                </div>
+              {/* Collapsible Optional Direct API Keys */}
+              <div className="rounded-lg border border-zinc-800 bg-zinc-900/30">
+                <button
+                  type="button"
+                  onClick={() => setShowOptionalKeys((v) => !v)}
+                  className="flex w-full items-center justify-between px-3.5 py-2.5 text-left"
+                >
+                  <div>
+                    <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-zinc-300">
+                      Optional Direct API Keys (only needed for executor: api profiles)
+                    </span>
+                    <span className="ml-2 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                      {optionalKeysSetCount}/{optionalApiKeySettings.length} set
+                    </span>
+                  </div>
+                  <span className="font-mono text-[11px] text-sky-400">
+                    {showOptionalKeys ? "Hide ▲" : "Expand ▼"}
+                  </span>
+                </button>
+
+                {showOptionalKeys && (
+                  <div className="space-y-2.5 border-t border-zinc-800 p-3">
+                    {optionalApiKeySettings.map(renderSettingRow)}
+
+                    {/* Add Arbitrary Key */}
+                    <div className="rounded-md border border-dashed border-zinc-700 bg-zinc-900/30 p-3">
+                      <div className="mb-2 font-mono text-[10.5px] font-semibold uppercase text-zinc-400">
+                        + Add Custom Environment Key (e.g. MY_PROXY_API_KEY)
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <input
+                          type="text"
+                          value={customKeyName}
+                          onChange={(e) => setCustomKeyName(e.target.value.toUpperCase())}
+                          placeholder="ENV_VAR_NAME"
+                          className="rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-600"
+                        />
+                        <input
+                          type="password"
+                          value={customKeyVal}
+                          onChange={(e) => setCustomKeyVal(e.target.value)}
+                          placeholder="Secret value..."
+                          className="rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-600"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex justify-end pt-1">
@@ -1017,7 +1118,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <span className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-zinc-300">
                     Quick-Add API Provider Preset
                   </span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={refreshingAgyModels}
+                      onClick={() => void handleRefreshAgyModels()}
+                      className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/10 px-2 py-1 font-mono text-[11px] text-sky-200 hover:bg-sky-500/20 disabled:opacity-50"
+                      title="Run agy models live on host"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${refreshingAgyModels ? "animate-spin" : ""}`}
+                      />
+                      <span>Refresh agy models ({agyModels.length})</span>
+                    </button>
                     <input
                       type="text"
                       value={newProfileId}
@@ -1146,15 +1259,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <span className="font-mono text-[9.5px] uppercase text-zinc-500">
                               Model
                             </span>
-                            <input
-                              type="text"
-                              value={prof.model ?? ""}
-                              onChange={(e) =>
-                                updateProfile(pid, { model: e.target.value })
-                              }
-                              placeholder="model name..."
-                              className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-[11px] text-zinc-100"
-                            />
+                            {prof.executor === "agy" && agyModels.length > 0 ? (
+                              <select
+                                value={prof.model ?? ""}
+                                onChange={(e) =>
+                                  updateProfile(pid, { model: e.target.value })
+                                }
+                                className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-[11px] text-zinc-100"
+                              >
+                                <option value="">(CLI default)</option>
+                                {prof.model &&
+                                  !agyModels.some((m) => m.id === prof.model) && (
+                                    <option value={prof.model}>
+                                      {prof.model} (custom)
+                                    </option>
+                                  )}
+                                {agyModels.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.id} — {m.label}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <input
+                                type="text"
+                                value={prof.model ?? ""}
+                                onChange={(e) =>
+                                  updateProfile(pid, { model: e.target.value })
+                                }
+                                placeholder="model name..."
+                                className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-[11px] text-zinc-100"
+                              />
+                            )}
                           </label>
 
                           <label className="block">

@@ -429,6 +429,14 @@ export function App() {
     [health]
   );
 
+  const readyCLICount = useMemo(
+    () =>
+      (health?.tools ?? []).filter(
+        (t) => t.name.startsWith("cli:") && t.available
+      ).length,
+    [health]
+  );
+
     const configuredKeysCount = useMemo(() => {
     if (!health?.envFlags) return 0;
     return [
@@ -544,15 +552,19 @@ export function App() {
             type="button"
             onClick={() => openSettings("keys")}
             className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 font-mono text-[11px] transition-colors ${
-              configuredKeysCount === 0
+              readyCLICount === 0 && configuredKeysCount === 0
                 ? "border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
                 : "border-sky-500/40 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
             }`}
           >
             <Sliders className="h-3 w-3" />
-            <span>Settings &amp; Keys</span>
+            <span>Settings &amp; Models</span>
             <span className="rounded bg-zinc-950/80 px-1 py-0.2 text-[9.5px]">
-              {configuredKeysCount > 0 ? `${configuredKeysCount} keys` : "setup"}
+              {readyCLICount > 0 || configuredKeysCount > 0
+                ? configuredKeysCount > 0
+                  ? `${readyCLICount} CLIs · ${configuredKeysCount} keys`
+                  : `${readyCLICount} CLIs`
+                : "setup"}
             </span>
           </button>
 
@@ -717,9 +729,9 @@ export function App() {
                       </h2>
                     </div>
                     <p className="mt-1 max-w-xl text-xs text-zinc-400">
-                      Configure LLM provider keys, System 1 engines (Gemini Decision &amp; TypeSafe Jev),
-                      and runtime profiles below—or launch a playbook immediately with your local
-                      CLI tools.
+                      Local CLI agents (agy, muse, claude, codex, omp, opencode, pi) use your
+                      logged-in machine accounts with zero API keys needed. Optionally configure
+                      Gemini Decision / Jev for System 1 gates or remap agent models below.
                     </p>
                   </div>
                   <button
@@ -728,7 +740,7 @@ export function App() {
                     className="inline-flex items-center gap-2 rounded-md border border-sky-500/50 bg-sky-500/15 px-3.5 py-2 text-xs font-bold text-sky-200 hover:bg-sky-500/25"
                   >
                     <KeyRound className="h-4 w-4" />
-                    <span>Configure Keys &amp; Providers</span>
+                    <span>Settings, Models &amp; System 1</span>
                   </button>
                 </div>
 
@@ -756,12 +768,18 @@ export function App() {
                   </div>
                   <div className="rounded-md border border-zinc-800 bg-zinc-950/80 px-3 py-2">
                     <div className="font-mono text-[10px] uppercase text-zinc-500">
-                      LLM Provider API Keys
+                      Agent Auth Mode
                     </div>
-                    <div className="mt-0.5 font-mono text-xs font-bold text-zinc-100">
-                      {configuredKeysCount > 0
-                        ? `${configuredKeysCount} configured`
-                        : "CLI-only (0 API keys set)"}
+                    <div
+                      className={`mt-0.5 font-mono text-xs font-bold ${
+                        readyCLICount > 0 ? "text-emerald-300" : "text-zinc-100"
+                      }`}
+                    >
+                      {readyCLICount > 0 && configuredKeysCount === 0
+                        ? "CLI Accounts Ready (0 keys needed)"
+                        : readyCLICount > 0
+                        ? `${readyCLICount} CLIs + ${configuredKeysCount} key(s)`
+                        : `${configuredKeysCount} API key(s) configured`}
                     </div>
                   </div>
                 </div>

@@ -210,7 +210,7 @@ func TestDagParallelAndReviewLoop(t *testing.T) {
 			case "sa":
 				return executor.ChainResult{
 					ProfileID: req.ProfileID,
-					Result:    executor.ExecutionResult{ExecutorType: "agy", ModelName: "gemini-pro", RawOutput: "SA architecture [ev:crm_deal]"},
+					Result:    executor.ExecutionResult{ExecutorType: "agy", ModelName: "gemini-pro-orchestrator-neon", RawOutput: "SA architecture [ev:crm_deal]"},
 				}, nil
 			case "presales":
 				if req.StageID == "draft_proposal" {
@@ -218,7 +218,7 @@ func TestDagParallelAndReviewLoop(t *testing.T) {
 						ProfileID: req.ProfileID,
 						Result: executor.ExecutionResult{
 							ExecutorType: "agy",
-							ModelName:    "gemini-pro",
+							ModelName:    "gemini-pro-orchestrator-neon",
 							RawOutput:    "# Proposal v1\nBased on [ev:crm_deal] and fabricated [ev:fake_quote].",
 						},
 					}, nil
@@ -227,7 +227,7 @@ func TestDagParallelAndReviewLoop(t *testing.T) {
 					ProfileID: req.ProfileID,
 					Result: executor.ExecutionResult{
 						ExecutorType: "agy",
-						ModelName:    "gemini-pro",
+						ModelName:    "gemini-pro-orchestrator-neon",
 						RawOutput:    "# Proposal v2\nFixed quote [ev:crm_quotes] and scope [ev:crm_deal].",
 					},
 				}, nil
@@ -330,8 +330,8 @@ func TestDagParallelAndReviewLoop(t *testing.T) {
 	if f.Status != domain.FindingFixed || f.ResolvedInVer == nil || *f.ResolvedInVer != 2 {
 		t.Fatalf("expected FIXED in v2, got status=%s resolvedInVer=%v", f.Status, f.ResolvedInVer)
 	}
-	if f.RaisedByModel != "claude-sonnet-4-5" || f.TargetModel != "gemini-pro" {
-		t.Fatalf("expected models claude-sonnet-4-5 / gemini-pro, got %q / %q", f.RaisedByModel, f.TargetModel)
+	if f.RaisedByModel != "claude-sonnet-4-5" || f.TargetModel != "gemini-pro-orchestrator-neon" {
+		t.Fatalf("expected models claude-sonnet-4-5 / gemini-pro-orchestrator-neon, got %q / %q", f.RaisedByModel, f.TargetModel)
 	}
 
 	// Verify citations checked on draft_proposal (valid ev:crm_deal + missing ev:fake_quote)

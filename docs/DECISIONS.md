@@ -108,6 +108,12 @@
     - Nâng cấp `DecodeAnswerMap` / `extractProbabilities` hỗ trợ cả `probabilities` dạng object lẫn array + `legend` (cho câu `score` của Gemini Decision).
     - Dùng `BuildEvaluatorRegistry` hỗ trợ chuyển linh hoạt `default_evaluator`: `auto` (ưu tiên `jev` nếu set -> fallback `gemini_decision`, hoặc tự nâng `gemini_decision` làm chính nếu chỉ set `GEMINI_API_KEY`), `gemini_decision` (chính -> fallback `jev` -> `FallbackLLMEvaluator` -> `OfflineFallbackEvaluator`), hoặc `jev`, cộng thêm override theo stage (`provider: system1` / `gemini_decision` / `jev`) và test live + chọn trực tiếp trên Web UI (`Settings & Keys` → tab `API Keys & System 1`).
 
+23. **CLI-First Mặc định (0 API Key cho Agent) & Model `agy models` Thật (`gemini-pro-orchestrator-neon`):**
+    - Cập nhật [`configs/runtime-profiles.yaml`](../configs/runtime-profiles.yaml) dùng đúng ID từ `agy models`: `agy_pro` mặc định **`gemini-pro-orchestrator-neon`**, `agy_flash` dùng **`gemini-4-hydrogen-medium`**, bổ sung **`agy_neon`** (`gemini-4-neon-high`) và **`agy_carbon`** (`gemini-4-carbon-high`); các chuỗi fallback ưu tiên `agy_flash` trước khi xuống `deepseek_flash`.
+    - Đổi 100% role mặc định trong 3 Playbook sang CLI (`@ba` trong `project-deal-proposal` và `@presales` trong `resource-cv-enrich` chuyển từ `deepseek_flash` sang `agy_flash`) để chạy trọn vẹn bằng tài khoản đăng nhập sẵn trên máy mà không cần bất kỳ LLM API key nào.
+    - Bổ sung `GEMINI_API_KEY` và `GOOGLE_API_KEY` vào `defaultHostSecretsToStrip` trong [`internal/executor/cli_drivers.go`](../internal/executor/cli_drivers.go) để System 1 key không bao giờ rò xuống tiến trình CLI (`agy`/`muse`/`claude`...).
+    - Thêm `GET /api/settings/cli-models?executor=agy` (parse output live từ `agy models` có ANSI/spinner, fallback về catalog mặc định) + dropdown chọn model `agy` ngay trong Settings UI (`Tab System 1 & Keys` thu gọn nhóm Direct API keys tùy chọn, `Tab Providers & Profiles` chọn model trực tiếp bằng 1 click).
+
 ---
 
 ## 5. Kết quả Kiểm chứng Tự động (Verified Test & Build Summary)
