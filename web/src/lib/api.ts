@@ -151,6 +151,7 @@ export const api = {
       pmReply?: RoomMessage;
       sharedContext?: SharedContextSnapshot;
       run?: Run;
+      steered?: boolean;
     }>(
       `/api/rooms/${encodeURIComponent(roomId)}/messages`,
       {
@@ -371,6 +372,7 @@ export const SSE_EVENT_NAMES: SSEEventName[] = [
   "artifact.created",
   "debate.updated",
   "context.updated",
+  "supervisor.steered",
   "run.waiting_hitl",
   "run.failed",
   "run.completed",

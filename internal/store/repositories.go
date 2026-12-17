@@ -373,10 +373,12 @@ func (s *Store) CreateStageExecution(ctx context.Context, se *domain.StageExecut
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO stage_executions (
 			id, run_id, room_id, stage_id, stage_kind, outer_loop_index, inner_loop_index,
+			parent_stage_exec_id, task_summary,
 			role_id, actor_id, status, gate_verdict_json, citations_json, missing_cites_json,
 			started_at, finished_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		se.ID, se.RunID, se.RoomID, se.StageID, se.StageKind, se.OuterLoopIndex, se.InnerLoopIndex,
+		nullStr(se.ParentStageExecID), nullStr(se.TaskSummary),
 		nullStr(se.RoleID), nullStr(se.ActorID), se.Status, nullStr(se.GateVerdictJSON),
 		se.CitationsJSON, se.MissingCitesJSON, se.StartedAt, nullStr(se.FinishedAt))
 	return err
@@ -401,6 +403,7 @@ func (s *Store) FinishStageExecution(ctx context.Context, id, status, gateVerdic
 func (s *Store) ListStageExecutions(ctx context.Context, roomID string) ([]domain.StageExecution, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, run_id, room_id, stage_id, stage_kind, outer_loop_index, inner_loop_index,
+			parent_stage_exec_id, task_summary,
 			role_id, actor_id, status, gate_verdict_json, citations_json, missing_cites_json,
 			started_at, finished_at
 		FROM stage_executions WHERE room_id = ? ORDER BY started_at ASC`, roomID)
@@ -411,12 +414,15 @@ func (s *Store) ListStageExecutions(ctx context.Context, roomID string) ([]domai
 	out := []domain.StageExecution{}
 	for rows.Next() {
 		var se domain.StageExecution
-		var roleID, actorID, gateJSON, fin sql.NullString
+		var parentID, taskSum, roleID, actorID, gateJSON, fin sql.NullString
 		if err := rows.Scan(&se.ID, &se.RunID, &se.RoomID, &se.StageID, &se.StageKind,
-			&se.OuterLoopIndex, &se.InnerLoopIndex, &roleID, &actorID, &se.Status, &gateJSON,
+			&se.OuterLoopIndex, &se.InnerLoopIndex, &parentID, &taskSum,
+			&roleID, &actorID, &se.Status, &gateJSON,
 			&se.CitationsJSON, &se.MissingCitesJSON, &se.StartedAt, &fin); err != nil {
 			return nil, err
 		}
+		se.ParentStageExecID = parentID.String
+		se.TaskSummary = taskSum.String
 		se.RoleID = roleID.String
 		se.ActorID = actorID.String
 		se.GateVerdictJSON = gateJSON.String
@@ -541,15 +547,19 @@ func (s *Store) VerifyAttemptToken(ctx context.Context, roomID, rawToken string)
 	}
 	ea.ModelName = model.String
 	ea.FallbackReason = fb.String
-	var roleID, actorID, gateJSON, seFin sql.NullString
+	var parentID, taskSum, roleID, actorID, gateJSON, seFin sql.NullString
 	err = s.db.QueryRowContext(ctx, `
 		SELECT id, run_id, room_id, stage_id, stage_kind, outer_loop_index, inner_loop_index,
+			parent_stage_exec_id, task_summary,
 			role_id, actor_id, status, gate_verdict_json, citations_json, missing_cites_json,
 			started_at, finished_at
 		FROM stage_executions WHERE id = ?`, ea.StageExecID).
 		Scan(&se.ID, &se.RunID, &se.RoomID, &se.StageID, &se.StageKind,
-			&se.OuterLoopIndex, &se.InnerLoopIndex, &roleID, &actorID, &se.Status, &gateJSON,
+			&se.OuterLoopIndex, &se.InnerLoopIndex, &parentID, &taskSum,
+			&roleID, &actorID, &se.Status, &gateJSON,
 			&se.CitationsJSON, &se.MissingCitesJSON, &se.StartedAt, &seFin)
+	se.ParentStageExecID = parentID.String
+	se.TaskSummary = taskSum.String
 	se.RoleID = roleID.String
 	se.ActorID = actorID.String
 	return ea, se, err
@@ -612,9 +622,9 @@ func (s *Store) AddMessage(ctx context.Context, m *domain.RoomMessage) error {
 	}
 	m.MentionsJSON = mustJSON(m.Mentions, "[]")
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO room_messages (room_id, run_id, stage_exec_id, actor_id, author_badge, summary_md, mentions_json, created_via, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.RoomID, nullStr(m.RunID), nullStr(m.StageExecID), m.ActorID, nullStr(m.AuthorBadge),
+		INSERT INTO room_messages (room_id, run_id, stage_exec_id, parent_stage_exec_id, message_kind, actor_id, author_badge, summary_md, mentions_json, created_via, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.RoomID, nullStr(m.RunID), nullStr(m.StageExecID), nullStr(m.ParentStageExecID), m.MessageKind, m.ActorID, nullStr(m.AuthorBadge),
 		m.SummaryMD, m.MentionsJSON, m.CreatedVia, m.CreatedAt)
 	if err != nil {
 		return err
@@ -626,7 +636,7 @@ func (s *Store) AddMessage(ctx context.Context, m *domain.RoomMessage) error {
 
 func (s *Store) ListMessages(ctx context.Context, roomID string) ([]domain.RoomMessage, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT m.id, m.room_id, m.run_id, m.stage_exec_id, m.actor_id,
+		SELECT m.id, m.room_id, m.run_id, m.stage_exec_id, m.parent_stage_exec_id, m.message_kind, m.actor_id,
 			COALESCE(a.slug, ''), COALESCE(a.display_name, ''), COALESCE(a.kind, ''),
 			m.author_badge, m.summary_md, m.mentions_json, m.created_via, m.created_at
 		FROM room_messages m
@@ -639,14 +649,16 @@ func (s *Store) ListMessages(ctx context.Context, roomID string) ([]domain.RoomM
 	out := []domain.RoomMessage{}
 	for rows.Next() {
 		var m domain.RoomMessage
-		var runID, seID, badge sql.NullString
-		if err := rows.Scan(&m.ID, &m.RoomID, &runID, &seID, &m.ActorID,
+		var runID, seID, parentSEID, msgKind, badge sql.NullString
+		if err := rows.Scan(&m.ID, &m.RoomID, &runID, &seID, &parentSEID, &msgKind, &m.ActorID,
 			&m.ActorSlug, &m.ActorName, &m.ActorKind,
 			&badge, &m.SummaryMD, &m.MentionsJSON, &m.CreatedVia, &m.CreatedAt); err != nil {
 			return nil, err
 		}
 		m.RunID = runID.String
 		m.StageExecID = seID.String
+		m.ParentStageExecID = parentSEID.String
+		m.MessageKind = msgKind.String
 		m.AuthorBadge = badge.String
 		m.Mentions = []string{}
 		_ = json.Unmarshal([]byte(m.MentionsJSON), &m.Mentions)

@@ -1590,7 +1590,7 @@ func playbookSchemaMarkdown(sc studioConfig) string {
 - 'can_write_artifacts': list of artifact keys
 - Personas live on disk in 'agents/<playbook_id>/<role_id>/{SOUL.md,MEMORY.md,skills/}'.
 
-## Stages ('stages[]') — 7 Valid 'kind' Values
+## Stages ('stages[]') — 8 Valid 'kind' Values
 1. 'parallel': 'tasks: [{ role, produces_artifact?, output_schema?, prompt }]', optional 'depends_on', 'when'
 2. 'sequential': 'role', 'prompt', optional 'produces_artifact', 'output_schema', 'depends_on', 'when'
 3. 'command_gate': 'cmd', 'on_pass', 'on_fail', optional 'timeout_sec' (0-token deterministic shell check)
@@ -1598,16 +1598,19 @@ func playbookSchemaMarkdown(sc studioConfig) string {
 5. 'review_loop': 'max_loops' ('1..3'), 'reviewer_role', 'author_role', 'target_artifact', optional 'extra_artifact', 'reviewer_receives_raw_evidence', 'trigger_loop_on_severities'
 6. 'loop_group': 'max_loops' ('1..3'), nested 'stages[]'
 7. 'hitl_gate': 'auto_verify_diff_on_mention', 'requires_explicit_approval_for[]'
+8. 'supervisor' (Bounded Orchestrator): 'lead_role', 'allowed_workers[]', optional 'max_turns' ('1..10', default 5), 'max_delegations' ('1..20', default 8), 'max_parallel_workers' ('1..8', default 4), 'timeout_sec', 'auto_hitl_on_synthesize'. Inside a 'supervisor' stage, the Lead coordinates dynamically via 'workmesh step delegate', 'workmesh step run-gate', and 'workmesh step synthesize', while humans can send plain Live Steer messages mid-run without restarting the DAG.
 
-## Prompt Template Variables
-- '{{room.worktree_path}}', '{{room.branch_name}}', '{{item.change_id}}', '{{loop.feedback}}'
-
-## Constraints Enforced by 'playbook.Validate'
+## Prompt Template Variables & Constraints Enforced by 'playbook.Validate'
+- Variables: '{{room.worktree_path}}', '{{room.branch_name}}', '{{item.change_id}}', '{{loop.feedback}}'
 - Stage IDs must be unique; 'depends_on' must be acyclic (DAG).
 - 'max_loops' MUST be between '1' and '3'.
+- Supervisor hard caps: 'max_turns <= 10', 'max_delegations <= 20', 'max_parallel_workers <= 8'; 'allowed_workers[]' cannot include 'lead_role'.
 - Every referenced 'role' and 'profile' MUST exist.
 - 'choice' requires >=2 options; 'score' requires 2..10 scale items.
-- Destructive commands ('git push --force', 'git push -f') in 'command_gate' are blocked.
+- Destructive commands ('git push --force', 'git push -f', 'rm -rf /') in 'command_gate' or 'supervisor' 'run-gate' are blocked.
+
+## Reference Bounded Supervisor Recipe
+Check 'lead-team-supervisor' via 'workmesh_get_playbook("lead-team-supervisor")' for a turnkey Lead Orchestrator + Architect/Coder/Reviewer Thread UI example.
 
 ## Minimal Example (using host-ready runners)
 '''yaml

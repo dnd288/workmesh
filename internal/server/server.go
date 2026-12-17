@@ -337,6 +337,9 @@ func (s *Server) registerRoutes() {
 	m.HandleFunc("POST /api/rooms/{id}/step/artifact", s.handleStepArtifact)
 	m.HandleFunc("POST /api/rooms/{id}/step/resolve", s.handleStepResolve)
 	m.HandleFunc("GET /api/rooms/{id}/step/evidence", s.handleStepEvidence)
+	m.HandleFunc("POST /api/rooms/{id}/step/delegate", s.handleStepDelegate)
+	m.HandleFunc("POST /api/rooms/{id}/step/run-gate", s.handleStepRunGate)
+	m.HandleFunc("POST /api/rooms/{id}/step/synthesize", s.handleStepSynthesize)
 
 	// Webhooks & MCP Streamable HTTP
 	m.HandleFunc("POST /api/webhooks/mework", s.handleMeworkWebhook)

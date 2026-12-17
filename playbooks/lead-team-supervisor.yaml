@@ -1,0 +1,67 @@
+id: lead-team-supervisor
+name: Bounded Tech Lead & Specialists (Thread Orchestrator)
+workspace_mode: git_worktree
+evidence_profile: local_repo
+
+orchestrator:
+  enabled: true
+  timeout_ms: 25000
+
+shared_context:
+  enabled: true
+  max_bytes: 16384
+  initial_seed_md: "Coordinate via bounded delegation, run System 0 tests before concluding, and cite verified file paths or [ev:...]."
+
+roles:
+  lead:
+    label: Tech Lead
+    mention: "@lead"
+    profile: agy
+    model: gemini-pro-orchestrator-neon
+    skills: [citation-discipline]
+    can_write_artifacts: [solution_report]
+
+  architect:
+    label: System Architect
+    mention: "@architect"
+    profile: agy
+    model: gemini-4-neon-high
+    skills: [citation-discipline]
+
+  coder:
+    label: Implementation Engineer
+    mention: "@coder"
+    profile: omp
+    skills: [openspec-tdd-worker]
+
+  reviewer:
+    label: Adversarial Reviewer
+    mention: "@reviewer"
+    profile: opencode
+    skills: [adversarial-reviewer, citation-discipline]
+
+stages:
+  - id: lead_orchestrate
+    kind: supervisor
+    title: Bounded Tech Lead Orchestration
+    lead_role: lead
+    allowed_workers: [architect, coder, reviewer]
+    max_turns: 5
+    max_delegations: 10
+    max_parallel_workers: 3
+    timeout_sec: 900
+    produces_artifact: solution_report
+    auto_hitl_on_synthesize: true
+    prompt: |
+      Analyze the room task and evidence for {{room.title}}.
+      Decompose work dynamically across @architect, @coder, and @reviewer using `workmesh step delegate`
+      (you can fan out parallel tasks via `--tasks-json`), verify code or build health at 0 LLM tokens with
+      `workmesh step run-gate`, incorporate any live human steer instructions, and finish cleanly with
+      `workmesh step synthesize --artifact solution_report --hitl`.
+
+  - id: hitl_approval
+    kind: hitl_gate
+    title: Human Approval & Worktree Merge
+    depends_on: [lead_orchestrate]
+    auto_verify_diff_on_mention: true
+    requires_explicit_approval_for: [local_merge]

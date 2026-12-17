@@ -24,7 +24,7 @@ Instead of forcing developers into another heavy browser-based Kanban/YAML edito
 - **3-Tier Execution Saves Tokens (`System 0 -> 1 -> 2`)**:
   - **System 0 (`command_gate`)**: Deterministic 0-token shell checks (unit tests, linters, schema validators, JSON KPI assertions).
   - **System 1 (`decision_gate`)**: Fast millisecond routing & risk triage via Google Gemini Decision or TypeSafe Jev (with LLM/offline fallback) so code bugs retry inner loops without re-running expensive design stages.
-  - **System 2 (`parallel` / `sequential` / `review_loop`)**: Isolated worktree execution with cross-model adversarial review (`HALLUCINATION`, `MUST_FIX`, `RISK`, `JUDGMENT_CALL`) tied to strict `[ev:...]` citations.
+  - **System 2 (`parallel` / `sequential` / `review_loop` / `supervisor`)**: Isolated worktree execution with cross-model adversarial review (`HALLUCINATION`, `MUST_FIX`, `RISK`, `JUDGMENT_CALL`) tied to strict `[ev:...]` citations — plus a Go-bounded **`supervisor`** Lead Orchestrator (`workmesh step delegate`, `run-gate`, `synthesize`) with hard turn/delegation caps and **Live Steer**.
 - **Host-Aware & Portable** — Probes both binaries and real local credential files before suggesting or assigning any CLI runner. Never routes agents onto unconfigured tools.
 - **Single Self-Contained Binary** — Compiles backend Go API + SSE hub + SQLite WAL (`modernc.org/sqlite`, no CGO) + embedded React 19 UI (`//go:embed all:dist`) into a single `workmesh` binary.
 - **Built-In `@pm` PM Orchestrator & 2-Layer Shared Context** — Every DAG auto-enables a Context Curator `@pm` agent (Auto Fast-Path runner: ready Direct API -> lightest CLI, deterministic fallback so PM never fails a DAG) that maintains a compact `<= 16 KB` `SHARED_CONTEXT.md` across stages, keeps raw stage outputs in `inputs/raw/`, strips author framing into a Neutral View for `review_loop` critics, rolls up batch child rooms, and supports live 2-way `@pm` chat without restarting runs.
@@ -124,11 +124,12 @@ Open **`http://127.0.0.1:3090`** in your browser.
 
 ## Included Playbooks & Starter Recipes
 
-Workmesh ships with 3 validated reference Playbooks ready out of the box (and `workmesh-builder` includes 4 starter recipes for **PR / Code Review**, **Feature Factory TDD**, **Research & Proposal**, and **Bug Hunt & Fix**):
+Workmesh ships with 4 validated reference Playbooks ready out of the box (and `workmesh-builder` includes 5 starter recipes for **PR / Code Review**, **Feature Factory TDD**, **Research & Proposal**, **Bug Hunt & Fix**, and **Lead + Specialist Team (`supervisor`)**):
 
 1. **[`project-deal-proposal`](./playbooks/project-deal-proposal.yaml)** (`scratch_ro`): Parallel BA + SA analysis -> Presales proposal draft -> System 1 commercial risk gate -> cross-model adversarial `review_loop` -> `.docx`/`.pdf` export & HITL approval.
 2. **[`resource-cv-enrich`](./playbooks/resource-cv-enrich.yaml)** (`scratch_ro`): Normalize client requirements -> match internal CV pool -> enrich CV strictly from source evidence -> 3-way HR/TA anti-hallucination audit + interview kit -> side-by-side HITL diff.
 3. **[`spec-driven-code-factory`](./playbooks/spec-driven-code-factory.yaml)** (`git_worktree`, `sequential_children` batching): Lore/spec research -> static data catalog extraction -> nested outer/inner `loop_group` (OpenSpec validate `System 0` -> TDD implementation -> `dotnet test` `System 0` -> `decision_gate` `System 1` failure triage -> Monte Carlo balance KPI assert `System 0`) -> pre-merge canon gate -> HITL `--no-ff` merge.
+4. **[`lead-team-supervisor`](./playbooks/lead-team-supervisor.yaml)** (`git_worktree`, `supervisor`): Bounded Lead Orchestrator dynamically delegates parallel tasks to `@architect`, `@coder`, and `@reviewer`, verifies changes via 0-token `workmesh step run-gate`, synthesizes for `HITL` approval, and streams Live Steer Thread View + Collapsible Worker Cards.
 
 ---
 
@@ -142,7 +143,7 @@ Workmesh ships with 3 validated reference Playbooks ready out of the box (and `w
 | `workmesh doctor` | Verify SQLite writability, required/optional tools (`git`, `dotnet`, `gh`, `libreoffice`, `pdftotext`, `openspec`, `mello-cli`), real CLI login readiness, evaluators, and API key presence. |
 | `workmesh validate` | Validate `configs/runtime-profiles.yaml` (acyclic fallback chains, presets, skills) and all `playbooks/*.yaml` (acyclic DAG, `max_loops <= 3`). |
 | `workmesh worker` | Run a remote Tailscale worker agent polling the control plane (`--server`, `--capabilities`, `--secret`). |
-| `workmesh step` | Scoped per-attempt helper CLI for agents (`post-message`, `add-finding`, `write-artifact`, `resolve-finding`, `list-evidence`, `assert-json`, `validate-openspec`, `merge-worktree`). |
+| `workmesh step` | Scoped per-attempt helper CLI for agents (`post-message`, `add-finding`, `write-artifact`, `resolve-finding`, `list-evidence`, `assert-json`, `validate-openspec`, `merge-worktree`, plus bounded supervisor commands `delegate`, `run-gate`, `synthesize`). |
 | `workmesh export` | Export any stored artifact version from SQLite to `.docx` (pure-Go OOXML), `.pdf`, or `.md`. |
 
 ---
@@ -150,7 +151,7 @@ Workmesh ships with 3 validated reference Playbooks ready out of the box (and `w
 ## Documentation Index
 
 - **[Architecture Guide](./docs/ARCHITECTURE.md)** — Binary layout, 3-Tier DAG engine, workspace isolation, persona/memory sync-back, host-aware runner probing, SQLite schema, and Tailscale workers.
-- **[Playbooks & Agent Personas](./docs/PLAYBOOKS.md)** — Chat-first creation vs YAML reference, all 7 stage kinds, `SOUL.md`/`MEMORY.md`, skills injection, and validation rules.
+- **[Playbooks & Agent Personas](./docs/PLAYBOOKS.md)** — Chat-first creation vs YAML reference, all 8 stage kinds (including bounded `supervisor`), `SOUL.md`/`MEMORY.md`, skills injection, and validation rules.
 - **[MCP & Harness Integration](./docs/MCP_AND_HARNESSES.md)** — `workmesh setup` internals, generated MCP configs per CLI, HTTP vs stdio MCP, and full reference for all 26 MCP tools, resources, and prompts.
 - **[Web UI & HITL Guide](./docs/WEB_UI_AND_HITL.md)** — Display-first War-Room workbench, live DAG timeline, Debate Matrix, diffs, `?room=` deep-linking, and the slim 3-tab Workbench Overview.
 - **[Design History & Decision Log](./docs/DECISIONS.md)** — Chronological architectural decisions & verified engineering milestones.

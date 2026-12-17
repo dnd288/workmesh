@@ -692,6 +692,7 @@ func (e *Engine) runPMStageUpdate(ctx context.Context, st *execState, stageID, s
 		msg := domain.RoomMessage{
 			RoomID:      room.ID,
 			RunID:       st.run.ID,
+			MessageKind: domain.MsgKindPM,
 			ActorID:     pmActor.ID,
 			AuthorBadge: badge,
 			SummaryMD:   feedSummary,
@@ -998,6 +999,7 @@ func (e *Engine) HandlePMChat(ctx context.Context, roomID, userText, source stri
 	}
 	msg := domain.RoomMessage{
 		RoomID:      roomID,
+		MessageKind: domain.MsgKindPM,
 		ActorID:     pmActor.ID,
 		AuthorBadge: "pm · chat",
 		SummaryMD:   replyText,
@@ -1078,6 +1080,7 @@ func (e *Engine) RollupChildToParentContext(ctx context.Context, parentRoomID, c
 	if pmActor, err := e.ensurePMActor(ctx); err == nil {
 		msg := domain.RoomMessage{
 			RoomID:      parentRoomID,
+			MessageKind: domain.MsgKindPM,
 			ActorID:     pmActor.ID,
 			AuthorBadge: "pm · batch-rollup",
 			SummaryMD: fmt.Sprintf("**@pm Batch Rollup (`%s`)**\n- **Status:** %s\n- **Summary:** %s",

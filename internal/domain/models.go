@@ -75,6 +75,15 @@ const (
 	VerdictAccepted   = "ACCEPTED"
 	VerdictDismissed  = "DISMISSED"
 	VerdictOverridden = "OVERRIDDEN"
+
+	// RoomMessage kinds (Thread vs Worker vs Gate cards)
+	MsgKindHuman        = "human"
+	MsgKindSteer        = "steer"
+	MsgKindLead         = "lead"
+	MsgKindPM           = "pm"
+	MsgKindWorkerReport = "worker_report"
+	MsgKindGateResult   = "gate_result"
+	MsgKindSystem       = "system"
 )
 
 type Actor struct {
@@ -152,9 +161,11 @@ type StageExecution struct {
 	RoomID           string   `json:"roomId"`
 	StageID          string   `json:"stageId"`
 	StageKind        string   `json:"stageKind"`
-	OuterLoopIndex   int      `json:"outerLoopIndex"`
-	InnerLoopIndex   int      `json:"innerLoopIndex"`
-	RoleID           string   `json:"roleId,omitempty"`
+	OuterLoopIndex    int      `json:"outerLoopIndex"`
+	InnerLoopIndex    int      `json:"innerLoopIndex"`
+	ParentStageExecID string   `json:"parentStageExecId,omitempty"`
+	TaskSummary       string   `json:"taskSummary,omitempty"`
+	RoleID            string   `json:"roleId,omitempty"`
 	ActorID          string   `json:"actorId,omitempty"`
 	Status           string   `json:"status"`
 	GateVerdictJSON  string   `json:"gateVerdictJson,omitempty"`
@@ -212,9 +223,11 @@ type DecisionGateLog struct {
 type RoomMessage struct {
 	ID           int64    `json:"id"`
 	RoomID       string   `json:"roomId"`
-	RunID        string   `json:"runId,omitempty"`
-	StageExecID  string   `json:"stageExecId,omitempty"`
-	ActorID      string   `json:"actorId"`
+	RunID             string   `json:"runId,omitempty"`
+	StageExecID       string   `json:"stageExecId,omitempty"`
+	ParentStageExecID string   `json:"parentStageExecId,omitempty"`
+	MessageKind       string   `json:"messageKind,omitempty"`
+	ActorID           string   `json:"actorId"`
 	ActorSlug    string   `json:"actorSlug,omitempty"`
 	ActorName    string   `json:"actorName,omitempty"`
 	ActorKind    string   `json:"actorKind,omitempty"`

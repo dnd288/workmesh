@@ -145,3 +145,16 @@ export function extractInlineCitations(text: string): string[] {
   }
   return Array.from(uniq);
 }
+
+export function summarizePreviewText(markdown: string, maxChars = 220): string {
+  const cleaned = markdown
+    .replace(/```[\s\S]*?```/g, " [code] ")
+    .replace(/^#+\s+/gm, "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return "";
+  if (cleaned.length <= maxChars) return cleaned;
+  return `${cleaned.slice(0, maxChars - 1).trimEnd()}…`;
+}

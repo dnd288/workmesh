@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"path/filepath"
 	"testing"
 
 	"workmesh/internal/domain"
@@ -243,5 +245,71 @@ func TestSharedContextPersistenceAndHistory(t *testing.T) {
 	}
 	if len(detail.SharedContextHistory) != 2 || detail.SharedContextHistory[0].Version != 2 || detail.SharedContextHistory[1].Version != 1 {
 		t.Fatalf("expected descending history [2,1], got %+v", detail.SharedContextHistory)
+	}
+}
+
+func TestLegacySchemaMigrationAndSupervisorLinks(t *testing.T) {
+	tmp := filepath.Join(t.TempDir(), "legacy.db")
+	rawDB, err := sql.Open("sqlite", tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an existing DB created before parent_stage_exec_id/task_summary/message_kind existed.
+	legacyDDL := `
+	CREATE TABLE rooms (id TEXT PRIMARY KEY, parent_room_id TEXT, batch_order INTEGER NOT NULL DEFAULT 0, playbook_id TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL, workspace_mode TEXT NOT NULL, repo_path TEXT, base_branch TEXT, branch_name TEXT, worktree_path TEXT, isolated_git_meta INTEGER NOT NULL DEFAULT 0, external_ref_type TEXT, external_ref_id TEXT, mezon_channel_id TEXT, mework_job_id TEXT, context_meta_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+	CREATE TABLE actors (id TEXT PRIMARY KEY, kind TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, display_name TEXT NOT NULL, runtime_profile_id TEXT, created_at TEXT NOT NULL);
+	CREATE TABLE runs (id TEXT PRIMARY KEY, room_id TEXT NOT NULL, trigger_kind TEXT NOT NULL, trigger_prompt TEXT, status TEXT NOT NULL, current_stage_id TEXT, resume_cursor_json TEXT NOT NULL DEFAULT '{}', started_at TEXT NOT NULL, finished_at TEXT);
+	CREATE TABLE stage_executions (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, room_id TEXT NOT NULL, stage_id TEXT NOT NULL, stage_kind TEXT NOT NULL, outer_loop_index INTEGER NOT NULL DEFAULT 0, inner_loop_index INTEGER NOT NULL DEFAULT 0, role_id TEXT, actor_id TEXT, status TEXT NOT NULL, gate_verdict_json TEXT, citations_json TEXT NOT NULL DEFAULT '[]', missing_cites_json TEXT NOT NULL DEFAULT '[]', started_at TEXT NOT NULL, finished_at TEXT);
+	CREATE TABLE room_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, room_id TEXT NOT NULL, run_id TEXT, stage_exec_id TEXT, actor_id TEXT NOT NULL, author_badge TEXT, summary_md TEXT NOT NULL, mentions_json TEXT NOT NULL DEFAULT '[]', created_via TEXT NOT NULL DEFAULT 'runtime', created_at TEXT NOT NULL);
+	`
+	if _, err := rawDB.Exec(legacyDDL); err != nil {
+		t.Fatalf("seed legacy ddl: %v", err)
+	}
+	_ = rawDB.Close()
+
+	s, err := Open(tmp)
+	if err != nil {
+		t.Fatalf("open & migrate legacy db failed: %v", err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+
+	rm := &domain.Room{Title: "Sup Migration", PlaybookID: "lead-team-supervisor"}
+	if err := s.CreateRoom(ctx, rm); err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{RoomID: rm.ID, TriggerKind: domain.TriggerInitialDAG, Status: domain.RunRunning}
+	if err := s.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	leadSE := &domain.StageExecution{
+		RunID: run.ID, RoomID: rm.ID, StageID: "lead_orchestrate", StageKind: "supervisor",
+		RoleID: "lead", Status: domain.StageRunning,
+	}
+	if err := s.CreateStageExecution(ctx, leadSE); err != nil {
+		t.Fatal(err)
+	}
+	childSE := &domain.StageExecution{
+		RunID: run.ID, RoomID: rm.ID, StageID: "lead_orchestrate", StageKind: "supervisor_delegate",
+		ParentStageExecID: leadSE.ID, TaskSummary: "Audit auth module", RoleID: "coder", Status: domain.StageSucceeded,
+	}
+	if err := s.CreateStageExecution(ctx, childSE); err != nil {
+		t.Fatal(err)
+	}
+	msg := &domain.RoomMessage{
+		RoomID: rm.ID, RunID: run.ID, StageExecID: childSE.ID, ParentStageExecID: leadSE.ID,
+		MessageKind: domain.MsgKindWorkerReport, ActorID: "act_sys_workmesh", AuthorBadge: "coder", SummaryMD: "Done",
+	}
+	if err := s.AddMessage(ctx, msg); err != nil {
+		t.Fatal(err)
+	}
+
+	execs, err := s.ListStageExecutions(ctx, rm.ID)
+	if err != nil || len(execs) != 2 || execs[1].ParentStageExecID != leadSE.ID || execs[1].TaskSummary != "Audit auth module" {
+		t.Fatalf("unexpected stage executions: %+v err=%v", execs, err)
+	}
+	msgs, err := s.ListMessages(ctx, rm.ID)
+	if err != nil || len(msgs) != 1 || msgs[0].ParentStageExecID != leadSE.ID || msgs[0].MessageKind != domain.MsgKindWorkerReport {
+		t.Fatalf("unexpected messages: %+v err=%v", msgs, err)
 	}
 }

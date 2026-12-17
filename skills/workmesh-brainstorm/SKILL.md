@@ -19,12 +19,13 @@ Never ask the user something Workmesh or the workspace already knows. Before you
 Walk down open decisions **one focused question per turn**. Use `ask_question` with `(Recommended)` first whenever multiple-choice fits. Never mention raw internal terms like `scratch_ro`, `git_worktree`, `decision_gate`, `loop_group`, `evidence_profile`, or `profile` — phrase everything around real outcomes:
 
 1. **Outcome & Mode (Starter Recipes Welcome):**
-   - If the user wants a template, suggest the 4 Vibe-Code Starter Recipes:
+   - If the user wants a template, suggest the 5 Vibe-Code Starter Recipes:
      - **PR / Code Review Đa Model** (diff review across 2 model families)
      - **Feature Factory TDD** (plan -> isolated code & tests -> review -> approve merge)
      - **Research & Proposal** (parallel analysis -> synthesis -> review -> export report)
      - **Bug Hunt & Fix** (root-cause hunt -> fix -> test gate -> review)
-   - Ask plain questions: should agents only read/advise/write docs, or actually edit code & run tests in an isolated git branch (`git_worktree`)? Single task vs batch of issues/items?
+     - **Lead + Specialist Team (Bounded Orchestrator)** (1 Lead model dynamically delegates subtasks to specialists, runs 0-token test gates, synthesizes for HITL, and supports mid-run Live Steer in Thread View)
+   - Ask plain questions: should the team follow a predictable fixed checklist (Static 3-Tier DAG) or let a Lead Agent coordinate tasks dynamically as findings emerge (`supervisor` Bounded Orchestrator)? Should agents only read/advise, or edit code & run tests in an isolated git branch? Single task vs batch?
 2. **Inputs & Fact Checking:**
    - Where does context come from (prompt, local codebase, GitHub PR/Issue, CRM deal, uploaded docs), and do claims require strict source citations (`citation-discipline`)?
 3. **Team Roles & Cross-Model Challenging:**
@@ -40,8 +41,8 @@ Walk down open decisions **one focused question per turn**. Use `ask_question` w
 ## Phase 2: 2-Option Architecture Brainstorm (Sign-Off Before Writing)
 
 Present **2 concrete architectures** tailored to the user:
-- **Option A — Lean & Fast:** Minimal stages/roles, lower cost & latency.
-- **Option B — Thorough & Adversarial `(Recommended when quality/code changes matter)`:** Parallel specialists + automated check gate + cross-model review loop + final human approval bar.
+- **Option A — Lean & Fast / Static Pipeline:** Fixed predictable stages, minimal cost & latency.
+- **Option B — Thorough & Adversarial OR Lead + Specialist Bounded Orchestrator `(Recommended when open-ended research/engineering or cross-model quality matters)`:** Parallel specialists (or bounded `supervisor` Lead using `delegate` / `run-gate` / `synthesize`) + automated check gate + cross-model verification + final human approval (`HITL`).
 
 Include for the `(Recommended)` option:
 1. A compact Mermaid DAG (`flowchart LR`).

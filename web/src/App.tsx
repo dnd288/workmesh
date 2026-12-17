@@ -272,6 +272,10 @@ export function App() {
           eventName === "stage.started" ||
           eventName === "attempt.fallback" ||
           eventName === "debate.updated";
+        if (eventName === "supervisor.steered") {
+          scheduleDetailRefresh(activeId, false);
+          return;
+        }
         scheduleDetailRefresh(activeId, isRoomTransition);
       },
       (status) => {
@@ -1025,11 +1029,16 @@ export function App() {
                 actors={roomDetail.actors}
                 messages={roomDetail.messages}
                 executions={roomDetail.executions}
+                attempts={roomDetail.attempts}
                 runs={roomDetail.runs}
                 streamingDeltas={streamingDeltas}
                 onCitationClick={handleCitationClick}
                 onSendMessage={handleSendMessage}
                 onRunAction={handleRunAction}
+                onInspectExecution={(stageExecId) => {
+                  setSelectedStageExecId(stageExecId);
+                  setDrawerTab("attempts");
+                }}
                 composerPrefill={composerPrefill}
               />
             </div>

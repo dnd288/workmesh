@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -180,6 +182,54 @@ func TestCLIStepHTTPCommandsWithContextFile(t *testing.T) {
 	errBuf.Reset()
 	if code := runCLI([]string{"step", "post-message", "--summary", "Done reviewing @presales", "--mentions", "@presales"}, &out, &errBuf); code != 0 {
 		t.Fatalf("post-message failed: code=%d err=%s", code, errBuf.String())
+	}
+}
+
+func TestCLIStepSupervisorCommands(t *testing.T) {
+	var sawDelegate, sawGate, sawSynth bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok_sup" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/step/delegate"):
+			sawDelegate = strings.Contains(string(body), `"coder"`) && strings.Contains(string(body), `"Write tests"`)
+			_, _ = w.Write([]byte(`{"results":[{"role":"coder","status":"SUCCEEDED"}],"remainingDelegations":7}`))
+		case strings.HasSuffix(r.URL.Path, "/step/run-gate"):
+			sawGate = strings.Contains(string(body), `"go test ./..."`)
+			_, _ = w.Write([]byte(`{"passed":true,"exitCode":0,"remainingDelegations":6}`))
+		case strings.HasSuffix(r.URL.Path, "/step/synthesize"):
+			sawSynth = strings.Contains(string(body), `"solution_report"`) && strings.Contains(string(body), `"hitl":true`)
+			_, _ = w.Write([]byte(`{"synthesized":true,"hitl":true,"version":1}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("WORKMESH_SERVER_URL", srv.URL)
+	t.Setenv("WORKMESH_ROOM_ID", "rm_sup")
+	t.Setenv("WORKMESH_ATTEMPT_TOKEN", "tok_sup")
+	t.Setenv("WORKMESH_ATTEMPT_ID", "att_sup")
+
+	var out, errBuf bytes.Buffer
+	if code := runCLI([]string{"step", "delegate", "--role", "coder", "--task", "Write tests"}, &out, &errBuf); code != 0 || !sawDelegate {
+		t.Fatalf("step delegate failed: code=%d saw=%v err=%s", code, sawDelegate, errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := runCLI([]string{"step", "run-gate", "--cmd", "go test ./..."}, &out, &errBuf); code != 0 || !sawGate {
+		t.Fatalf("step run-gate failed: code=%d saw=%v err=%s", code, sawGate, errBuf.String())
+	}
+
+	sumFile := filepath.Join(t.TempDir(), "report.md")
+	_ = os.WriteFile(sumFile, []byte("# Solution\nAll green."), 0o644)
+	out.Reset()
+	errBuf.Reset()
+	if code := runCLI([]string{"step", "synthesize", "--summary", "All done", "--artifact", "solution_report", "--file", sumFile, "--hitl"}, &out, &errBuf); code != 0 || !sawSynth {
+		t.Fatalf("step synthesize failed: code=%d saw=%v err=%s", code, sawSynth, errBuf.String())
 	}
 }
 

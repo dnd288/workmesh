@@ -9,6 +9,7 @@ import (
 
 	"workmesh/internal/debate"
 	"workmesh/internal/domain"
+	"workmesh/internal/runtime"
 )
 
 var stepMentionRe = regexp.MustCompile(`(?:^|[\s(,])@([a-zA-Z0-9_-]+)`)
@@ -97,15 +98,25 @@ func (s *Server) handleStepMessage(w http.ResponseWriter, r *http.Request) {
 	actorID := s.resolveStepActorID(r.Context(), se, firstNonEmpty(body.ActorSlug, body.ActorSlugSnake))
 	badge := firstNonEmpty(body.AuthorBadge, body.AuthorBadgeSnake, ea.ExecutorType, ea.ProfileID, "step")
 
+	msgKind := domain.MsgKindWorkerReport
+	switch se.StageKind {
+	case "supervisor":
+		msgKind = domain.MsgKindLead
+	case "command_gate", "decision_gate", "supervisor_gate":
+		msgKind = domain.MsgKindGateResult
+	}
+
 	msg := domain.RoomMessage{
-		RoomID:      roomID,
-		RunID:       ea.RunID,
-		StageExecID: ea.StageExecID,
-		ActorID:     actorID,
-		AuthorBadge: badge,
-		SummaryMD:   summary,
-		Mentions:    mentions,
-		CreatedVia:  "step",
+		RoomID:            roomID,
+		RunID:             ea.RunID,
+		StageExecID:       ea.StageExecID,
+		ParentStageExecID: se.ParentStageExecID,
+		MessageKind:       msgKind,
+		ActorID:           actorID,
+		AuthorBadge:       badge,
+		SummaryMD:         summary,
+		Mentions:          mentions,
+		CreatedVia:        "step",
 	}
 	if err := s.store.AddMessage(r.Context(), &msg); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -420,6 +431,87 @@ func (s *Server) handleStepEvidence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"evidence": items})
+}
+
+func (s *Server) handleStepDelegate(w http.ResponseWriter, r *http.Request) {
+	_, _, se, ok := s.verifyStepAuth(w, r)
+	if !ok {
+		return
+	}
+	if se.StageKind != "supervisor" {
+		writeError(w, http.StatusForbidden, fmt.Sprintf("delegate requires stageKind=supervisor (got %q)", se.StageKind))
+		return
+	}
+	if s.engine == nil {
+		writeError(w, http.StatusServiceUnavailable, "runtime engine is unavailable")
+		return
+	}
+
+	var req runtime.SupervisorDelegateRequest
+	if err := decodeJSONBody(r, &req, false); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON payload: "+err.Error())
+		return
+	}
+	res, err := s.engine.ExecuteSupervisorDelegate(r.Context(), se, req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleStepRunGate(w http.ResponseWriter, r *http.Request) {
+	_, _, se, ok := s.verifyStepAuth(w, r)
+	if !ok {
+		return
+	}
+	if se.StageKind != "supervisor" {
+		writeError(w, http.StatusForbidden, fmt.Sprintf("run-gate requires stageKind=supervisor (got %q)", se.StageKind))
+		return
+	}
+	if s.engine == nil {
+		writeError(w, http.StatusServiceUnavailable, "runtime engine is unavailable")
+		return
+	}
+
+	var req runtime.SupervisorGateRequest
+	if err := decodeJSONBody(r, &req, false); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON payload: "+err.Error())
+		return
+	}
+	res, err := s.engine.ExecuteSupervisorGate(r.Context(), se, req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleStepSynthesize(w http.ResponseWriter, r *http.Request) {
+	_, _, se, ok := s.verifyStepAuth(w, r)
+	if !ok {
+		return
+	}
+	if se.StageKind != "supervisor" {
+		writeError(w, http.StatusForbidden, fmt.Sprintf("synthesize requires stageKind=supervisor (got %q)", se.StageKind))
+		return
+	}
+	if s.engine == nil {
+		writeError(w, http.StatusServiceUnavailable, "runtime engine is unavailable")
+		return
+	}
+
+	var req runtime.SupervisorSynthesizeRequest
+	if err := decodeJSONBody(r, &req, false); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON payload: "+err.Error())
+		return
+	}
+	res, err := s.engine.ExecuteSupervisorSynthesize(r.Context(), se, req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func normalizeMentionsSlice(explicit []string, text string) []string {

@@ -46,6 +46,12 @@ func runStep(args []string, stdout, stderr io.Writer) int {
 		return runStepValidateOpenSpec(rest, stdout, stderr)
 	case "merge-worktree":
 		return runStepMergeWorktree(rest, stdout, stderr)
+	case "delegate":
+		return runStepDelegate(rest, stdout, stderr)
+	case "run-gate":
+		return runStepRunGate(rest, stdout, stderr)
+	case "synthesize":
+		return runStepSynthesize(rest, stdout, stderr)
 	case "-h", "--help", "help":
 		printStepUsage(stdout)
 		return 0
@@ -68,6 +74,9 @@ Subcommands:
   assert-json        Evaluate a deterministic expression against a JSON file (local)
   validate-openspec  Validate openspec/changes/<id>/{proposal.md,design.md,tasks.md,specs/}
   merge-worktree     Commit worktree changes and merge branch into base branch (--no-ff)
+  delegate           (Supervisor Lead) Delegate 1 or parallel worker tasks & await results
+  run-gate           (Supervisor Lead) Run 0-token System 0 shell command check
+  synthesize         (Supervisor Lead) Record final summary/artifact and mark stage done
 `)
 }
 
@@ -157,6 +166,10 @@ func loadAttemptContextOptional() (executor.AttemptContextFile, bool) {
 }
 
 func doStepRequest(ctxObj executor.AttemptContextFile, method, subPath string, payload any) ([]byte, error) {
+	return doStepRequestWithTimeout(ctxObj, method, subPath, payload, 20*time.Second)
+}
+
+func doStepRequestWithTimeout(ctxObj executor.AttemptContextFile, method, subPath string, payload any, timeout time.Duration) ([]byte, error) {
 	base := strings.TrimRight(strings.TrimSpace(ctxObj.ServerURL), "/")
 	endpoint := fmt.Sprintf("%s/api/rooms/%s/step/%s", base, url.PathEscape(ctxObj.RoomID), strings.TrimPrefix(subPath, "/"))
 
@@ -178,7 +191,10 @@ func doStepRequest(ctxObj executor.AttemptContextFile, method, subPath string, p
 	}
 	req.Header.Set("Authorization", "Bearer "+ctxObj.AttemptToken)
 
-	client := &http.Client{Timeout: 20 * time.Second}
+	if timeout <= 0 {
+		timeout = 20 * time.Second
+	}
+	client := &http.Client{Timeout: timeout}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("request %s: %w", endpoint, err)
@@ -710,4 +726,132 @@ func fetchRoomFromServer(serverURL, roomID string) (domain.Room, error) {
 		return domain.Room{}, err
 	}
 	return detail.Room, nil
+}
+
+func runStepDelegate(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("step delegate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	role := fs.String("role", "", "Worker role ID (e.g. coder, architect, reviewer)")
+	task := fs.String("task", "", "Task brief for the worker")
+	artifact := fs.String("artifact", "", "Optional artifact key produced by worker")
+	tasksJSON := fs.String("tasks-json", "", "Optional JSON array of {role, task, artifact?} for parallel fan-out")
+	timeout := fs.Duration("timeout", 15*time.Minute, "HTTP wait timeout for delegated workers")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+
+	type delTask struct {
+		Role             string `json:"role"`
+		Task             string `json:"task"`
+		ProducesArtifact string `json:"producesArtifact,omitempty"`
+	}
+	var tasks []delTask
+	if strings.TrimSpace(*tasksJSON) != "" {
+		if err := json.Unmarshal([]byte(*tasksJSON), &tasks); err != nil {
+			fmt.Fprintf(stderr, "invalid --tasks-json: %v\n", err)
+			return 1
+		}
+	} else {
+		r := strings.TrimSpace(*role)
+		t := strings.TrimSpace(*task)
+		if r == "" || t == "" {
+			fmt.Fprintln(stderr, "step delegate error: either --tasks-json or both --role and --task are required")
+			return 1
+		}
+		tasks = []delTask{{Role: r, Task: t, ProducesArtifact: strings.TrimSpace(*artifact)}}
+	}
+
+	ctxObj, err := loadAttemptContext()
+	if err != nil {
+		fmt.Fprintf(stderr, "step delegate error: %v\n", err)
+		return 1
+	}
+	respBytes, err := doStepRequestWithTimeout(ctxObj, http.MethodPost, "delegate", map[string]any{"tasks": tasks}, *timeout)
+	if err != nil {
+		fmt.Fprintf(stderr, "step delegate error: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, strings.TrimSpace(string(respBytes)))
+	return 0
+}
+
+func runStepRunGate(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("step run-gate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	cmdFlag := fs.String("cmd", "", "Shell command to run via System 0 CommandGateRunner")
+	timeoutSec := fs.Int("timeout-sec", 120, "Command timeout in seconds")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	cmdStr := strings.TrimSpace(*cmdFlag)
+	if cmdStr == "" && fs.NArg() > 0 {
+		cmdStr = strings.TrimSpace(strings.Join(fs.Args(), " "))
+	}
+	if cmdStr == "" {
+		fmt.Fprintln(stderr, "step run-gate error: --cmd is required")
+		return 1
+	}
+	ctxObj, err := loadAttemptContext()
+	if err != nil {
+		fmt.Fprintf(stderr, "step run-gate error: %v\n", err)
+		return 1
+	}
+	httpWait := time.Duration(*timeoutSec+15) * time.Second
+	respBytes, err := doStepRequestWithTimeout(ctxObj, http.MethodPost, "run-gate", map[string]any{
+		"cmd":        cmdStr,
+		"timeoutSec": *timeoutSec,
+	}, httpWait)
+	if err != nil {
+		fmt.Fprintf(stderr, "step run-gate error: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, strings.TrimSpace(string(respBytes)))
+	return 0
+}
+
+func runStepSynthesize(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("step synthesize", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	summary := fs.String("summary", "", "Final synthesis summary for the thread")
+	artifact := fs.String("artifact", "", "Artifact key to save")
+	title := fs.String("title", "", "Optional artifact title")
+	content := fs.String("content", "", "Optional inline artifact markdown")
+	filePath := fs.String("file", "", "Optional markdown file path to upload as artifact")
+	hitl := fs.Bool("hitl", false, "Pause / escalate to HITL approval after synthesizing")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+
+	contentMD := strings.TrimSpace(*content)
+	if strings.TrimSpace(*filePath) != "" {
+		raw, err := os.ReadFile(strings.TrimSpace(*filePath))
+		if err != nil {
+			fmt.Fprintf(stderr, "read --file error: %v\n", err)
+			return 1
+		}
+		contentMD = string(raw)
+	}
+	sum := strings.TrimSpace(*summary)
+	if sum == "" && contentMD == "" {
+		fmt.Fprintln(stderr, "step synthesize error: --summary or --file/--content is required")
+		return 1
+	}
+	ctxObj, err := loadAttemptContext()
+	if err != nil {
+		fmt.Fprintf(stderr, "step synthesize error: %v\n", err)
+		return 1
+	}
+	respBytes, err := doStepRequest(ctxObj, http.MethodPost, "synthesize", map[string]any{
+		"summary":     sum,
+		"artifactKey": strings.TrimSpace(*artifact),
+		"title":       strings.TrimSpace(*title),
+		"contentMd":   contentMD,
+		"hitl":        *hitl,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "step synthesize error: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, strings.TrimSpace(string(respBytes)))
+	return 0
 }

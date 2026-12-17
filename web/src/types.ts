@@ -127,6 +127,8 @@ export interface StageExecution {
   roomId: string;
   stageId: string;
   stageKind: string;
+  parentStageExecId?: string;
+  taskSummary?: string;
   outerLoopIndex: number;
   innerLoopIndex: number;
   roleId?: string;
@@ -181,11 +183,23 @@ export interface DecisionGateLog {
   createdAt: string;
 }
 
+export type MessageKind =
+  | "human"
+  | "steer"
+  | "lead"
+  | "pm"
+  | "worker_report"
+  | "gate_result"
+  | "system"
+  | string;
+
 export interface RoomMessage {
   id: number;
   roomId: string;
   runId?: string;
   stageExecId?: string;
+  parentStageExecId?: string;
+  messageKind?: MessageKind;
   actorId: string;
   actorSlug?: string;
   actorName?: string;
@@ -413,6 +427,7 @@ export interface PlaybookStage {
     | "review_loop"
     | "loop_group"
     | "hitl_gate"
+    | "supervisor"
     | string;
   title?: string;
   dependsOn?: string[];
@@ -441,6 +456,12 @@ export interface PlaybookStage {
   stages?: PlaybookStage[];
   autoVerifyDiffOnMention?: boolean;
   requiresExplicitApprovalFor?: string[];
+  leadRole?: string;
+  allowedWorkers?: string[];
+  maxTurns?: number;
+  maxDelegations?: number;
+  maxParallelWorkers?: number;
+  autoHitlOnSynthesize?: boolean;
 }
 
 export interface Playbook {
@@ -525,6 +546,7 @@ export type SSEEventName =
   | "artifact.created"
   | "debate.updated"
   | "context.updated"
+  | "supervisor.steered"
   | "run.waiting_hitl"
   | "run.failed"
   | "run.completed";

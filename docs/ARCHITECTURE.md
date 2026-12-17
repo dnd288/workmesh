@@ -60,7 +60,7 @@ Workmesh avoids burning expensive frontier reasoning tokens on deterministic pas
      - `default_evaluator: auto`: uses `jev` if `TYPESAFE_JEV_API_KEY` is set (falling back to `gemini_decision`), or promotes `gemini_decision` as primary if `GEMINI_API_KEY` is set.
      - Falls back gracefully to `FallbackLLMEvaluator` (when an API fallback profile key is configured) and finally `OfflineFallbackEvaluator` (`confidence = 0.40`, routing conservatively to `default` / `escalate_hitl` rather than silently passing unsafe merges).
    - Strict context budget guards (`64k` state tokens / `32k` question tokens by default, optional `262k` header when `allow_long_context: true`).
-3. **System 2 (`parallel`, `sequential`, `review_loop`, `loop_group`)** — Wakes multi-agent runners (`agy`, `claude`, `codex`, `muse`, `omp`, `opencode`, `pi`, or Direct APIs) only for analysis, implementation, synthesis, or adversarial review.
+3. **System 2 (`parallel`, `sequential`, `review_loop`, `loop_group`, `supervisor`)** — Wakes multi-agent runners (`agy`, `claude`, `codex`, `muse`, `omp`, `opencode`, `pi`, or Direct APIs) for analysis, implementation, synthesis, adversarial review, or Go-bounded dynamic orchestration (`supervisor` with `delegate`, `run-gate`, `synthesize`, strict turn/delegation/parallel caps, and Live Steer).
 
 ---
 
@@ -102,7 +102,7 @@ Workmesh avoids burning expensive frontier reasoning tokens on deterministic pas
 ## 5. Durable SQLite WAL Authority & Crash Resume
 
 Raw CLI stdout/stderr is captured for observability and fallback pattern matching, **never as the source of truth**. Structured state lives in SQLite WAL (`internal/store`):
-- **Core tables**: `actors`, `rooms`, `evidence_items`, `runs`, `stage_executions`, `execution_attempts`, `decision_gate_logs`, `room_messages`, `artifacts` (versioned per `artifact_key`), `debate_findings`, `hitl_decisions`, `workers`, `room_shared_contexts`.
+- **Core tables**: `actors`, `rooms`, `evidence_items`, `runs`, `stage_executions` (with `parent_stage_exec_id` and `task_summary` for supervisor children), `execution_attempts`, `decision_gate_logs`, `room_messages` (with `parent_stage_exec_id` and `message_kind` for Thread grouping), `artifacts` (versioned per `artifact_key`), `debate_findings`, `hitl_decisions`, `workers`, `room_shared_contexts`.
 - **Analytics view**: `v_model_friction_roi` aggregates `total_findings`, `accepted_critical_count`, `friction_rejected_count`, `friction_rate`, `reviewer_cost_usd`, and `accepted_critical_per_usd` across every `(reviewer_model, author_model)` pair.
 - **Crash-Resumable Execution**: On startup (`workmesh serve`), stale active runs are marked `INTERRUPTED`. `POST /api/rooms/{id}/runs/{runId}/resume` continues from the persisted `ResumeCursor` without duplicating completed stages.
 

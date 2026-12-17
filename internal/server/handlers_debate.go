@@ -494,13 +494,26 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	pmMentioned := runtime.HasPMMention(text)
 
+	steered := false
+	if !pmMentioned && s.engine != nil {
+		steered = s.engine.EnqueueSupervisorSteer(roomID, text)
+	}
+
+	msgKind := domain.MsgKindHuman
+	badge := "HITL"
+	if steered {
+		msgKind = domain.MsgKindSteer
+		badge = "STEER"
+	}
+
 	msg := domain.RoomMessage{
 		RoomID:      roomID,
+		MessageKind: msgKind,
 		ActorID:     humanActor.ID,
 		ActorSlug:   humanActor.Slug,
 		ActorName:   humanActor.DisplayName,
 		ActorKind:   humanActor.Kind,
-		AuthorBadge: "HITL",
+		AuthorBadge: badge,
 		SummaryMD:   text,
 		Mentions:    mentionedRoles,
 		CreatedVia:  "human",
@@ -512,6 +525,11 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	s.hub.Publish(domain.SSEEvent{Type: "message.created", RoomID: roomID, Payload: msg})
 
 	resp := map[string]any{"message": msg}
+	if steered {
+		resp["steered"] = true
+		writeJSON(w, http.StatusCreated, resp)
+		return
+	}
 	if pmMentioned && s.engine != nil {
 		scSnap, pmMsg, pmErr := s.engine.HandlePMChat(r.Context(), roomID, text, "human_chat")
 		if scSnap != nil {

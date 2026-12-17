@@ -1291,3 +1291,140 @@ func TestSharedContextHTTPAndPMChatEndpoints(t *testing.T) {
 	}
 }
 
+func TestSupervisorStepEndpointsAndLiveSteer(t *testing.T) {
+	var env *testEnv
+	var leadTurn atomic.Int32
+	var workerSaw403 atomic.Bool
+
+	agyExec := &mockRoleExec{
+		execType: "agy",
+		fn: func(ctx context.Context, req executor.ExecutionRequest, _ func(string)) (executor.ExecutionResult, error) {
+			if req.RoleID != "lead" {
+				return executor.ExecutionResult{ExecutorType: "agy", ModelName: "gemini-4-neon-high", RawOutput: "architect ok"}, nil
+			}
+			// Read live server URL & attempt token from .workmesh/context.json
+			ctxRaw, err := os.ReadFile(req.ContextFile)
+			if err != nil {
+				return executor.ExecutionResult{}, err
+			}
+			var cf struct {
+				RoomID       string `json:"room_id"`
+				ServerURL    string `json:"server_url"`
+				AttemptToken string `json:"attempt_token"`
+			}
+			_ = json.Unmarshal(ctxRaw, &cf)
+
+			turn := leadTurn.Add(1)
+			hdr := map[string]string{"Authorization": "Bearer " + cf.AttemptToken}
+			switch turn {
+			case 1:
+				// 1. Live steer while supervisor is active
+				cSteer, steerRaw := doJSONReq(t, http.MethodPost, env.httpSrv.URL+"/api/rooms/"+cf.RoomID+"/messages", map[string]any{
+					"text": "Please include latency benchmark",
+				}, nil)
+				if cSteer.StatusCode != http.StatusCreated || !strings.Contains(string(steerRaw), `"steered":true`) {
+					t.Errorf("expected live steer true, got %d: %s", cSteer.StatusCode, string(steerRaw))
+				}
+				// 2. Delegate parallel workers via /step/delegate (using httptest URL via Room + Bearer token)
+				cDel, delRaw := doJSONReq(t, http.MethodPost, env.httpSrv.URL+"/api/rooms/"+cf.RoomID+"/step/delegate", map[string]any{
+					"tasks": []map[string]any{
+						{"role": "architect", "task": "Design API"},
+						{"role": "coder", "task": "Implement code"},
+					},
+				}, hdr)
+				if cDel.StatusCode != http.StatusOK || !strings.Contains(string(delRaw), `"SUCCEEDED"`) {
+					t.Errorf("step delegate failed %d: %s", cDel.StatusCode, string(delRaw))
+				}
+				return executor.ExecutionResult{ExecutorType: "agy", ModelName: "gemini-pro", RawOutput: "Turn 1 delegated."}, nil
+			default:
+				if !strings.Contains(req.Prompt, "Please include latency benchmark") {
+					t.Errorf("expected live steer in turn 2 prompt, got:\n%s", req.Prompt)
+				}
+				cGate, gateRaw := doJSONReq(t, http.MethodPost, env.httpSrv.URL+"/api/rooms/"+cf.RoomID+"/step/run-gate", map[string]any{
+					"cmd": "echo GATE_PASS",
+				}, hdr)
+				if cGate.StatusCode != http.StatusOK || !strings.Contains(string(gateRaw), `"passed":true`) {
+					t.Errorf("step run-gate failed %d: %s", cGate.StatusCode, string(gateRaw))
+				}
+				cSyn, synRaw := doJSONReq(t, http.MethodPost, env.httpSrv.URL+"/api/rooms/"+cf.RoomID+"/step/synthesize", map[string]any{
+					"summary":     "Team solved with benchmark.",
+					"artifactKey": "solution_report",
+					"contentMd":   "# Final Solution\nBenchmark OK.",
+					"hitl":        true,
+				}, hdr)
+				if cSyn.StatusCode != http.StatusOK || !strings.Contains(string(synRaw), `"synthesized":true`) {
+					t.Errorf("step synthesize failed %d: %s", cSyn.StatusCode, string(synRaw))
+				}
+				return executor.ExecutionResult{ExecutorType: "agy", ModelName: "gemini-pro", RawOutput: "Synthesized"}, nil
+			}
+		},
+	}
+
+	ompExec := &mockRoleExec{
+		execType: "omp",
+		fn: func(ctx context.Context, req executor.ExecutionRequest, _ func(string)) (executor.ExecutionResult, error) {
+			ctxRaw, _ := os.ReadFile(req.ContextFile)
+			var cf struct {
+				RoomID       string `json:"room_id"`
+				AttemptToken string `json:"attempt_token"`
+			}
+			_ = json.Unmarshal(ctxRaw, &cf)
+			// Verify non-supervisor worker attempt token gets HTTP 403 on /step/delegate
+			c, _ := doJSONReq(t, http.MethodPost, env.httpSrv.URL+"/api/rooms/"+cf.RoomID+"/step/delegate", map[string]any{
+				"tasks": []map[string]any{{"role": "architect", "task": "forbidden"}},
+			}, map[string]string{"Authorization": "Bearer " + cf.AttemptToken})
+			if c.StatusCode == http.StatusForbidden {
+				workerSaw403.Store(true)
+			}
+			return executor.ExecutionResult{ExecutorType: "omp", ModelName: "omp-coder", RawOutput: "coder implemented benchmark"}, nil
+		},
+	}
+	opencodeExec := &mockRoleExec{execType: "opencode"}
+
+	env = newTestEnv(t, agyExec, ompExec, opencodeExec)
+	repo := initTestGitRepo(t)
+
+	resp, raw := doJSONReq(t, http.MethodPost, env.httpSrv.URL+"/api/rooms", map[string]any{
+		"playbookId": "lead-team-supervisor",
+		"title":      "Supervisor Live Room",
+		"sourceType": "local_repo",
+		"repoPath":   repo,
+		"prompt":     "Implement feature with latency benchmark",
+		"autoStart":  true,
+	}, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create lead-team-supervisor room failed: %d %s", resp.StatusCode, string(raw))
+	}
+	var created struct {
+		Room domain.Room `json:"room"`
+	}
+	_ = json.Unmarshal(raw, &created)
+
+	deadline := time.Now().Add(15 * time.Second)
+	var detail domain.RoomDetail
+	for time.Now().Before(deadline) {
+		_, detRaw := doJSONReq(t, http.MethodGet, env.httpSrv.URL+"/api/rooms/"+created.Room.ID, nil, nil)
+		_ = json.Unmarshal(detRaw, &detail)
+		if detail.Room.Status == domain.RoomWaitingHITL {
+			break
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if detail.Room.Status != domain.RoomWaitingHITL {
+		t.Fatalf("expected WAITING_HITL after supervisor + hitl_gate, got %s", detail.Room.Status)
+	}
+	if !workerSaw403.Load() {
+		t.Fatalf("expected worker attempt token to receive 403 Forbidden on /step/delegate")
+	}
+
+	var hasSteerMsg bool
+	for _, m := range detail.Messages {
+		if m.MessageKind == domain.MsgKindSteer && m.AuthorBadge == "STEER" {
+			hasSteerMsg = true
+		}
+	}
+	if !hasSteerMsg {
+		t.Fatalf("expected MessageKind=steer stored in RoomMessages, got: %+v", detail.Messages)
+	}
+}
+

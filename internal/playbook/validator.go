@@ -12,7 +12,12 @@ import (
 	"workmesh/internal/config"
 )
 
-const MaxAllowedLoops = 3
+const (
+	MaxAllowedLoops          = 3
+	MaxSupervisorTurns       = 10
+	MaxSupervisorDelegations = 20
+	MaxSupervisorParallel    = 8
+)
 
 var validStageKinds = map[string]bool{
 	"parallel":      true,
@@ -21,7 +26,28 @@ var validStageKinds = map[string]bool{
 	"decision_gate": true,
 	"review_loop":   true,
 	"loop_group":    true,
+	"supervisor":    true,
 	"hitl_gate":     true,
+}
+
+// IsDestructiveCommand enforces command_gate and supervisor System 0 shell safety guardrails.
+func IsDestructiveCommand(cmd string) bool {
+	low := strings.ToLower(strings.TrimSpace(cmd))
+	if low == "" {
+		return false
+	}
+	blocked := []string{
+		"git push --force",
+		"git push -f",
+		"rm -rf /",
+		"git reset --hard",
+	}
+	for _, pat := range blocked {
+		if strings.Contains(low, pat) {
+			return true
+		}
+	}
+	return false
 }
 
 func LoadFile(path string, rp config.RuntimeProfilesConfig) (Playbook, error) {
@@ -239,8 +265,7 @@ func validateStageList(pb Playbook, stages []Stage, rp config.RuntimeProfilesCon
 				return fmt.Errorf("command_gate %q missing cmd", s.ID)
 			}
 			// Guard: destructive/external push commands blocked inside YAML command gates
-			low := strings.ToLower(s.Cmd)
-			if strings.Contains(low, "git push --force") || strings.Contains(low, "git push -f") {
+			if IsDestructiveCommand(s.Cmd) {
 				return fmt.Errorf("command_gate %q violates destructive guardrail", s.ID)
 			}
 		case "decision_gate":
@@ -284,6 +309,30 @@ func validateStageList(pb Playbook, stages []Stage, rp config.RuntimeProfilesCon
 			}
 			if err := detectStageCycles(s.Stages); err != nil {
 				return err
+			}
+		case "supervisor":
+			if strings.TrimSpace(s.LeadRole) == "" {
+				return fmt.Errorf("supervisor %q missing lead_role", s.ID)
+			}
+			if _, ok := pb.Roles[s.LeadRole]; !ok {
+				return fmt.Errorf("supervisor %q unknown lead_role %q", s.ID, s.LeadRole)
+			}
+			if s.MaxTurns < 0 || s.MaxTurns > MaxSupervisorTurns {
+				return fmt.Errorf("supervisor %q max_turns=%d must be between 0 and %d", s.ID, s.MaxTurns, MaxSupervisorTurns)
+			}
+			if s.MaxDelegations < 0 || s.MaxDelegations > MaxSupervisorDelegations {
+				return fmt.Errorf("supervisor %q max_delegations=%d must be between 0 and %d", s.ID, s.MaxDelegations, MaxSupervisorDelegations)
+			}
+			if s.MaxParallelWorkers < 0 || s.MaxParallelWorkers > MaxSupervisorParallel {
+				return fmt.Errorf("supervisor %q max_parallel_workers=%d must be between 0 and %d", s.ID, s.MaxParallelWorkers, MaxSupervisorParallel)
+			}
+			for _, w := range s.AllowedWorkers {
+				if w == s.LeadRole {
+					return fmt.Errorf("supervisor %q allowed_workers cannot include lead_role %q", s.ID, s.LeadRole)
+				}
+				if _, ok := pb.Roles[w]; !ok {
+					return fmt.Errorf("supervisor %q allowed_workers references unknown role %q", s.ID, w)
+				}
 			}
 		case "hitl_gate":
 			// Policy OK: explicit approval gate

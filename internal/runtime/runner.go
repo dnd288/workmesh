@@ -72,9 +72,10 @@ type Engine struct {
 	onWaitingHITL     func(ctx context.Context, room domain.Room, summary string)
 	FinishGracePeriod time.Duration
 
-	cfgMu      sync.RWMutex
-	mu         sync.Mutex
-	activeRuns map[string]*activeRunState
+	cfgMu             sync.RWMutex
+	mu                sync.Mutex
+	activeRuns        map[string]*activeRunState
+	activeSupervisors map[string]*supervisorSession
 }
 
 // NewEngine constructs a DAG runtime Engine with sensible defaults.
@@ -139,6 +140,7 @@ func NewEngine(opts EngineOpts) *Engine {
 		onWaitingHITL:     opts.OnWaitingHITL,
 		FinishGracePeriod: grace,
 		activeRuns:        make(map[string]*activeRunState),
+		activeSupervisors: make(map[string]*supervisorSession),
 	}
 }
 
@@ -704,6 +706,8 @@ func (e *Engine) executeStage(ctx context.Context, st *execState, stage playbook
 		sig, err = e.executeReviewLoopStage(ctx, st, stage)
 	case "loop_group":
 		return e.runLoopGroup(ctx, st, stage, loopDepth+1)
+	case "supervisor":
+		return e.executeSupervisorStage(ctx, st, stage)
 	case "hitl_gate":
 		return e.executeHitlGateStage(ctx, st, stage)
 	default:
@@ -999,6 +1003,7 @@ func (e *Engine) executeCommandGateStage(ctx context.Context, st *execState, sta
 		RoomID:      freshRoom.ID,
 		RunID:       st.run.ID,
 		StageExecID: se.ID,
+		MessageKind: domain.MsgKindGateResult,
 		ActorID:     cmdActor.ID,
 		AuthorBadge: fmt.Sprintf("cmd · exit %d", res.ExitCode),
 		SummaryMD:   msgSummary,
@@ -1189,6 +1194,7 @@ func (e *Engine) executeDecisionGateStage(ctx context.Context, st *execState, st
 		RoomID:      freshRoom.ID,
 		RunID:       st.run.ID,
 		StageExecID: se.ID,
+		MessageKind: domain.MsgKindGateResult,
 		ActorID:     msgActor.ID,
 		AuthorBadge: fmt.Sprintf("%s · %.0f%% conf", evalResp.Provider, evalResp.MinConfidence*100),
 		SummaryMD:   feedback,
@@ -1389,6 +1395,7 @@ func (e *Engine) executeReviewLoopStage(ctx context.Context, st *execState, stag
 				RoomID:      st.room.ID,
 				RunID:       st.run.ID,
 				StageExecID: revSE.ID,
+				MessageKind: domain.MsgKindWorkerReport,
 				ActorID:     reviewerActor.ID,
 				AuthorBadge: buildAuthorBadge(reviewerRole, revRes),
 				SummaryMD:   summary,
@@ -1559,6 +1566,7 @@ func (e *Engine) executeReviewLoopStage(ctx context.Context, st *execState, stag
 					RoomID:      st.room.ID,
 					RunID:       st.run.ID,
 					StageExecID: authSE.ID,
+					MessageKind: domain.MsgKindWorkerReport,
 					ActorID:     authorActor.ID,
 					AuthorBadge: buildAuthorBadge(authorRole, authRes),
 					SummaryMD:   authSummary,
@@ -1848,6 +1856,7 @@ func (e *Engine) enterWaitingHITL(ctx context.Context, st *execState, hitlStageI
 		msg := domain.RoomMessage{
 			RoomID:      st.room.ID,
 			RunID:       st.run.ID,
+			MessageKind: domain.MsgKindSystem,
 			ActorID:     wmActor.ID,
 			AuthorBadge: "hitl_gate",
 			SummaryMD:   summary,
@@ -2134,14 +2143,20 @@ func (e *Engine) persistAttemptResults(
 		}
 	} else {
 		outputSummary = firstNonEmpty(extracted.Summary, strings.TrimSpace(chainRes.Result.RawOutput), fmt.Sprintf("Completed stage %s", stageID))
+		msgKind := domain.MsgKindWorkerReport
+		if strings.EqualFold(se.StageKind, "supervisor") {
+			msgKind = domain.MsgKindLead
+		}
 		msg := domain.RoomMessage{
-			RoomID:      roomID,
-			RunID:       st.run.ID,
-			StageExecID: se.ID,
-			ActorID:     actor.ID,
-			AuthorBadge: buildAuthorBadge(role, chainRes),
-			SummaryMD:   outputSummary,
-			CreatedVia:  "runtime",
+			RoomID:            roomID,
+			RunID:             st.run.ID,
+			StageExecID:       se.ID,
+			ParentStageExecID: se.ParentStageExecID,
+			MessageKind:       msgKind,
+			ActorID:           actor.ID,
+			AuthorBadge:       buildAuthorBadge(role, chainRes),
+			SummaryMD:         outputSummary,
+			CreatedVia:        "runtime",
 		}
 		if err := e.store.AddMessage(saveCtx, &msg); err == nil {
 			e.emitEvent(domain.SSEEvent{Type: "message.created", RoomID: roomID, Payload: msg})

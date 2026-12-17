@@ -202,3 +202,69 @@ func TestPlaybookOrchestratorAndSharedContextFile(t *testing.T) {
 		t.Fatalf("expected %q, got %q", want, got)
 	}
 }
+
+func TestSupervisorStageValidation(t *testing.T) {
+	rp := loadTestProfiles(t)
+	base := Playbook{
+		ID:            "sup-valid",
+		Name:          "Supervisor Valid",
+		WorkspaceMode: "git_worktree",
+		Roles: map[string]Role{
+			"lead":  {Label: "Tech Lead", Profile: "agy"},
+			"coder": {Label: "Coder", Profile: "omp"},
+		},
+		Stages: []Stage{
+			{
+				ID:                 "lead_orch",
+				Kind:               "supervisor",
+				LeadRole:           "lead",
+				AllowedWorkers:     []string{"coder"},
+				MaxTurns:           5,
+				MaxDelegations:     10,
+				MaxParallelWorkers: 3,
+				Prompt:             "Coordinate delivery.",
+			},
+			{ID: "hitl", Kind: "hitl_gate", DependsOn: []string{"lead_orch"}},
+		},
+	}
+	if err := Validate(base, rp); err != nil {
+		t.Fatalf("expected valid supervisor playbook, got: %v", err)
+	}
+
+	// Reject unknown lead_role
+	badLead := base
+	badLead.Stages = append([]Stage(nil), base.Stages...)
+	badLead.Stages[0].LeadRole = "ghost"
+	if err := Validate(badLead, rp); err == nil {
+		t.Fatalf("expected error for unknown lead_role")
+	}
+
+	// Reject lead_role inside allowed_workers
+	badSelf := base
+	badSelf.Stages = append([]Stage(nil), base.Stages...)
+	badSelf.Stages[0].AllowedWorkers = []string{"lead"}
+	if err := Validate(badSelf, rp); err == nil {
+		t.Fatalf("expected error for lead_role inside allowed_workers")
+	}
+
+	// Reject max_turns > MaxSupervisorTurns
+	badTurns := base
+	badTurns.Stages = append([]Stage(nil), base.Stages...)
+	badTurns.Stages[0].MaxTurns = MaxSupervisorTurns + 1
+	if err := Validate(badTurns, rp); err == nil {
+		t.Fatalf("expected error when max_turns > %d", MaxSupervisorTurns)
+	}
+
+	// Reject max_delegations > MaxSupervisorDelegations
+	badDel := base
+	badDel.Stages = append([]Stage(nil), base.Stages...)
+	badDel.Stages[0].MaxDelegations = MaxSupervisorDelegations + 1
+	if err := Validate(badDel, rp); err == nil {
+		t.Fatalf("expected error when max_delegations > %d", MaxSupervisorDelegations)
+	}
+
+	// Check IsDestructiveCommand
+	if !IsDestructiveCommand("git push --force origin main") || !IsDestructiveCommand("rm -rf /") || IsDestructiveCommand("go test ./...") {
+		t.Fatalf("IsDestructiveCommand guardrail mismatch")
+	}
+}

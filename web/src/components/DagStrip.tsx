@@ -83,6 +83,11 @@ function tierBadge(kind: string): { label: string; cls: string } {
         label: "LOOP",
         cls: "border-zinc-700 bg-zinc-800/80 text-zinc-300",
       };
+    case "supervisor":
+      return {
+        label: "LEAD · SUP",
+        cls: "border-indigo-500/50 bg-indigo-500/15 text-indigo-300",
+      };
     default:
       return {
         label: "SYS 2",
@@ -150,12 +155,27 @@ export const DagStrip: React.FC<DagStripProps> = ({
     return map;
   }, [runExecutions]);
 
-  // Extra ad-hoc stage executions (e.g. mention revisions not matching a playbook stage directly or parallel tasks)
+  // Extra ad-hoc stage executions (e.g. mention revisions not matching a playbook stage directly)
+  // Supervisor delegated children & gates are folded under their parent supervisor card.
   const knownStageIds = useMemo(() => new Set(flatStages.map((n) => n.stage.id)), [flatStages]);
   const extraExecs = useMemo(
-    () => runExecutions.filter((ex) => !knownStageIds.has(ex.stageId)),
+    () =>
+      runExecutions.filter(
+        (ex) => !knownStageIds.has(ex.stageId) && !ex.parentStageExecId
+      ),
     [runExecutions, knownStageIds]
   );
+
+  const childExecsByParent = useMemo(() => {
+    const map = new Map<string, StageExecution[]>();
+    for (const ex of runExecutions) {
+      if (!ex.parentStageExecId) continue;
+      const list = map.get(ex.parentStageExecId) ?? [];
+      list.push(ex);
+      map.set(ex.parentStageExecId, list);
+    }
+    return map;
+  }, [runExecutions]);
 
   return (
     <section className="border-b border-zinc-800 bg-zinc-950/80 px-3 py-2.5">
@@ -277,8 +297,9 @@ export const DagStrip: React.FC<DagStripProps> = ({
                       .join(" ‖ ")
                   : null;
 
-              const singleMention = stage.role
-                ? playbook?.roles[stage.role]?.mention || `@${stage.role}`
+              const leadOrSingleRole = stage.role || stage.leadRole;
+              const singleMention = leadOrSingleRole
+                ? playbook?.roles[leadOrSingleRole]?.mention || `@${leadOrSingleRole}`
                 : stage.kind === "review_loop"
                 ? `${playbook?.roles[stage.reviewerRole ?? ""]?.mention || `@${stage.reviewerRole}`} ↔ ${
                     playbook?.roles[stage.authorRole ?? ""]?.mention || `@${stage.authorRole}`
@@ -432,6 +453,18 @@ export const DagStrip: React.FC<DagStripProps> = ({
                                 {parallelMentions || singleMention}
                               </span>
                             )}
+                            {stage.kind === "supervisor" && latestExec && (() => {
+                              const children = childExecsByParent.get(latestExec.id) ?? [];
+                              const dCount = children.filter((c) => c.stageKind === "supervisor_delegate").length;
+                              const gCount = children.filter((c) => c.stageKind === "supervisor_gate").length;
+                              const runCount = children.filter((c) => c.status === "RUNNING").length;
+                              if (dCount === 0 && gCount === 0) return null;
+                              return (
+                                <span className="rounded border border-indigo-500/35 bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[9.5px] text-indigo-200">
+                                  {dCount} tasks · {gCount} gates{runCount > 0 ? ` (${runCount} live)` : ""}
+                                </span>
+                              );
+                            })()}
                             {uniqueChain.length > 0 && (
                               <span
                                 className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${

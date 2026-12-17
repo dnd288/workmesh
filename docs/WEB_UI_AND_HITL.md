@@ -36,8 +36,16 @@ Opening this URL jumps directly into that room's live DAG, SSE stream, and HITL 
 
 ### `DagStrip` (3-Tier Live Timeline)
 - Inspect the stage pipeline in real time (`PENDING`, `RUNNING`, `DONE`, `FAILED`, `SKIPPED`, `WAITING_HITL`).
+- Bounded **`supervisor`** stages display a **`LEAD · SUP`** indigo badge with aggregated child task/gate counters (`N tasks · M gates`), keeping delegated sub-executions neatly folded out of the top-level DAG strip.
 - Click any stage node to filter **Attempts & ROI** and **Evidence & Gate** down to that exact execution.
 - Use **Finish Early** (graceful completion signal), **Resume** (after interruption/restart), or **Cancel**.
+
+### `RoomFeed` Thread View, Collapsible Worker Cards & Live Steer
+- **View Mode Toggle (`Thread` [default] | `All Logs`)**:
+  - **Thread View** keeps the main timeline clean for **Human**, **Live Steer** (`STEER`), **Lead Orchestrator** (`LEAD`), **`@pm`** PM Orchestrator, and **HITL/System** messages.
+  - Delegated workers (`supervisor_delegate`), parallel tasks, and System 0/1 verification gates (`supervisor_gate` / `command_gate` / `decision_gate`) fold into indented **Collapsible Worker Cards** showing live status (`RUNNING` / `SUCCEEDED` / `FAILED`), role or `SYS 0` badge, runner/model pill, live elapsed duration, a 2-line preview, clickable `[ev:...]` citations, and an **Inspect** shortcut into **Attempts & ROI**. Click any card to expand its full streaming/final markdown output.
+  - Switch to **`All Logs`** anytime for the unfiltered chronological message list.
+- **Live Steer Composer**: While a `supervisor` stage is `RUNNING`, an indicator banner marks **Live Steer active** — sending any plain message *without* an `@mention` injects your steering note directly into `@lead`'s next turn without restarting the DAG.
 
 ### `Debate Matrix`, `@pm` PM Orchestrator & Targeted `@mention` Revision
 - **`@pm` Shared Context (`Evidence & Gate` Drawer + Live Feed Cards)**: Watch `@pm` post concise 3–5 line stage updates & pre-HITL decision briefs in the stream, inspect curated Goal/Decisions/Timeline/Risks/Handoff snapshots with **Copy MD** and expandable version history in the right drawer, or ask `@pm` status / inject constraints (`@pm Prioritize Postgres...`) without triggering a DAG restart.

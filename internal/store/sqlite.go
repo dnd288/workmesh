@@ -60,7 +60,55 @@ func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, schemaSQL); err != nil {
 		return fmt.Errorf("apply sqlite schema: %w", err)
 	}
+	alterCols := []struct {
+		table string
+		col   string
+		ddl   string
+	}{
+		{"stage_executions", "parent_stage_exec_id", "TEXT"},
+		{"stage_executions", "task_summary", "TEXT"},
+		{"room_messages", "parent_stage_exec_id", "TEXT"},
+		{"room_messages", "message_kind", "TEXT NOT NULL DEFAULT ''"},
+	}
+	for _, c := range alterCols {
+		if err := s.ensureColumn(ctx, c.table, c.col, c.ddl); err != nil {
+			return fmt.Errorf("ensure column %s.%s: %w", c.table, c.col, err)
+		}
+	}
+	for _, idxSQL := range []string{
+		`CREATE INDEX IF NOT EXISTS idx_stage_exec_parent ON stage_executions(parent_stage_exec_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_messages_parent ON room_messages(parent_stage_exec_id)`,
+	} {
+		if _, err := s.db.ExecContext(ctx, idxSQL); err != nil {
+			return fmt.Errorf("create index: %w", err)
+		}
+	}
 	return s.seedBuiltinActors(ctx)
+}
+
+func (s *Store) ensureColumn(ctx context.Context, table, col, ddl string) error {
+	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`PRAGMA table_info(%s)`, table))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == col {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s %s`, table, col, ddl))
+	return err
 }
 
 func (s *Store) seedBuiltinActors(ctx context.Context) error {

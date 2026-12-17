@@ -101,6 +101,14 @@ type Stage struct {
 	// loop_group
 	Stages []Stage `yaml:"stages,omitempty" json:"stages,omitempty"`
 
+	// supervisor (Bounded Orchestrator)
+	LeadRole             string   `yaml:"lead_role,omitempty" json:"leadRole,omitempty"`
+	AllowedWorkers       []string `yaml:"allowed_workers,omitempty" json:"allowedWorkers,omitempty"`
+	MaxTurns             int      `yaml:"max_turns,omitempty" json:"maxTurns,omitempty"`
+	MaxDelegations       int      `yaml:"max_delegations,omitempty" json:"maxDelegations,omitempty"`
+	MaxParallelWorkers   int      `yaml:"max_parallel_workers,omitempty" json:"maxParallelWorkers,omitempty"`
+	AutoHITLOnSynthesize bool     `yaml:"auto_hitl_on_synthesize,omitempty" json:"autoHitlOnSynthesize,omitempty"`
+
 	// hitl_gate
 	AutoVerifyDiffOnMention     bool     `yaml:"auto_verify_diff_on_mention,omitempty" json:"autoVerifyDiffOnMention,omitempty"`
 	RequiresExplicitApprovalFor []string `yaml:"requires_explicit_approval_for,omitempty" json:"requiresExplicitApprovalFor,omitempty"`

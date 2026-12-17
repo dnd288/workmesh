@@ -30,7 +30,10 @@ Use this skill when the user wants to delegate a task, PR review, bug hunt, feat
      `http://127.0.0.1:3090/?room=<roomId>`
    - Mention concisely that when agents reach the approval gate (`WAITING_HITL`), the user only needs to review and click **Approve** in the browser.
 
-5. **Follow-Up on Demand:**
-   - If the user asks *"tới đâu rồi?"*, *"sửa đoạn này"*, or *"nudge `@pm` / agent"*:
+5. **Follow-Up, Thread View & Live Steer on Demand:**
+   - In the Web UI (`http://127.0.0.1:3090/?room=<roomId>`), **Thread View** highlights Human, Lead (`supervisor`), `@pm`, and HITL messages while keeping parallel workers & `SYS 0` gates tidy in collapsible Worker Cards (`All Logs` shows every raw transcript).
+   - If the user asks *"tới đâu rồi?"*, *"sửa đoạn này"*, or wants to steer execution:
      - Call `workmesh_get_shared_context(roomId)` for the fast curated `@pm` brief & timeline (or `workmesh_get_room(roomId)` for full details).
-     - Use `workmesh_update_shared_context` or `workmesh_post_message(roomId, "@pm ...")` to add constraints/ask PM without triggering a DAG restart, or `workmesh_post_message(roomId, "@<role> ...")` to trigger a targeted revision.
+     - When a **`supervisor` stage is active**, call `workmesh_post_message(roomId, "<guidance without @mention>")` to **Live Steer** the Lead's next turn without restarting the DAG.
+     - Otherwise, use `workmesh_update_shared_context` or `workmesh_post_message(roomId, "@pm ...")` to add constraints without restarting, or `workmesh_post_message(roomId, "@<role> ...")` for targeted revisions.
+   - Inside bounded `supervisor` prompts, Leads coordinate teammates via `workmesh step delegate`, verify builds/tests via `workmesh step run-gate`, and finalize via `workmesh step synthesize`.

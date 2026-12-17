@@ -85,7 +85,18 @@ stages:
 
 ---
 
-## 2. All 7 DAG Stage Kinds
+## 2. All 8 DAG Stage Kinds
+
+Think of stages as building blocks along Workmesh's 3-Tier pipeline:
+
+1. **`parallel`**: Concurrent System 2 worker tasks.
+2. **`sequential`**: Single-role System 2 step.
+3. **`command_gate`**: 0-token System 0 deterministic shell verification.
+4. **`decision_gate`**: Fast millisecond System 1 classification & routing.
+5. **`review_loop`**: Cross-model adversarial critic <-> author fix loop.
+6. **`loop_group`**: Nested outer/inner retry loop.
+7. **`hitl_gate`**: Mandatory Human-in-the-Loop approval gate.
+8. **`supervisor`**: Bounded Lead Orchestrator multi-turn coordination with `workmesh step delegate`, `run-gate`, `synthesize`, and Live Steer.
 
 Workmesh supports 7 stage types validated by `internal/playbook/validator.go`:
 
@@ -204,6 +215,22 @@ Pauses the room in `WAITING_HITL` and unlocks guarded side-effects only upon exp
 - **Skills Scope**:
   - **Shared skills** (`skills/<slug>/SKILL.md`): reusable across playbooks.
   - **Role-local skills** (`agents/<playbook_id>/<role_id>/skills/<slug>/SKILL.md`): private instructions/checklists specific to one role.
+  ### 8. `supervisor` *(Bounded Orchestrator)*
+Runs a multi-turn Lead Orchestrator bounded cleanly in Go (`max_turns <= 10`, `max_delegations <= 20`, `max_parallel_workers <= 8`, destructive command block, `timeout_sec`). Inside a `supervisor` stage, the Lead dispatches workers via `workmesh step delegate`, checks builds/tests with 0-token `workmesh step run-gate`, and concludes via `workmesh step synthesize` (plus automatic JSON fallback for API-only runners). Human messages sent without `@mention` while active are injected as **Live Steer** into the Lead's next turn without restarting the DAG (see [`playbooks/lead-team-supervisor.yaml`](../playbooks/lead-team-supervisor.yaml)):
+
+```yaml
+- id: lead_orchestration
+  kind: supervisor
+  title: Lead Team Orchestrator
+  lead_role: lead
+  allowed_workers: [architect, coder, reviewer]
+  max_turns: 6
+  max_delegations: 10
+  max_parallel_workers: 3
+  timeout_sec: 1200
+  auto_hitl_on_synthesize: true
+```
+
   - **Host Skill Discovery**: `workmesh_list_skills(includeHost: true)` scans local harness directories (`~/.claude/skills`, `~/.gemini/config/skills`, `~/.agents/skills`, `~/.codex/skills`, plugins), and `workmesh_import_host_skill` safely imports any `SKILL.md` into Workmesh.
 
 ---
@@ -215,3 +242,5 @@ Run `./workmesh validate` at any time (also enforced automatically on `workmesh 
 - Every role `profile` exists in `configs/runtime-profiles.yaml` and every attached skill exists in `skills/` or role-local `skills/`.
 - Acyclic `depends_on` graph across stages.
 - `max_loops` on `review_loop` and `loop_group` strictly within `1..3`.
+- `supervisor` bounds enforced cleanly: `max_turns` (`1..10`), `max_delegations` (`1..20`), `max_parallel_workers` (`1..8`), non-empty `lead_role` & `allowed_workers[]` (excluding `lead_role`).
+- Destructive shell commands (e.g. `git push --force`, `rm -rf /`) blocked in both `command_gate` and `supervisor` `workmesh step run-gate`.
