@@ -24,7 +24,7 @@ roles:
   reviewer:
     label: Adversarial Deal Reviewer
     mention: "@reviewer"
-    profile: claude
+    profile: omp
     skills: [adversarial-reviewer, citation-discipline]
 
 stages:

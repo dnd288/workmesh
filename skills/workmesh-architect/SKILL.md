@@ -9,7 +9,7 @@ Use the Workmesh MCP server (`http://127.0.0.1:3090/mcp` or `workmesh mcp`) to i
 ## Recommended Conversational Workflow
 
 1. **Inspect Environment & Host Capabilities First:**
-   - Call `workmesh_list_runners` to see available CLI/API runners (`agy`, `claude`, `codex`, `muse`, `omp`, `opencode`, `pi`, `deepseek_api`) and live `agy` model IDs.
+   - Call `workmesh_list_runners` to inspect `readyRunners`, `detectedHostCLIs`, and live `agy` model IDs (only assign runners with `ready: true` on the current host).
    - Call `workmesh_list_skills` to view Workmesh shared skills and auto-discovered host machine skills (`~/.claude/skills`, `~/.gemini/config/skills`, `~/.agents/skills`, `~/.codex/skills`, plugins).
    - Call `workmesh_list_playbooks` or `workmesh_get_playbook` before modifying existing workflows.
    - Read resource `workmesh://schema/playbook` whenever creating a new Playbook from scratch.

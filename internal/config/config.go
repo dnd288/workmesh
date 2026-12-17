@@ -354,6 +354,20 @@ func CheckBinary(name, explicitPath string, required bool, note string) ToolChec
 		tc.Path = p
 		return tc
 	}
+	if home, herr := os.UserHomeDir(); herr == nil && strings.TrimSpace(home) != "" {
+		candidates := []string{
+			filepath.Join(home, ".local", "bin", name),
+			filepath.Join(home, ".local", "share", "mise", "shims", name),
+			filepath.Join(home, ".local", "state", "omarchy", "agent-accounts", "bin", name),
+		}
+		for _, cand := range candidates {
+			if info, err := os.Stat(cand); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+				tc.Available = true
+				tc.Path = cand
+				return tc
+			}
+		}
+	}
 	tc.Available = false
 	return tc
 }
@@ -372,7 +386,7 @@ func (c *Config) BuildHealthReport(dbWritable bool) HealthReport {
 		CheckBinary("mello-cli", "", false, "Optional Phase 3 one-way Mello export"),
 	)
 
-	// Profiles' CLI binaries
+	// Profiles' CLI binaries + real host auth/config readiness
 	profileNames := make([]string, 0, len(c.RuntimeProfiles.Profiles))
 	for k := range c.RuntimeProfiles.Profiles {
 		profileNames = append(profileNames, k)
@@ -380,18 +394,22 @@ func (c *Config) BuildHealthReport(dbWritable bool) HealthReport {
 	sort.Strings(profileNames)
 	for _, k := range profileNames {
 		p := c.RuntimeProfiles.Profiles[k]
+		st := CheckRunnerStatus(k, p)
+		displayName := "cli:" + k + " (" + p.Executor + ")"
 		if p.Executor == "api" {
-			set := strings.TrimSpace(os.Getenv(p.APIKeyEnv)) != ""
-			checks = append(checks, ToolCheck{
-				Name:      "profile:" + k,
-				Required:  false,
-				Available: set,
-				Path:      p.BaseURL,
-				Note:      fmt.Sprintf("api (%s)", p.APIKeyEnv),
-			})
-			continue
+			displayName = "profile:" + k
 		}
-		checks = append(checks, CheckBinary("cli:"+k+" ("+p.Executor+")", p.Binary, false, "profile "+k))
+		loc := st.BinaryPath
+		if loc == "" && p.Executor == "api" {
+			loc = p.BaseURL
+		}
+		checks = append(checks, ToolCheck{
+			Name:      displayName,
+			Required:  false,
+			Available: st.Ready,
+			Path:      loc,
+			Note:      st.Reason,
+		})
 	}
 
 	envFlags := map[string]bool{

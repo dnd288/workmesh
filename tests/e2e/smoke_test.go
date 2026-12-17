@@ -687,8 +687,8 @@ func TestE2E_Smoke2_ProjectDealProposalEndToEnd(t *testing.T) {
 		},
 	}
 
-	claudeExec := &smokeMockExec{
-		execType: "claude",
+	ompRevExec := &smokeMockExec{
+		execType: "omp",
 		fn: func(ctx context.Context, req executor.ExecutionRequest, _ func(string)) (executor.ExecutionResult, error) {
 			critPath := filepath.Join(req.WorkDir, "critique.md")
 			_ = os.WriteFile(critPath, []byte("Draft promised 4 weeks, contradicting 12 weeks in [ev:mezon_thread]."), 0o644)
@@ -701,11 +701,11 @@ func TestE2E_Smoke2_ProjectDealProposalEndToEnd(t *testing.T) {
 				"--evidence", "ev:crm_quotes", "--title", "Vector DB vs pgvector queue stack",
 				"--critique", "Choose managed Qdrant or consolidated Postgres.",
 				"--option-a", "Postgres + pgvector (minimal ops)", "--option-b", "Dedicated Qdrant cluster")
-			return executor.ExecutionResult{AttemptID: req.AttemptID, ExecutorType: "claude", ModelName: "claude-sonnet", CostUSD: 0.05, RawOutput: "Raised HALLUCINATION + JUDGMENT_CALL"}, nil
+			return executor.ExecutionResult{AttemptID: req.AttemptID, ExecutorType: "omp", ModelName: "toc/claude-sonnet-5-5:high", CostUSD: 0.05, RawOutput: "Raised HALLUCINATION + JUDGMENT_CALL"}, nil
 		},
 	}
 
-	h := newE2EHarness(t, nil, binPath, nil, apiExec, agyExec, claudeExec)
+	h := newE2EHarness(t, nil, binPath, nil, apiExec, agyExec, ompRevExec)
 
 	// 1. Create CRM Deal #42 Room
 	code, rawCreate := httpJSON(t, http.MethodPost, h.httpSrv.URL+"/api/rooms", map[string]any{
@@ -877,18 +877,18 @@ func TestE2E_Smoke3_ResourceCVEnrichEndToEnd(t *testing.T) {
 		},
 	}
 
-	claudeExec := &smokeMockExec{
-		execType: "claude",
+	ompExec := &smokeMockExec{
+		execType: "omp",
 		fn: func(ctx context.Context, req executor.ExecutionRequest, _ func(string)) (executor.ExecutionResult, error) {
 			callWorkmeshStepCLI(t, binPath, req.WorkDir, req.ContextFile,
 				"add-finding", "--severity", domain.SeverityHallucination, "--artifact", "enriched_cv",
 				"--evidence", "ev:cv_nguyen_minh_anh", "--title", "Fabricated Quantum Rust Kernel claim",
 				"--critique", "Removed claim not supported by raw CV.")
-			return executor.ExecutionResult{AttemptID: req.AttemptID, ExecutorType: "claude", ModelName: "claude-sonnet", CostUSD: 0.02}, nil
+			return executor.ExecutionResult{AttemptID: req.AttemptID, ExecutorType: "omp", ModelName: "toc/claude-sonnet-5-5:high", CostUSD: 0.02}, nil
 		},
 	}
 
-	h := newE2EHarness(t, nil, binPath, nil, agyExec, opencodeExec, claudeExec)
+	h := newE2EHarness(t, nil, binPath, nil, agyExec, opencodeExec, ompExec)
 
 	code, rawCreate := httpJSON(t, http.MethodPost, h.httpSrv.URL+"/api/rooms", map[string]any{
 		"playbookId":      "resource-cv-enrich",
@@ -932,12 +932,12 @@ func TestE2E_Smoke3_ResourceCVEnrichEndToEnd(t *testing.T) {
 func TestE2E_Smoke4_CrashResumeRemoteWorkerMcpAndOTLP(t *testing.T) {
 	// Part A: Blazo OTLP + Crash-Resume + Remote Worker over real HTTP
 	remoteCapExec := &smokeMockExec{
-		execType: "claude",
+		execType: "omp",
 		fn: func(ctx context.Context, req executor.ExecutionRequest, _ func(string)) (executor.ExecutionResult, error) {
 			return executor.ExecutionResult{
 				AttemptID:    req.AttemptID,
-				ExecutorType: "claude",
-				ModelName:    "claude-sonnet-remote",
+				ExecutorType: "omp",
+				ModelName:    "omp-remote",
 				RawOutput:    "Executed cleanly on remote worker",
 			}, nil
 		},
@@ -971,7 +971,7 @@ func TestE2E_Smoke4_CrashResumeRemoteWorkerMcpAndOTLP(t *testing.T) {
 			WorkspaceMode: domain.WorkspaceScratchRO,
 			Roles: map[string]playbook.Role{
 				"r_local":  {Label: "Local", Mention: "@local", Profile: "deepseek_api"},
-				"r_remote": {Label: "Remote", Mention: "@remote", Profile: "claude"},
+				"r_remote": {Label: "Remote", Mention: "@remote", Profile: "omp"},
 			},
 			Stages: []playbook.Stage{
 				{ID: "s1", Kind: "sequential", Role: "r_local", Prompt: "fast stage 1"},
@@ -982,14 +982,14 @@ func TestE2E_Smoke4_CrashResumeRemoteWorkerMcpAndOTLP(t *testing.T) {
 	}
 	h = newE2EHarness(t, nil, "", extraPB, apiExec, remoteCapExec)
 
-	// Register real WorkerAgent capable of "claude" (RemoteWorkerHub will route r_remote/claude_reviewer to it!)
+	// Register real WorkerAgent capable of "omp" (RemoteWorkerHub will route r_remote/omp to it!)
 	agentChain := executor.NewFallbackChain(h.cfg, nil, executor.NewWorkspaceManager(t.TempDir(), h.cfg.SkillsDir), nil)
 	agentChain.RegisterExecutor(remoteCapExec)
 	wAgent := worker.NewWorkerAgent(worker.WorkerAgentConfig{
 		ID:           "wkr_e2e_wsl",
 		DisplayName:  "Remote WSL Worker",
 		ServerURL:    h.httpSrv.URL,
-		Capabilities: []string{"claude"},
+		Capabilities: []string{"omp"},
 		HMACSecret:   h.cfg.HMACSecret,
 		DataDir:      t.TempDir(),
 		SkillsDir:    h.cfg.SkillsDir,

@@ -183,9 +183,13 @@ func (s *Server) buildSettingsPayload() map[string]any {
 	}
 	skillsCatalog := playbook.ListSkills(cfg.SkillsDir)
 	hostSkills := playbook.DiscoverHostSkills()
+	runnerStatus := config.EvaluateAllRunners(rp)
+	detectedHostCLIs := config.DiscoverHostCLIs()
 	return map[string]any{
 		"settings":         config.BuildSettingsStatuses(cfg),
 		"runtimeProfiles":  rp,
+		"runnerStatus":     runnerStatus,
+		"detectedHostCLIs": detectedHostCLIs,
 		"playbooks":        pbList,
 		"providerPresets":  defaultProviderPresets(),
 		"cliModelCatalog":  defaultCLIModelCatalog(),

@@ -35,33 +35,10 @@ profiles:
     agy:
         executor: agy
         model: gemini-pro-orchestrator-neon
-        binary: /home/mrdnd/.local/bin/agy
         permissions: worktree_coder
         timeout_sec: 900
-    claude:
-        executor: claude
-        model: sonnet
-        binary: /home/mrdnd/.local/state/omarchy/agent-accounts/bin/claude
-        permissions: read_only_scratch
-        timeout_sec: 600
-        retry_on_signals:
-            - "429"
-            - rate limit
-            - rate_limit
-            - quota
-            - too many requests
-            - timeout
         fallback:
-            - codex
-            - agy
-            - deepseek_api
-    codex:
-        executor: codex
-        binary: /home/mrdnd/.local/state/omarchy/agent-accounts/bin/codex
-        permissions: read_only_scratch
-        timeout_sec: 600
-        fallback:
-            - agy
+            - omp
             - deepseek_api
     deepseek_api:
         executor: api
@@ -73,7 +50,6 @@ profiles:
         timeout_sec: 300
     muse:
         executor: muse
-        binary: /home/mrdnd/.local/share/mise/shims/muse
         unset_env:
             - META_API_KEY
         permissions: worktree_coder
@@ -91,21 +67,15 @@ profiles:
             - omp
     omp:
         executor: omp
-        binary: /home/mrdnd/.local/share/mise/shims/omp
         permissions: worktree_coder
         timeout_sec: 1500
         max_time: 25m
+        fallback:
+            - deepseek_api
     opencode:
         executor: opencode
-        binary: /usr/bin/opencode
         permissions: read_only_scratch
         timeout_sec: 600
         fallback:
-            - pi
             - agy
             - deepseek_api
-    pi:
-        executor: pi
-        binary: /usr/bin/pi
-        permissions: read_only_scratch
-        timeout_sec: 480

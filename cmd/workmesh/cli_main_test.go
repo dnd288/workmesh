@@ -285,7 +285,7 @@ func TestCLIValidateDoctorExportAndVersion(t *testing.T) {
 		"--playbooks", filepath.Join(root, "playbooks"),
 		"--skills", filepath.Join(root, "skills"),
 	}, &out, &errBuf)
-	if code != 0 || !strings.Contains(out.String(), "8 loaded") || !strings.Contains(out.String(), "3 validated") {
+	if code != 0 || !strings.Contains(out.String(), "5 loaded") || !strings.Contains(out.String(), "3 validated") {
 		t.Fatalf("doctor failed: code=%d out=%s err=%s", code, out.String(), errBuf.String())
 	}
 

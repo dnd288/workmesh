@@ -136,6 +136,11 @@
     - `workmesh-brainstorm` chuẩn hóa quy trình 4 pha: (0) đọc live Workmesh MCP trước khi hỏi → (1) phỏng vấn từng quyết định theo kiểu `/grill-me` (`(Recommended)` đầu tiên) → (2) brainstorm 2 phương án kiến trúc (Lean/Fast vs Thorough/Adversarial + Mermaid DAG) → (3) deploy & hot-reload qua Workmesh MCP kèm `SOUL.md`/`MEMORY.md` chi tiết cho từng role.
     - Symlink toàn cục ra `~/.gemini/config/agents/workmesh-builder` và `~/.gemini/config/skills/{workmesh-brainstorm,workmesh-architect}` để gọi `agy --agent workmesh-builder` từ mọi workspace.
 
+28. **Host-Aware Runner Readiness Detection (`CheckRunnerStatus`) & Loại bỏ Unauthenticated Runners (`codex`, `claude`, `pi`):**
+    - Bổ sung [`internal/config/runners_probe.go`](../internal/config/runners_probe.go) (`CheckRunnerStatus`, `DiscoverHostCLIs`, `EvaluateAllRunners`) kiểm tra song song **cả binary lẫn file đăng nhập/cấu hình thật** trên máy (không bao giờ coi shim Omarchy chưa login như `codex`, OAuth token rỗng như `claude`, hay `auth.json` rỗng `{}` như `pi` là runner sẵn sàng).
+    - Gỡ `codex`, `claude`, `pi` khỏi [`configs/runtime-profiles.yaml`](../configs/runtime-profiles.yaml) — chỉ giữ **5 runner thật sự ready** trên máy (`agy`, `muse`, `omp`, `opencode`, `deepseek_api`), bỏ hardcode path `/home/mrdnd/...` (tự tìm qua `CheckBinary` trong `PATH` + `~/.local/bin`, `~/.local/share/mise/shims`). Chuyển `@reviewer` (`project-deal-proposal`) và `@hr_ta` (`resource-cv-enrich`) sang `omp`.
+    - MCP `workmesh_list_runners`, dynamic resource `workmesh://schema/playbook`, `GET /api/settings`, `workmesh doctor`, và Web UI tab `Runners & Harnesses` đều trả/hiển thị rõ `readyRunners`, `notReadyRunners`, `detectedHostCLIs` (kèm badge `READY` / `NOT LOGGED IN` / `MISSING`), đồng thời khóa rule trong `workmesh-builder` và skills: **chỉ gán runner có `ready: true` trên máy hiện tại**.
+
 ---
 
 ## 5. Kết quả Kiểm chứng Tự động (Verified Test & Build Summary)

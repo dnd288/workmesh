@@ -1229,13 +1229,13 @@ func TestInProcessFallbackChainWithReviewLoopAndROI(t *testing.T) {
 		},
 	})
 	chain.RegisterExecutor(&mockExecDriver{
-		execType: "claude",
+		execType: "omp",
 		fn: func(_ context.Context, req executor.ExecutionRequest) (executor.ExecutionResult, error) {
 			if revCalls.Add(1) == 1 {
 				return executor.ExecutionResult{
 					AttemptID:    req.AttemptID,
 					ProfileID:    req.ProfileID,
-					ExecutorType: "claude",
+					ExecutorType: "omp",
 					ModelName:    "sonnet",
 					CostUSD:      0.05,
 					RawOutput:    `{"summary":"Found gap","findings":[{"severity":"MUST_FIX","title":"Fix price detail","critique_md":"Clarify [ev:crm_deal]"}]}`,
@@ -1244,7 +1244,7 @@ func TestInProcessFallbackChainWithReviewLoopAndROI(t *testing.T) {
 			return executor.ExecutionResult{
 				AttemptID:    req.AttemptID,
 				ProfileID:    req.ProfileID,
-				ExecutorType: "claude",
+				ExecutorType: "omp",
 				ModelName:    "sonnet",
 				CostUSD:      0.02,
 				RawOutput:    "All clear [ev:crm_deal]",

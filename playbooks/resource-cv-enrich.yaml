@@ -20,7 +20,7 @@ roles:
   hr_ta:
     label: HR / TA Compliance Auditor
     mention: "@hr_ta"
-    profile: claude
+    profile: omp
     skills: [adversarial-reviewer, citation-discipline]
 
 stages:

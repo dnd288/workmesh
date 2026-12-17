@@ -570,9 +570,21 @@ export interface CLIModelOption {
   label: string;
 }
 
+export interface RunnerStatus {
+  profileId?: string;
+  executor: string;
+  binaryFound: boolean;
+  binaryPath?: string;
+  authenticated: boolean;
+  ready: boolean;
+  reason: string;
+}
+
 export interface SettingsResponse {
   settings: SettingStatus[];
   runtimeProfiles: RuntimeProfilesResponse;
+  runnerStatus?: Record<string, RunnerStatus>;
+  detectedHostCLIs?: RunnerStatus[];
   playbooks: Playbook[];
   providerPresets: ProviderPreset[];
   cliModelCatalog?: Record<string, CLIModelOption[]>;

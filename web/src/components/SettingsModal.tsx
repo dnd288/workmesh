@@ -28,6 +28,7 @@ import type {
   Playbook,
   ProfileConfig,
   ProviderPreset,
+  RunnerStatus,
   RuntimeProfilesResponse,
   SettingStatus,
   SettingsResponse,
@@ -943,16 +944,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   CLI-First Mode — 0 API Keys Needed for Local Agents
                 </div>
                 <p className="mt-0.5 text-[11px] text-zinc-300">
-                  Local CLI harnesses (<code className="font-mono">agy</code>,{" "}
-                  <code className="font-mono">muse</code>,{" "}
-                  <code className="font-mono">claude</code>,{" "}
-                  <code className="font-mono">codex</code>,{" "}
-                  <code className="font-mono">omp</code>,{" "}
-                  <code className="font-mono">opencode</code>,{" "}
-                  <code className="font-mono">pi</code>) use your machine&apos;s logged-in accounts
-                  automatically. Only add <code className="font-mono">GEMINI_API_KEY</code> or{" "}
-                  <code className="font-mono">TYPESAFE_JEV_API_KEY</code> below to enable live
-                  System 1 Decision Gates.
+                  {(() => {
+                    const readyCLIs = (data.detectedHostCLIs ?? []).filter((c) => c.ready);
+                    if (readyCLIs.length === 0) {
+                      return (
+                        <>
+                          No pre-authenticated local CLIs detected on this machine yet. Log in to
+                          a CLI (e.g. <code className="font-mono">agy</code>) or configure{" "}
+                          <code className="font-mono">DEEPSEEK_API_KEY</code> /{" "}
+                          <code className="font-mono">GEMINI_API_KEY</code>.
+                        </>
+                      );
+                    }
+                    return (
+                      <>
+                        Ready local CLI harnesses detected on this host (
+                        {readyCLIs.map((c, idx) => (
+                          <React.Fragment key={c.executor}>
+                            {idx > 0 ? ", " : ""}
+                            <code className="font-mono">{c.executor}</code>
+                          </React.Fragment>
+                        ))}
+                        ) use your machine&apos;s existing logins automatically. Add{" "}
+                        <code className="font-mono">GEMINI_API_KEY</code> or{" "}
+                        <code className="font-mono">TYPESAFE_JEV_API_KEY</code> below to enable live
+                        System 1 Decision Gates.
+                      </>
+                    );
+                  })()}
                 </p>
               </div>
 
@@ -1356,6 +1375,84 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           ) : tab === "profiles" ? (
             <div className="space-y-4">
+              {/* Host-Aware CLI Readiness Strip */}
+              {(data.detectedHostCLIs?.length ?? 0) > 0 && (
+                <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-3">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-zinc-300">
+                      Detected CLI Harnesses on This Machine (Binary + Real Login)
+                    </span>
+                    <span className="font-mono text-[10px] text-zinc-500">
+                      {(data.detectedHostCLIs ?? []).filter((c) => c.ready).length}/
+                      {data.detectedHostCLIs!.length} ready
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {data.detectedHostCLIs!.map((cli: RunnerStatus) => {
+                      const inDraft = Object.values(rpDraft.profiles).some(
+                        (p) => p.executor === cli.executor
+                      );
+                      return (
+                        <div
+                          key={cli.executor}
+                          title={`${cli.binaryPath || cli.executor} — ${cli.reason}`}
+                          className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 font-mono text-[10.5px] ${
+                            cli.ready
+                              ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
+                              : cli.binaryFound
+                                ? "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                                : "border-zinc-800 bg-zinc-950 text-zinc-500"
+                          }`}
+                        >
+                          <span className="font-bold">{cli.executor}</span>
+                          <span className="text-[9.5px] opacity-85">
+                            {cli.ready
+                              ? "READY"
+                              : cli.binaryFound
+                                ? "NOT LOGGED IN"
+                                : "MISSING"}
+                          </span>
+                          {cli.ready && !inDraft && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const id = rpDraft.profiles[cli.executor]
+                                  ? `${cli.executor}_runner`
+                                  : cli.executor;
+                                setRpDraft({
+                                  ...rpDraft,
+                                  profiles: {
+                                    ...rpDraft.profiles,
+                                    [id]: {
+                                      executor: cli.executor,
+                                      model:
+                                        cli.executor === "agy"
+                                          ? "gemini-pro-orchestrator-neon"
+                                          : undefined,
+                                      unsetEnv:
+                                        cli.executor === "muse" ? ["META_API_KEY"] : undefined,
+                                      permissions: "worktree_coder",
+                                      timeoutSec: 900,
+                                    },
+                                  },
+                                });
+                                setBanner({
+                                  kind: "ok",
+                                  text: `Added host-ready runner "${id}". Click Save Runners & Hot-Reload below.`,
+                                });
+                              }}
+                              className="rounded border border-emerald-500/50 bg-emerald-500/20 px-1.5 py-0.2 text-[9.5px] text-emerald-100 hover:bg-emerald-500/35"
+                            >
+                              + Add
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Quick-Add Presets */}
               <div className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-3">
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -1428,6 +1525,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <span className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
                               {prof.executor}
                             </span>
+                            {data.runnerStatus?.[pid] && (
+                              <span
+                                title={data.runnerStatus[pid]!.reason}
+                                className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] ${
+                                  data.runnerStatus[pid]!.ready
+                                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                                    : "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                                }`}
+                              >
+                                {data.runnerStatus[pid]!.ready ? "READY" : "NOT READY"}
+                              </span>
+                            )}
                             {prof.unsetEnv && prof.unsetEnv.length > 0 && (
                               <span className="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
                                 <Shield className="h-2.5 w-2.5" />

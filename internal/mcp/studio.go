@@ -337,11 +337,26 @@ func (s *Server) dispatchStudioTool(ctx context.Context, name string, rawArgs js
 		if s.opts.ListCLIModels != nil {
 			agyModels = s.opts.ListCLIModels(ctx, "agy")
 		}
+		statusMap := config.EvaluateAllRunners(sc.rp)
+		hostCLIs := config.DiscoverHostCLIs()
+		readyRunners := make(map[string]config.ProfileConfig)
+		notReadyRunners := make(map[string]config.RunnerStatus)
+		for pid, prof := range sc.rp.Profiles {
+			if st, ok := statusMap[pid]; ok && st.Ready {
+				readyRunners[pid] = prof
+			} else if ok {
+				notReadyRunners[pid] = st
+			}
+		}
 		return toolJSON(map[string]any{
 			"defaultEvaluator":  sc.rp.DefaultEvaluator,
 			"evaluators":        sc.rp.Evaluators,
 			"permissionPresets": sc.rp.PermissionPresets,
+			"readyRunners":      readyRunners,
+			"notReadyRunners":   notReadyRunners,
 			"runners":           sc.rp.Profiles,
+			"runnerStatus":      statusMap,
+			"detectedHostCLIs":  hostCLIs,
 			"agyModels":         agyModels,
 		}), nil
 
@@ -1153,10 +1168,14 @@ func (s *Server) studioResources() []resourceSpec {
 func (s *Server) readStudioResource(ctx context.Context, rawURI string) ([]resourceContent, bool, *rpcError) {
 	switch rawURI {
 	case "workmesh://schema/playbook":
+		sc, err := s.effectiveStudioConfig()
+		if err != nil {
+			return nil, true, &rpcError{Code: -32603, Message: err.Error()}
+		}
 		return []resourceContent{{
 			URI:      rawURI,
 			MimeType: "text/markdown",
-			Text:     playbookSchemaMarkdown(),
+			Text:     playbookSchemaMarkdown(sc),
 		}}, true, nil
 
 	case "workmesh://studio/runners":
@@ -1260,9 +1279,33 @@ func (s *Server) getPrompt(name string, args map[string]string) (map[string]any,
 	}
 }
 
-func playbookSchemaMarkdown() string {
+func playbookSchemaMarkdown(sc studioConfig) string {
 	const bt = "`"
-	return strings.TrimSpace(strings.ReplaceAll(`
+	statusMap := config.EvaluateAllRunners(sc.rp)
+	readyList := make([]string, 0, len(sc.rp.Profiles))
+	for pid := range sc.rp.Profiles {
+		if st, ok := statusMap[pid]; ok && st.Ready {
+			readyList = append(readyList, pid)
+		}
+	}
+	var quotedReady []string
+	for _, r := range readyList {
+		quotedReady = append(quotedReady, "'"+r+"'")
+	}
+	// deterministic order without needing extra imports if already sorted, let's sort simple inline
+	for i := 0; i < len(quotedReady); i++ {
+		for j := i + 1; j < len(quotedReady); j++ {
+			if quotedReady[j] < quotedReady[i] {
+				quotedReady[i], quotedReady[j] = quotedReady[j], quotedReady[i]
+			}
+		}
+	}
+	runnersDisplay := strings.Join(quotedReady, ", ")
+	if runnersDisplay == "" {
+		runnersDisplay = "call 'workmesh_list_runners' for live ready runners on this host"
+	}
+
+	tmpl := `
 # Workmesh Playbook Schema Reference
 
 ## Top-Level Fields
@@ -1274,7 +1317,7 @@ func playbookSchemaMarkdown() string {
 
 ## Roles ('roles.<role_id>')
 - 'label', 'mention' ('@role')
-- 'profile': runner ID from 'workmesh_list_runners' ('agy', 'claude', 'codex', 'muse', 'omp', 'opencode', 'pi', 'deepseek_api')
+- 'profile': MUST be a host-ready runner ID from 'workmesh_list_runners' 'readyRunners' (currently ready on this host: __READY_RUNNERS__)
 - 'model': optional per-agent model override (only affects primary attempt; leave empty to inherit runner default)
 - 'skills': list of shared skill slugs from 'skills/' (role-local skills in 'agents/<pb>/<role>/skills/' auto-load)
 - 'can_write_artifacts': list of artifact keys
@@ -1299,7 +1342,7 @@ func playbookSchemaMarkdown() string {
 - 'choice' requires >=2 options; 'score' requires 2..10 scale items.
 - Destructive commands ('git push --force', 'git push -f') in 'command_gate' are blocked.
 
-## Minimal Example
+## Minimal Example (using host-ready runners)
 '''yaml
 id: go-pr-review
 name: Go PR Adversarial Review
@@ -1315,7 +1358,7 @@ roles:
   sec:
     label: Security Reviewer
     mention: "@sec"
-    profile: claude
+    profile: omp
     skills: [adversarial-reviewer, citation-discipline]
 stages:
   - id: draft_review
@@ -1338,5 +1381,7 @@ stages:
     depends_on: [security_audit]
     auto_verify_diff_on_mention: true
 '''
-`, "'", bt))
+`
+	tmpl = strings.ReplaceAll(tmpl, "__READY_RUNNERS__", runnersDisplay)
+	return strings.TrimSpace(strings.ReplaceAll(tmpl, "'", bt))
 }

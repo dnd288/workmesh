@@ -14,6 +14,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"workmesh/internal/config"
 )
 
 var defaultHostSecretsToStrip = map[string]bool{
@@ -280,12 +282,14 @@ func (c *CLIExecutor) Execute(ctx context.Context, req ExecutionRequest, onDelta
 	if bin == "" {
 		bin = c.execType
 	}
-	resolvedBin, err := exec.LookPath(bin)
-	if err != nil {
+	var resolvedBin string
+	if check := config.CheckBinary(c.execType, req.Profile.Binary, false, ""); check.Available {
+		resolvedBin = check.Path
+	} else {
 		res.ExitCode = 127
-		res.ErrorMessage = fmt.Sprintf("binary %q not found: %v", bin, err)
+		res.ErrorMessage = fmt.Sprintf("binary %q not found", bin)
 		res.DurationMs = time.Since(started).Milliseconds()
-		return res, err
+		return res, fmt.Errorf("%s", res.ErrorMessage)
 	}
 
 	timeout := req.Timeout

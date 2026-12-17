@@ -20,14 +20,14 @@ func TestValidateActualRuntimeProfiles(t *testing.T) {
 	if rp.Profiles["agy"].Model != "gemini-pro-orchestrator-neon" {
 		t.Fatalf("expected agy model gemini-pro-orchestrator-neon, got %q", rp.Profiles["agy"].Model)
 	}
-	for _, want := range []string{"agy", "claude", "codex", "deepseek_api", "muse", "omp", "opencode", "pi"} {
+	for _, want := range []string{"agy", "deepseek_api", "muse", "omp", "opencode"} {
 		if _, ok := rp.Profiles[want]; !ok {
-			t.Fatalf("expected consolidated runner %q", want)
+			t.Fatalf("expected host-ready runner %q", want)
 		}
 	}
-	for _, legacy := range []string{"agy_pro", "agy_flash", "agy_neon", "agy_carbon"} {
-		if _, ok := rp.Profiles[legacy]; ok {
-			t.Fatalf("did not expect duplicate agy runner %q after consolidation", legacy)
+	for _, unready := range []string{"agy_pro", "agy_flash", "agy_neon", "agy_carbon", "claude", "codex", "pi"} {
+		if _, ok := rp.Profiles[unready]; ok {
+			t.Fatalf("did not expect unauthenticated/legacy runner %q in default runtime-profiles.yaml", unready)
 		}
 	}
 	if _, ok := rp.Evaluators["jev"]; !ok {
@@ -141,5 +141,65 @@ func TestSecretsSaveLoadMaskAndProfilesRoundTrip(t *testing.T) {
 	}
 	if loaded.Profiles["openrouter_sonnet"].Model != "anthropic/claude-sonnet-4" {
 		t.Fatalf("round-trip mismatch: %+v", loaded.Profiles["openrouter_sonnet"])
+	}
+}
+
+func TestCheckRunnerStatusAuthDetection(t *testing.T) {
+	home := t.TempDir()
+	binDir := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "")
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("META_API_KEY", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+
+	makeBin := func(name string) string {
+		p := filepath.Join(binDir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	// 1. codex binary present, no ~/.codex/auth.json -> Ready=false
+	codexSt := CheckRunnerStatus("codex", ProfileConfig{Executor: "codex", Binary: makeBin("codex")})
+	if !codexSt.BinaryFound || codexSt.Authenticated || codexSt.Ready {
+		t.Fatalf("expected unauthenticated codex Ready=false, got %+v", codexSt)
+	}
+
+	// 2. claude binary present, empty accessToken/refreshToken -> Ready=false
+	_ = os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
+	_ = os.WriteFile(filepath.Join(home, ".claude", ".credentials.json"),
+		[]byte(`{"claudeAiOauth":{"accessToken":"","refreshToken":""}}`), 0o600)
+	claudeSt := CheckRunnerStatus("claude", ProfileConfig{Executor: "claude", Binary: makeBin("claude")})
+	if !claudeSt.BinaryFound || claudeSt.Authenticated || claudeSt.Ready {
+		t.Fatalf("expected empty-token claude Ready=false, got %+v", claudeSt)
+	}
+
+	// 3. pi binary present, empty {} auth.json -> Ready=false
+	_ = os.MkdirAll(filepath.Join(home, ".pi", "agent"), 0o755)
+	_ = os.WriteFile(filepath.Join(home, ".pi", "agent", "auth.json"), []byte(`{}`), 0o600)
+	piSt := CheckRunnerStatus("pi", ProfileConfig{Executor: "pi", Binary: makeBin("pi")})
+	if !piSt.BinaryFound || piSt.Authenticated || piSt.Ready {
+		t.Fatalf("expected empty pi Ready=false, got %+v", piSt)
+	}
+
+	// 4. agy binary present + non-empty antigravity-oauth-token -> Ready=true
+	_ = os.MkdirAll(filepath.Join(home, ".gemini", "antigravity-cli"), 0o755)
+	_ = os.WriteFile(filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"), []byte("tok"), 0o600)
+	agySt := CheckRunnerStatus("agy", ProfileConfig{Executor: "agy", Binary: makeBin("agy")})
+	if !agySt.BinaryFound || !agySt.Authenticated || !agySt.Ready {
+		t.Fatalf("expected authenticated agy Ready=true, got %+v", agySt)
+	}
+
+	// 5. muse binary present + providers: {meta: {...}} -> Ready=true
+	_ = os.MkdirAll(filepath.Join(home, ".config", "muse"), 0o755)
+	_ = os.WriteFile(filepath.Join(home, ".config", "muse", "auth.json"),
+		[]byte(`{"schema_version":1,"providers":{"meta":{"token":"abc"}}}`), 0o600)
+	museSt := CheckRunnerStatus("muse", ProfileConfig{Executor: "muse", Binary: makeBin("muse"), UnsetEnv: []string{"META_API_KEY"}})
+	if !museSt.BinaryFound || !museSt.Authenticated || !museSt.Ready {
+		t.Fatalf("expected authenticated muse Ready=true, got %+v", museSt)
 	}
 }

@@ -33,8 +33,9 @@ Your sole job is to collaborate with the user through structured discovery (`/gr
 
 4. **Deploy Atomically via Workmesh MCP (Never Hand-Edit Config YAML):**
    - Use `workmesh_import_host_skill`, `workmesh_upsert_skill`, `workmesh_upsert_playbook`, and `workmesh_upsert_role` so `playbook.Validate` (DAG cycle check, `max_loops` `1..3`, runner & skill slug validation) and live server hot-reload execute automatically.
-   - Respect Workmesh's runner model: **1 runner per harness** (`agy`, `claude`, `codex`, `muse`, `omp`, `opencode`, `pi`, `deepseek_api`) with optional per-role `model` overrides (left empty to inherit runner default, isolated to primary attempt).
-   - Pair authors and adversarial reviewers across **distinct model families** when review quality matters.
+   - **Host-Aware Runner Rule (CRITICAL):** ALWAYS inspect `readyRunners`, `notReadyRunners`, and `detectedHostCLIs` returned by `workmesh_list_runners`. **ONLY propose or assign runners whose `ready` status is `true` on this machine.** NEVER assign a CLI that is unauthenticated/unconfigured on the current host (for example if `codex`, `claude`, or `pi` shows `ready: false` in `detectedHostCLIs`) unless the user explicitly asks you to configure it first!
+   - Respect Workmesh's runner model: **1 runner per harness** with optional per-role `model` overrides (left empty to inherit runner default, isolated to primary attempt).
+   - Pair authors and adversarial reviewers across **distinct model families or harnesses** from `readyRunners` + `agyModels` when review quality matters (e.g., `agy` Gemini 4 vs `omp` / `agy` Claude 5.5).
    - Author concrete, opinionated, non-placeholder `SOUL.md` identity/guardrails and starter `MEMORY.md` entries for every created role.
 
 5. **Language & Tone:**
