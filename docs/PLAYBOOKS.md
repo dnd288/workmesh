@@ -36,6 +36,7 @@ playbooks/
   my-workflow.yaml
 agents/
   my-workflow/
+    SHARED.md            # optional static conventions seeded into v1 Shared Context
     author/
       SOUL.md
       MEMORY.md
@@ -52,6 +53,13 @@ id: my-workflow                  # path-safe slug: ^[a-z0-9][a-z0-9_-]{0,63}$
 name: My Multi-Agent Workflow
 workspace_mode: scratch_ro       # scratch_ro | git_worktree
 evidence_profile: custom         # optional hint for intake adapter matching
+orchestrator:                    # optional; default @pm PM Orchestrator is ON automatically
+  enabled: true                  # set false to opt out of @pm curation & SHARED_CONTEXT.md
+  profile: deepseek_api          # optional runner override (default: Auto Fast-Path)
+  model: ""                      # optional PM model override
+shared_context:                  # optional Shared Context size & static seed hints
+  max_bytes: 16384               # default 16 KB cap
+  initial_seed_md: "Always link [ev:...] citations."
 batch:                           # optional: enables parent/child Epic runs
   mode: sequential_children
   intake_adapter: local_repo     # local_repo | github_issue | manual
@@ -192,6 +200,7 @@ Pauses the room in `WAITING_HITL` and unlocks guarded side-effects only upon exp
 
 - **`SOUL.md`**: Defines the role's persona, non-negotiable rules, formatting expectations, and critique mindset.
 - **`MEMORY.md`**: Persistent role memory seeded per role. Successful attempts sync `.workmesh/MEMORY.md` updates back cleanly (`64 KB` cap).
+- **`agents/<playbook_id>/SHARED.md`**: Optional playbook-wide static conventions and architecture constraints automatically seeded into v1 `@pm` Shared Context at the start of every room run (also editable via `workmesh_upsert_playbook(..., sharedContextMd=...)`).
 - **Skills Scope**:
   - **Shared skills** (`skills/<slug>/SKILL.md`): reusable across playbooks.
   - **Role-local skills** (`agents/<playbook_id>/<role_id>/skills/<slug>/SKILL.md`): private instructions/checklists specific to one role.

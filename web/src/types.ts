@@ -248,6 +248,30 @@ export interface HitlDecision {
   createdAt: string;
 }
 
+export interface SharedContextData {
+  goalConventions: string;
+  agreedDecisions: string[];
+  progressTimeline: string[];
+  keyFindings: string[];
+  nextHandoff: string;
+  playbookSharedMd?: string;
+  notesFromUsers?: string[];
+}
+
+export interface SharedContextSnapshot {
+  id: string;
+  roomId: string;
+  runId?: string;
+  version: number;
+  updatedBy: string;
+  triggerStage?: string;
+  summary: string;
+  data: SharedContextData;
+  renderedMd: string;
+  neutralMd: string;
+  createdAt: string;
+}
+
 export interface Worker {
   id: string;
   displayName: string;
@@ -281,6 +305,8 @@ export interface RoomDetail {
   artifacts: Artifact[];
   debateFindings: DebateFinding[];
   hitlDecisions: HitlDecision[];
+  sharedContext?: SharedContextSnapshot | null;
+  sharedContextHistory?: SharedContextSnapshot[];
 }
 
 export interface ToolCheck {
@@ -498,6 +524,7 @@ export type SSEEventName =
   | "message.created"
   | "artifact.created"
   | "debate.updated"
+  | "context.updated"
   | "run.waiting_hitl"
   | "run.failed"
   | "run.completed";

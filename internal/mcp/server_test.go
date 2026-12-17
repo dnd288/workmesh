@@ -156,11 +156,11 @@ func TestMCPServer_StdioSessionToolsAndResources(t *testing.T) {
 	}
 	callRPC(nil, "notifications/initialized", map[string]any{})
 
-	// 2. tools/list contains all 24 tools (9 room/debate + 15 studio/orchestration)
+	// 2. tools/list contains all 26 tools (9 room/debate + 17 studio/orchestration)
 	listResp := callRPC(2, "tools/list", map[string]any{})
 	tools := listResp["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 24 {
-		t.Fatalf("expected 24 MCP tools, got %d", len(tools))
+	if len(tools) != 26 {
+		t.Fatalf("expected 26 MCP tools, got %d", len(tools))
 	}
 	toolNames := map[string]bool{}
 	for _, tl := range tools {
@@ -184,6 +184,8 @@ func TestMCPServer_StdioSessionToolsAndResources(t *testing.T) {
 		"workmesh_upsert_role",
 		"workmesh_create_room",
 		"workmesh_start_run",
+		"workmesh_get_shared_context",
+		"workmesh_update_shared_context",
 	} {
 		if !toolNames[expected] {
 			t.Fatalf("missing tool %q in tools/list", expected)
@@ -477,8 +479,9 @@ stages:
     prompt: "Review diff cleanly."
 `
 	upPbTxt, isErr := callStudioTool(6, "workmesh_upsert_playbook", map[string]any{
-		"id":   "go-pr-review",
-		"yaml": pbYAML,
+		"id":              "go-pr-review",
+		"yaml":            pbYAML,
+		"sharedContextMd": "# Go Review Conventions\n- Check every error return.",
 		"personas": map[string]any{
 			"arch": map[string]any{
 				"soulMd":   "# Arch Soul\nVerify error handling.",
@@ -488,6 +491,10 @@ stages:
 	})
 	if isErr || !strings.Contains(upPbTxt, `"reloaded": true`) {
 		t.Fatalf("workmesh_upsert_playbook failed: isErr=%v txt=%s", isErr, upPbTxt)
+	}
+	getPbTxt, isErr := callStudioTool(61, "workmesh_get_playbook", map[string]any{"playbookId": "go-pr-review"})
+	if isErr || !strings.Contains(getPbTxt, "Check every error return.") {
+		t.Fatalf("expected sharedContextMd in workmesh_get_playbook, got isErr=%v txt=%s", isErr, getPbTxt)
 	}
 
 	// Cycle check rejected cleanly
@@ -560,6 +567,19 @@ stages:
 	if reloadCount.Load() < 3 {
 		t.Fatalf("expected OnReload fired multiple times, got %d", reloadCount.Load())
 	}
+
+	// Shared context get/update via MCP stdio store
+	scSt, scRm, _ := setupMCPStore(t)
+	scSrv := NewServer(scSt)
+	scUpRes, rpcErr := scSrv.dispatchStudioTool(context.Background(), "workmesh_update_shared_context", json.RawMessage(`{"roomId":"`+scRm.ID+`","goalConventions":"Audit auth flow","addDecisions":["Enforce strict JWT validation"],"addNotes":["Focus on token expiry"]}`))
+	if rpcErr != nil || scUpRes.IsError || !strings.Contains(firstContentText(scUpRes), "Enforce strict JWT validation") {
+		t.Fatalf("workmesh_update_shared_context failed: rpcErr=%v res=%+v", rpcErr, scUpRes)
+	}
+	scGetRes, rpcErr := scSrv.dispatchStudioTool(context.Background(), "workmesh_get_shared_context", json.RawMessage(`{"roomId":"`+scRm.ID+`"}`))
+	if rpcErr != nil || scGetRes.IsError || !strings.Contains(firstContentText(scGetRes), "Focus on token expiry") {
+		t.Fatalf("workmesh_get_shared_context failed: rpcErr=%v res=%+v", rpcErr, scGetRes)
+	}
+
 	_ = config.ProfileConfig{}
 	_ = playbook.Role{}
 }

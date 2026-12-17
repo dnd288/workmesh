@@ -31,6 +31,6 @@ Use this skill when the user wants to delegate a task, PR review, bug hunt, feat
    - Mention concisely that when agents reach the approval gate (`WAITING_HITL`), the user only needs to review and click **Approve** in the browser.
 
 5. **Follow-Up on Demand:**
-   - If the user asks *"tới đâu rồi?"*, *"sửa đoạn này"*, or *"nudge agent"*:
-     - Call `workmesh_get_room(roomId)` to summarize stage status, key debate findings, and latest artifact summary.
-     - Use `workmesh_post_message(roomId, text)` (with `@mention` if targeting a role) to steer revisions.
+   - If the user asks *"tới đâu rồi?"*, *"sửa đoạn này"*, or *"nudge `@pm` / agent"*:
+     - Call `workmesh_get_shared_context(roomId)` for the fast curated `@pm` brief & timeline (or `workmesh_get_room(roomId)` for full details).
+     - Use `workmesh_update_shared_context` or `workmesh_post_message(roomId, "@pm ...")` to add constraints/ask PM without triggering a DAG restart, or `workmesh_post_message(roomId, "@<role> ...")` to trigger a targeted revision.

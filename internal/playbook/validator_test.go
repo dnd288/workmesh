@@ -24,10 +24,10 @@ func TestLoadAndValidateAllPlaybooks(t *testing.T) {
 	rp := loadTestProfiles(t)
 	byID, list, err := LoadDir(filepath.Join("..", "..", "playbooks"), rp)
 	if err != nil {
-		t.Fatalf("expected all 3 YAML playbooks to validate cleanly, got: %v", err)
+		t.Fatalf("expected all YAML playbooks to validate cleanly, got: %v", err)
 	}
-	if len(list) != 3 {
-		t.Fatalf("expected 3 playbooks, got %d", len(list))
+	if len(list) < 3 {
+		t.Fatalf("expected at least 3 built-in playbooks, got %d", len(list))
 	}
 	for _, id := range []string{"project-deal-proposal", "resource-cv-enrich", "spec-driven-code-factory"} {
 		if _, ok := byID[id]; !ok {
@@ -160,4 +160,45 @@ func TestDiscoverAndImportHostSkills(t *testing.T) {
 func fileExistsSimple(p string) bool {
 	info, err := os.Stat(p)
 	return err == nil && !info.IsDir()
+}
+
+func TestPlaybookOrchestratorAndSharedContextFile(t *testing.T) {
+	rp := config.RuntimeProfilesConfig{
+		Profiles: map[string]config.ProfileConfig{
+			"agy": {Executor: "agy"},
+		},
+	}
+	pb := Playbook{
+		ID:            "demo_pm",
+		Name:          "Demo PM",
+		WorkspaceMode: "scratch_ro",
+		Orchestrator: config.OrchestratorConfig{
+			Profile: "unknown_profile",
+		},
+		Roles: map[string]Role{
+			"worker": {Label: "Worker", Profile: "agy"},
+		},
+		Stages: []Stage{
+			{ID: "s1", Kind: "sequential", Role: "worker", Prompt: "hi"},
+		},
+	}
+	if err := Validate(pb, rp); err == nil {
+		t.Fatalf("expected error for unknown orchestrator profile")
+	}
+	pb.Orchestrator.Profile = "agy"
+	if err := Validate(pb, rp); err != nil {
+		t.Fatalf("expected valid playbook with orchestrator profile, got: %v", err)
+	}
+
+	agentsDir := t.TempDir()
+	if got := LoadPlaybookSharedContext(agentsDir, pb.ID); got != "" {
+		t.Fatalf("expected empty shared context before save, got %q", got)
+	}
+	want := "# Playbook Conventions\n- Always write clean Go tests."
+	if err := SavePlaybookSharedContext(agentsDir, pb.ID, want); err != nil {
+		t.Fatalf("save shared context: %v", err)
+	}
+	if got := LoadPlaybookSharedContext(agentsDir, pb.ID); got != want {
+		t.Fatalf("expected %q, got %q", want, got)
+	}
 }

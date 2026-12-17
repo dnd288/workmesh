@@ -15,7 +15,9 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"workmesh/internal/config"
+	"workmesh/internal/domain"
 	"workmesh/internal/playbook"
+	"workmesh/internal/runtime"
 )
 
 type studioConfig struct {
@@ -121,7 +123,9 @@ func (s *Server) isStudioTool(name string) bool {
 		"workmesh_upsert_role",
 		"workmesh_delete_role",
 		"workmesh_create_room",
-		"workmesh_start_run":
+		"workmesh_start_run",
+		"workmesh_get_shared_context",
+		"workmesh_update_shared_context":
 		return true
 	default:
 		return false
@@ -252,6 +256,9 @@ func (s *Server) studioToolSpecs() []toolSpec {
 					"workspaceMode":   map[string]any{"type": "string", "enum": []string{"scratch_ro", "git_worktree"}},
 					"evidenceProfile": map[string]any{"type": "string"},
 					"batch":           map[string]any{"type": "object"},
+					"orchestrator":    map[string]any{"type": "object", "description": "Optional default @pm orchestrator config ({ enabled?, profile?, model?, maxContextBytes?, timeoutMs? }). Defaults to enabled."},
+					"sharedContext":   map[string]any{"type": "object", "description": "Optional Shared Context config ({ enabled?, maxBytes?, initialSeedMd?, injectRawHints? })."},
+					"sharedContextMd": map[string]any{"type": "string", "description": "Optional markdown written to agents/<id>/SHARED.md and seeded into every room run."},
 					"roles":           map[string]any{"type": "object", "description": "Map of roleId -> {label, mention, profile, model?, skills?, canWriteArtifacts?}."},
 					"stages":          map[string]any{"type": "array", "description": "Ordered DAG stages array."},
 					"yaml":            map[string]any{"type": "string", "description": "Optional full raw YAML playbook definition (alternative to structured fields)."},
@@ -332,6 +339,39 @@ func (s *Server) studioToolSpecs() []toolSpec {
 					"roomId":        map[string]any{"type": "string"},
 					"stageId":       map[string]any{"type": "string"},
 					"triggerPrompt": map[string]any{"type": "string"},
+				},
+			},
+		},
+		{
+			Name:        "workmesh_get_shared_context",
+			Description: "Inspect the current curated @pm Shared Context snapshot, rendered SHARED_CONTEXT.md, neutral reviewer view, and recent version history for a Room.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"roomId"},
+				"properties": map[string]any{
+					"roomId": map[string]any{"type": "string"},
+					"limit":  map[string]any{"type": "integer", "description": "Max history snapshots to include (default 10)."},
+				},
+			},
+		},
+		{
+			Name:        "workmesh_update_shared_context",
+			Description: "Update a Room's curated @pm Shared Context (set or append decisions, constraints, findings, user notes, or next handoff) and broadcast live context.updated SSE.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"roomId"},
+				"properties": map[string]any{
+					"roomId":          map[string]any{"type": "string"},
+					"summary":         map[string]any{"type": "string"},
+					"updatedBy":       map[string]any{"type": "string"},
+					"goalConventions": map[string]any{"type": "string"},
+					"agreedDecisions": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"addDecisions":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"keyFindings":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"addFindings":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"notesFromUsers":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"addNotes":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"nextHandoff":     map[string]any{"type": "string"},
 				},
 			},
 		},
@@ -711,22 +751,26 @@ func (s *Server) dispatchStudioTool(ctx context.Context, name string, rawArgs js
 			personas[rID] = playbook.LoadRolePersona(sc.agentsDir, pb.ID, rID, role)
 		}
 		return toolJSON(map[string]any{
-			"path":     path,
-			"playbook": pb,
-			"yaml":     string(rawYAML),
-			"personas": personas,
+			"path":            path,
+			"playbook":        pb,
+			"yaml":            string(rawYAML),
+			"sharedContextMd": playbook.LoadPlaybookSharedContext(sc.agentsDir, pb.ID),
+			"personas":        personas,
 		}), nil
 
 	case "workmesh_upsert_playbook":
 		var args struct {
-			ID              string                  `json:"id"`
-			Name            *string                 `json:"name"`
-			WorkspaceMode   *string                 `json:"workspaceMode"`
-			EvidenceProfile *string                 `json:"evidenceProfile"`
-			Batch           *playbook.BatchConfig   `json:"batch"`
-			Roles           map[string]playbook.Role `json:"roles"`
-			Stages          []playbook.Stage        `json:"stages"`
-			YAML            string                  `json:"yaml"`
+			ID              string                       `json:"id"`
+			Name            *string                      `json:"name"`
+			WorkspaceMode   *string                      `json:"workspaceMode"`
+			EvidenceProfile *string                      `json:"evidenceProfile"`
+			Orchestrator    *config.OrchestratorConfig   `json:"orchestrator"`
+			SharedContext   *playbook.SharedContextConfig `json:"sharedContext"`
+			SharedContextMD *string                      `json:"sharedContextMd"`
+			Batch           *playbook.BatchConfig        `json:"batch"`
+			Roles           map[string]playbook.Role     `json:"roles"`
+			Stages          []playbook.Stage             `json:"stages"`
+			YAML            string                       `json:"yaml"`
 			Personas        map[string]struct {
 				SoulMD   *string `json:"soulMd"`
 				MemoryMD *string `json:"memoryMd"`
@@ -773,6 +817,12 @@ func (s *Server) dispatchStudioTool(ctx context.Context, name string, rawArgs js
 			if args.Batch != nil {
 				pb.Batch = args.Batch
 			}
+			if args.Orchestrator != nil {
+				pb.Orchestrator = *args.Orchestrator
+			}
+			if args.SharedContext != nil {
+				pb.SharedContext = args.SharedContext
+			}
 			if args.Roles != nil {
 				pb.Roles = args.Roles
 			}
@@ -810,6 +860,13 @@ func (s *Server) dispatchStudioTool(ctx context.Context, name string, rawArgs js
 		}
 		if err := playbook.SaveFile(targetPath, pb, sc.rp); err != nil {
 			return toolErr(err.Error()), nil
+		}
+
+		// Save optional agents/<id>/SHARED.md static convention seed
+		if args.SharedContextMD != nil && strings.TrimSpace(sc.agentsDir) != "" {
+			if err := playbook.SavePlaybookSharedContext(sc.agentsDir, pb.ID, *args.SharedContextMD); err != nil {
+				return toolErr(err.Error()), nil
+			}
 		}
 
 		// Save/seed role SOUL.md & MEMORY.md
@@ -1074,8 +1131,146 @@ func (s *Server) dispatchStudioTool(ctx context.Context, name string, rawArgs js
 			"stageId":       strings.TrimSpace(args.StageID),
 			"triggerPrompt": args.TriggerPrompt,
 		})
+
+	case "workmesh_get_shared_context":
+		var args struct {
+			RoomID string `json:"roomId"`
+			Limit  int    `json:"limit"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil || strings.TrimSpace(args.RoomID) == "" {
+			return toolCallResult{}, &rpcError{Code: -32602, Message: "roomId is required"}
+		}
+		roomID := strings.TrimSpace(args.RoomID)
+		if s.store == nil {
+			return s.forwardHTTPJSON(ctx, http.MethodGet, "/api/rooms/"+roomID+"/shared-context", nil)
+		}
+		if _, err := s.store.GetRoom(ctx, roomID); err != nil {
+			return toolErr(err.Error()), nil
+		}
+		limit := args.Limit
+		if limit <= 0 {
+			limit = 10
+		}
+		latest, err := s.store.GetLatestSharedContext(ctx, roomID)
+		if err != nil {
+			return toolErr(err.Error()), nil
+		}
+		history, err := s.store.ListSharedContextHistory(ctx, roomID, limit)
+		if err != nil {
+			return toolErr(err.Error()), nil
+		}
+		return toolJSON(map[string]any{
+			"sharedContext": latest,
+			"history":       history,
+		}), nil
+
+	case "workmesh_update_shared_context":
+		var args struct {
+			RoomID          string   `json:"roomId"`
+			Summary         string   `json:"summary"`
+			UpdatedBy       string   `json:"updatedBy"`
+			GoalConventions *string  `json:"goalConventions"`
+			AgreedDecisions []string `json:"agreedDecisions"`
+			AddDecisions    []string `json:"addDecisions"`
+			KeyFindings     []string `json:"keyFindings"`
+			AddFindings     []string `json:"addFindings"`
+			NotesFromUsers  []string `json:"notesFromUsers"`
+			AddNotes        []string `json:"addNotes"`
+			NextHandoff     *string  `json:"nextHandoff"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil || strings.TrimSpace(args.RoomID) == "" {
+			return toolCallResult{}, &rpcError{Code: -32602, Message: "roomId is required"}
+		}
+		roomID := strings.TrimSpace(args.RoomID)
+		if s.store == nil && s.opts.OnUpdateSharedContext == nil {
+			return s.forwardHTTPJSON(ctx, http.MethodPut, "/api/rooms/"+roomID+"/shared-context", args)
+		}
+
+		var data domain.SharedContextData
+		if s.store != nil {
+			rm, err := s.store.GetRoom(ctx, roomID)
+			if err != nil {
+				return toolErr(err.Error()), nil
+			}
+			if latest, err := s.store.GetLatestSharedContext(ctx, roomID); err == nil && latest != nil {
+				data = latest.Data
+			} else {
+				data.GoalConventions = rm.Title
+			}
+		}
+		if args.GoalConventions != nil {
+			data.GoalConventions = strings.TrimSpace(*args.GoalConventions)
+		}
+		if args.AgreedDecisions != nil {
+			data.AgreedDecisions = args.AgreedDecisions
+		}
+		if len(args.AddDecisions) > 0 {
+			data.AgreedDecisions = mergeUniqueStrings(data.AgreedDecisions, args.AddDecisions)
+		}
+		if args.KeyFindings != nil {
+			data.KeyFindings = args.KeyFindings
+		}
+		if len(args.AddFindings) > 0 {
+			data.KeyFindings = mergeUniqueStrings(data.KeyFindings, args.AddFindings)
+		}
+		if args.NotesFromUsers != nil {
+			data.NotesFromUsers = args.NotesFromUsers
+		}
+		if len(args.AddNotes) > 0 {
+			data.NotesFromUsers = mergeUniqueStrings(data.NotesFromUsers, args.AddNotes)
+		}
+		if args.NextHandoff != nil {
+			data.NextHandoff = strings.TrimSpace(*args.NextHandoff)
+		}
+
+		updatedBy := strings.TrimSpace(args.UpdatedBy)
+		if updatedBy == "" {
+			updatedBy = "mcp"
+		}
+		summary := strings.TrimSpace(args.Summary)
+		if summary == "" {
+			summary = "Updated Shared Context via MCP"
+		}
+
+		if s.opts.OnUpdateSharedContext != nil {
+			snap, err := s.opts.OnUpdateSharedContext(ctx, roomID, updatedBy, summary, data)
+			if err != nil {
+				return toolErr(err.Error()), nil
+			}
+			return toolJSON(map[string]any{"sharedContext": snap}), nil
+		}
+
+		snap := domain.SharedContextSnapshot{
+			RoomID:       roomID,
+			UpdatedBy:    updatedBy,
+			TriggerStage: "mcp_update",
+			Summary:      summary,
+			Data:         data,
+			RenderedMD:   runtime.RenderSharedContextMD(data, 16*1024),
+			NeutralMD:    runtime.RenderNeutralReviewerContextMD(data, 16*1024),
+		}
+		if err := s.store.SaveSharedContextNextVersion(ctx, &snap); err != nil {
+			return toolErr(err.Error()), nil
+		}
+		return toolJSON(map[string]any{"sharedContext": snap}), nil
 	}
 	return toolCallResult{}, &rpcError{Code: -32602, Message: fmt.Sprintf("unknown tool: %s", name)}
+}
+
+func mergeUniqueStrings(base, add []string) []string {
+	seen := make(map[string]bool, len(base)+len(add))
+	out := make([]string, 0, len(base)+len(add))
+	for _, list := range [][]string{base, add} {
+		for _, item := range list {
+			t := strings.TrimSpace(item)
+			if t == "" || seen[t] {
+				continue
+			}
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func (s *Server) forwardHTTPJSON(ctx context.Context, method, path string, body any) (toolCallResult, *rpcError) {
@@ -1379,6 +1574,13 @@ func playbookSchemaMarkdown(sc studioConfig) string {
 - 'workspace_mode': 'scratch_ro' (read-only/isolated scratch) or 'git_worktree' (isolated git worktree branch)
 - 'evidence_profile': optional ('crm_project_deal', 'crm_resource_deal', etc.)
 - 'batch': optional '{ mode: "sequential_children", intake_adapter: "local_repo" }'
+- 'orchestrator': optional '{ enabled: true, profile?, model?, max_context_bytes?, timeout_ms? }' — default '@pm' orchestrator stays ON automatically unless 'enabled: false'.
+- 'shared_context': optional '{ enabled: true, max_bytes: 16384, initial_seed_md?, inject_raw_hints: true }' (also reads static 'agents/<playbook_id>/SHARED.md').
+
+## Default @pm Orchestrator & 2-Layer Shared Context
+- Every DAG defaults to having an active '@pm' PM Orchestrator that maintains 'SHARED_CONTEXT.md' (curated Goal, Agreed Decisions, Progress Timeline, Key Findings, Next Handoff) across stages and before every 'hitl_gate'.
+- Raw stage transcripts & gate logs are placed under 'inputs/raw/' so downstream roles stay lean.
+- 'review_loop' reviewers automatically receive a Neutral Reviewer View (stripping author timeline & handoff narrative).
 
 ## Roles ('roles.<role_id>')
 - 'label', 'mention' ('@role')

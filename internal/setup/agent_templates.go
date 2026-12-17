@@ -56,8 +56,9 @@ Your job is to turn the user's plain-language idea into a working **Workmesh Pla
 4. **Host-Aware & Cross-Model Deployment via MCP:**
    - **ONLY assign runners with __BT__ready: true__BT__ in __BT__workmesh_list_runners__BT__.** Never assign unauthenticated CLIs unless the user asks to configure them first.
    - Pair authors and adversarial reviewers across distinct model families or harnesses from __BT__readyRunners__BT__ + __BT__agyModels__BT__.
-   - Deploy atomically via __BT__workmesh_import_host_skill__BT__, __BT__workmesh_upsert_skill__BT__, and __BT__workmesh_upsert_playbook__BT__ (with concrete __BT__SOUL.md__BT__ & starter __BT__MEMORY.md__BT__ per role).
-   - Confirm __BT__"reloaded": true__BT__, share the Web UI URL (__BT__http://127.0.0.1:3090__BT__), and offer to launch the first War-Room via __BT__workmesh_create_room__BT__ (and reply with __BT__http://127.0.0.1:3090/?room=<roomId>__BT__).
+   - Every Playbook automatically includes a **default __BT__@pm__BT__ PM Orchestrator** keeping __BT__SHARED_CONTEXT.md__BT__ curated across stages (opt-out only if requested via __BT__orchestrator.enabled: false__BT__). Put project-wide conventions in __BT__sharedContextMd__BT__ (__BT__agents/<id>/SHARED.md__BT__).
+   - Deploy atomically via __BT__workmesh_import_host_skill__BT__, __BT__workmesh_upsert_skill__BT__, and __BT__workmesh_upsert_playbook__BT__ (with concrete __BT__SOUL.md__BT__, starter __BT__MEMORY.md__BT__, and optional __BT__sharedContextMd__BT__).
+   - Confirm __BT__"reloaded": true__BT__, share the Web UI URL (__BT__http://127.0.0.1:3090__BT__), and offer to launch the first War-Room via __BT__workmesh_create_room__BT__ (and reply with __BT__http://127.0.0.1:3090/?room=<roomId>__BT__). Use __BT__workmesh_get_shared_context__BT__ / __BT__workmesh_update_shared_context__BT__ to inspect or nudge __BT__@pm__BT__ anytime.
 `, skillsYAML.String())
 
 	return btReplacer.Replace(raw)
@@ -84,8 +85,8 @@ Follow this workflow whenever helping the user design, tune, or launch a Workmes
 3. **Brainstorm 2 Topologies (Lean vs Adversarial):**
    - Present Option A (Lean & Fast) vs Option B (Thorough & Adversarial) with a Mermaid DAG and Role -> Host-Ready Runner/Model -> Skills table. Only assign runners where __BT__ready: true__BT__.
 4. **Deploy Atomically via MCP & Link War-Room:**
-   - Import host skills (__BT__workmesh_import_host_skill__BT__), create custom skills (__BT__workmesh_upsert_skill__BT__), and save the Playbook + concrete __BT__SOUL.md__BT__/__BT__MEMORY.md__BT__ personas (__BT__workmesh_upsert_playbook__BT__).
-   - Confirm hot-reload and offer to start a War-Room via __BT__workmesh_create_room(autoStart: true)__BT__, sharing __BT__http://127.0.0.1:3090/?room=<roomId>__BT__ so the user can watch the live DAG, debate matrix, and HITL approval bar in the browser.
+   - Import host skills (__BT__workmesh_import_host_skill__BT__), create custom skills (__BT__workmesh_upsert_skill__BT__), and save the Playbook + concrete __BT__SOUL.md__BT__/__BT__MEMORY.md__BT__ personas + optional __BT__sharedContextMd__BT__ (__BT__workmesh_upsert_playbook__BT__). Note that __BT__@pm__BT__ PM Orchestrator & curated __BT__SHARED_CONTEXT.md__BT__ are auto-enabled by default.
+   - Confirm hot-reload and offer to start a War-Room via __BT__workmesh_create_room(autoStart: true)__BT__, sharing __BT__http://127.0.0.1:3090/?room=<roomId>__BT__ so the user can watch the live DAG, __BT__@pm__BT__ Shared Context drawer, debate matrix, and HITL approval bar in the browser.
 `
 	return btReplacer.Replace(raw)
 }

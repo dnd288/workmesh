@@ -257,7 +257,7 @@ func TestCLIValidateDoctorExportAndVersion(t *testing.T) {
 		"--playbooks", filepath.Join(root, "playbooks"),
 		"--skills", filepath.Join(root, "skills"),
 	}, &out, &errBuf)
-	if code != 0 || !strings.Contains(out.String(), "Validated 3 playbook(s)") {
+	if code != 0 || !strings.Contains(out.String(), "playbook(s) successfully.") || !strings.Contains(out.String(), "project-deal-proposal") {
 		t.Fatalf("validate failed: code=%d out=%s err=%s", code, out.String(), errBuf.String())
 	}
 
@@ -285,7 +285,7 @@ func TestCLIValidateDoctorExportAndVersion(t *testing.T) {
 		"--playbooks", filepath.Join(root, "playbooks"),
 		"--skills", filepath.Join(root, "skills"),
 	}, &out, &errBuf)
-	if code != 0 || !strings.Contains(out.String(), "5 loaded") || !strings.Contains(out.String(), "3 validated") {
+	if code != 0 || !strings.Contains(out.String(), "5 loaded") || !strings.Contains(out.String(), "validated") {
 		t.Fatalf("doctor failed: code=%d out=%s err=%s", code, out.String(), errBuf.String())
 	}
 

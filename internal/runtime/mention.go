@@ -19,6 +19,21 @@ var ErrNoRolesMentioned = errors.New("no matching @role mentions found in messag
 
 var mentionTokenRe = regexp.MustCompile(`(?:^|[\s(,])@([a-zA-Z0-9_-]+)`)
 
+// HasPMMention reports whether messageText addresses the default @pm / @orchestrator PM agent.
+func HasPMMention(messageText string) bool {
+	matches := mentionTokenRe.FindAllStringSubmatch(messageText, -1)
+	for _, m := range matches {
+		if len(m) < 2 {
+			continue
+		}
+		tok := strings.ToLower(strings.TrimSpace(m[1]))
+		if tok == "pm" || tok == "orchestrator" {
+			return true
+		}
+	}
+	return false
+}
+
 // MentionPlanner executes targeted revision runs for `@role` mentions in HITL rooms.
 type MentionPlanner struct {
 	engine *Engine

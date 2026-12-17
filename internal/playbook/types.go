@@ -1,13 +1,28 @@
 package playbook
 
+import "workmesh/internal/config"
+
+type SharedContextConfig struct {
+	Enabled        *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	MaxBytes       int    `yaml:"max_bytes,omitempty" json:"maxBytes,omitempty"`
+	InitialSeedMD  string `yaml:"initial_seed_md,omitempty" json:"initialSeedMd,omitempty"`
+	InjectRawHints *bool  `yaml:"inject_raw_hints,omitempty" json:"injectRawHints,omitempty"`
+}
+
+func (c *SharedContextConfig) IsEnabled() bool {
+	return c == nil || c.Enabled == nil || *c.Enabled
+}
+
 type Playbook struct {
-	ID              string          `yaml:"id" json:"id"`
-	Name            string          `yaml:"name" json:"name"`
-	WorkspaceMode   string          `yaml:"workspace_mode" json:"workspaceMode"`
-	EvidenceProfile string          `yaml:"evidence_profile,omitempty" json:"evidenceProfile,omitempty"`
-	Batch           *BatchConfig    `yaml:"batch,omitempty" json:"batch,omitempty"`
-	Roles           map[string]Role `yaml:"roles" json:"roles"`
-	Stages          []Stage         `yaml:"stages" json:"stages"`
+	ID              string                    `yaml:"id" json:"id"`
+	Name            string                    `yaml:"name" json:"name"`
+	WorkspaceMode   string                    `yaml:"workspace_mode" json:"workspaceMode"`
+	EvidenceProfile string                    `yaml:"evidence_profile,omitempty" json:"evidenceProfile,omitempty"`
+	Orchestrator    config.OrchestratorConfig `yaml:"orchestrator,omitempty" json:"orchestrator,omitempty"`
+	SharedContext   *SharedContextConfig      `yaml:"shared_context,omitempty" json:"sharedContext,omitempty"`
+	Batch           *BatchConfig              `yaml:"batch,omitempty" json:"batch,omitempty"`
+	Roles           map[string]Role           `yaml:"roles" json:"roles"`
+	Stages          []Stage                   `yaml:"stages" json:"stages"`
 }
 
 type BatchConfig struct {

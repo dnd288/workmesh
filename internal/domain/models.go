@@ -299,19 +299,45 @@ type ModelROIRow struct {
 	AcceptedCriticalPerUSD  float64 `json:"acceptedCriticalPerUsd"`
 }
 
+type SharedContextData struct {
+	GoalConventions  string   `json:"goalConventions"`
+	AgreedDecisions  []string `json:"agreedDecisions"`
+	ProgressTimeline []string `json:"progressTimeline"`
+	KeyFindings      []string `json:"keyFindings"`
+	NextHandoff      string   `json:"nextHandoff"`
+	PlaybookSharedMD string   `json:"playbookSharedMd,omitempty"`
+	NotesFromUsers   []string `json:"notesFromUsers,omitempty"`
+}
+
+type SharedContextSnapshot struct {
+	ID           string            `json:"id"`
+	RoomID       string            `json:"roomId"`
+	RunID        string            `json:"runId,omitempty"`
+	Version      int               `json:"version"`
+	UpdatedBy    string            `json:"updatedBy"`
+	TriggerStage string            `json:"triggerStage,omitempty"`
+	Summary      string            `json:"summary"`
+	Data         SharedContextData `json:"data"`
+	RenderedMD   string            `json:"renderedMd"`
+	NeutralMD    string            `json:"neutralMd"`
+	CreatedAt    string            `json:"createdAt"`
+}
+
 type RoomDetail struct {
-	Room             Room              `json:"room"`
-	ChildRooms       []Room            `json:"childRooms"`
-	Actors           []Actor           `json:"actors"`
-	Evidence         []EvidenceItem    `json:"evidence"`
-	Runs             []Run             `json:"runs"`
-	Executions       []StageExecution  `json:"executions"`
-	Attempts         []ExecutionAttempt `json:"attempts"`
-	DecisionGateLogs []DecisionGateLog `json:"decisionGateLogs"`
-	Messages         []RoomMessage     `json:"messages"`
-	Artifacts        []Artifact        `json:"artifacts"`
-	DebateFindings   []DebateFinding   `json:"debateFindings"`
-	HitlDecisions    []HitlDecision    `json:"hitlDecisions"`
+	Room                 Room                    `json:"room"`
+	ChildRooms           []Room                  `json:"childRooms"`
+	Actors               []Actor                 `json:"actors"`
+	Evidence             []EvidenceItem          `json:"evidence"`
+	Runs                 []Run                   `json:"runs"`
+	Executions           []StageExecution        `json:"executions"`
+	Attempts             []ExecutionAttempt      `json:"attempts"`
+	DecisionGateLogs     []DecisionGateLog       `json:"decisionGateLogs"`
+	Messages             []RoomMessage           `json:"messages"`
+	Artifacts            []Artifact              `json:"artifacts"`
+	DebateFindings       []DebateFinding         `json:"debateFindings"`
+	HitlDecisions        []HitlDecision          `json:"hitlDecisions"`
+	SharedContext        *SharedContextSnapshot  `json:"sharedContext,omitempty"`
+	SharedContextHistory []SharedContextSnapshot `json:"sharedContextHistory"`
 }
 
 type SSEEvent struct {

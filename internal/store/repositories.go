@@ -967,6 +967,13 @@ func (s *Store) GetRoomDetail(ctx context.Context, roomID string) (domain.RoomDe
 	if rd.HitlDecisions, err = s.ListHitlDecisions(ctx, roomID); err != nil {
 		return rd, err
 	}
+	if rd.SharedContextHistory, err = s.ListSharedContextHistory(ctx, roomID, 25); err != nil {
+		return rd, err
+	}
+	if len(rd.SharedContextHistory) > 0 {
+		latest := rd.SharedContextHistory[0]
+		rd.SharedContext = &latest
+	}
 	return rd, nil
 }
 
@@ -1034,6 +1041,109 @@ func (s *Store) QueryModelROI(ctx context.Context, playbookID string) ([]domain.
 			return nil, err
 		}
 		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// --- Shared Contexts (PM Orchestrator) ---
+
+func normalizeSharedContextData(d *domain.SharedContextData) {
+	if d.AgreedDecisions == nil {
+		d.AgreedDecisions = []string{}
+	}
+	if d.ProgressTimeline == nil {
+		d.ProgressTimeline = []string{}
+	}
+	if d.KeyFindings == nil {
+		d.KeyFindings = []string{}
+	}
+	if d.NotesFromUsers == nil {
+		d.NotesFromUsers = []string{}
+	}
+}
+
+func (s *Store) SaveSharedContextNextVersion(ctx context.Context, sc *domain.SharedContextSnapshot) error {
+	if sc.ID == "" {
+		sc.ID = domain.NewID("sctx")
+	}
+	if sc.UpdatedBy == "" {
+		sc.UpdatedBy = "pm"
+	}
+	if sc.CreatedAt == "" {
+		sc.CreatedAt = domain.NowRFC3339()
+	}
+	normalizeSharedContextData(&sc.Data)
+	dataJSON := mustJSON(sc.Data, "{}")
+	var maxVer int
+	_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM room_shared_contexts WHERE room_id = ?`, sc.RoomID).Scan(&maxVer)
+	sc.Version = maxVer + 1
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO room_shared_contexts (
+			id, room_id, run_id, version, updated_by, trigger_stage,
+			summary, data_json, rendered_md, neutral_md, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		sc.ID, sc.RoomID, nullStr(sc.RunID), sc.Version, sc.UpdatedBy, nullStr(sc.TriggerStage),
+		sc.Summary, dataJSON, sc.RenderedMD, sc.NeutralMD, sc.CreatedAt)
+	return err
+}
+
+func scanSharedContextRow(scanner interface {
+	Scan(dest ...any) error
+}) (domain.SharedContextSnapshot, error) {
+	var sc domain.SharedContextSnapshot
+	var runID, stage, dataJSON sql.NullString
+	err := scanner.Scan(&sc.ID, &sc.RoomID, &runID, &sc.Version, &sc.UpdatedBy, &stage,
+		&sc.Summary, &dataJSON, &sc.RenderedMD, &sc.NeutralMD, &sc.CreatedAt)
+	if err != nil {
+		return sc, err
+	}
+	sc.RunID = runID.String
+	sc.TriggerStage = stage.String
+	if dataJSON.String != "" {
+		_ = json.Unmarshal([]byte(dataJSON.String), &sc.Data)
+	}
+	normalizeSharedContextData(&sc.Data)
+	return sc, nil
+}
+
+func (s *Store) GetLatestSharedContext(ctx context.Context, roomID string) (*domain.SharedContextSnapshot, error) {
+	row := s.db.QueryRowContext(ctx, `
+		SELECT id, room_id, run_id, version, updated_by, trigger_stage,
+			summary, data_json, rendered_md, neutral_md, created_at
+		FROM room_shared_contexts WHERE room_id = ? ORDER BY version DESC LIMIT 1`, roomID)
+	sc, err := scanSharedContextRow(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &sc, nil
+}
+
+func (s *Store) ListSharedContextHistory(ctx context.Context, roomID string, limit int) ([]domain.SharedContextSnapshot, error) {
+	q := `
+		SELECT id, room_id, run_id, version, updated_by, trigger_stage,
+			summary, data_json, rendered_md, neutral_md, created_at
+		FROM room_shared_contexts WHERE room_id = ? ORDER BY version DESC`
+	var args []any
+	args = append(args, roomID)
+	if limit > 0 {
+		q += ` LIMIT ?`
+		args = append(args, limit)
+	}
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.SharedContextSnapshot{}
+	for rows.Next() {
+		sc, err := scanSharedContextRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sc)
 	}
 	return out, rows.Err()
 }

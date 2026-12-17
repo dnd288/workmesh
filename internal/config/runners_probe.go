@@ -232,6 +232,7 @@ func SyncRuntimeProfiles(existing RuntimeProfilesConfig, selectedIDs []string, r
 	var report SyncRunnersReport
 	next := RuntimeProfilesConfig{
 		DefaultEvaluator:  strings.TrimSpace(existing.DefaultEvaluator),
+		Orchestrator:      existing.Orchestrator,
 		Evaluators:        make(map[string]EvaluatorConfig, len(existing.Evaluators)),
 		PermissionPresets: make(map[string]PermissionPreset, len(existing.PermissionPresets)),
 		Profiles:          make(map[string]ProfileConfig, len(existing.Profiles)),
@@ -401,6 +402,11 @@ func SyncRuntimeProfiles(existing RuntimeProfilesConfig, selectedIDs []string, r
 				ev.FallbackProfile = evalFallback
 				next.Evaluators[k] = ev
 			}
+		}
+	}
+	if p := strings.TrimSpace(next.Orchestrator.Profile); p != "" {
+		if _, ok := next.Profiles[p]; !ok {
+			next.Orchestrator.Profile = ""
 		}
 	}
 

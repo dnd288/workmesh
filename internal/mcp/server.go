@@ -36,9 +36,10 @@ type ServerOptions struct {
 	ServerURL     string
 	HostSkillDirs []string
 	OnReload      func(ctx context.Context) error
-	OnCreateRoom  func(ctx context.Context, payload map[string]any) (any, error)
-	OnStartRun    func(ctx context.Context, roomID string, stageID, triggerPrompt string) (any, error)
-	ListCLIModels func(ctx context.Context, executor string) any
+	OnCreateRoom          func(ctx context.Context, payload map[string]any) (any, error)
+	OnStartRun            func(ctx context.Context, roomID string, stageID, triggerPrompt string) (any, error)
+	OnUpdateSharedContext func(ctx context.Context, roomID, updatedBy, summary string, data domain.SharedContextData) (domain.SharedContextSnapshot, error)
+	ListCLIModels         func(ctx context.Context, executor string) any
 }
 
 // Server implements a Model Context Protocol (MCP) JSON-RPC 2.0

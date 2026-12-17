@@ -5,7 +5,7 @@
 [![Go Version](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![React UI](https://img.shields.io/badge/Web_UI-React_19_%2B_Tailwind_v4-61DAFB?logo=react&logoColor=black)](./web)
 [![SQLite WAL](https://img.shields.io/badge/Storage-SQLite_WAL_%280_CGO%29-003B57?logo=sqlite&logoColor=white)](./internal/store)
-[![MCP Server](https://img.shields.io/badge/MCP-24_Tools_%28HTTP_%2B_Stdio%29-7C3AED)](./docs/MCP_AND_HARNESSES.md)
+[![MCP Server](https://img.shields.io/badge/MCP-26_Tools_%28HTTP_%2B_Stdio%29-7C3AED)](./docs/MCP_AND_HARNESSES.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
 **Workmesh** is a standalone multi-agent **DAG War-Room Orchestrator** built for vibe-code teams.
@@ -27,6 +27,7 @@ Instead of forcing developers into another heavy browser-based Kanban/YAML edito
   - **System 2 (`parallel` / `sequential` / `review_loop`)**: Isolated worktree execution with cross-model adversarial review (`HALLUCINATION`, `MUST_FIX`, `RISK`, `JUDGMENT_CALL`) tied to strict `[ev:...]` citations.
 - **Host-Aware & Portable** — Probes both binaries and real local credential files before suggesting or assigning any CLI runner. Never routes agents onto unconfigured tools.
 - **Single Self-Contained Binary** — Compiles backend Go API + SSE hub + SQLite WAL (`modernc.org/sqlite`, no CGO) + embedded React 19 UI (`//go:embed all:dist`) into a single `workmesh` binary.
+- **Built-In `@pm` PM Orchestrator & 2-Layer Shared Context** — Every DAG auto-enables a Context Curator `@pm` agent (Auto Fast-Path runner: ready Direct API -> lightest CLI, deterministic fallback so PM never fails a DAG) that maintains a compact `<= 16 KB` `SHARED_CONTEXT.md` across stages, keeps raw stage outputs in `inputs/raw/`, strips author framing into a Neutral View for `review_loop` critics, rolls up batch child rooms, and supports live 2-way `@pm` chat without restarting runs.
 - **No Unapproved Side Effects** — Local git merges, GitHub comments/PR updates, CRM write-backs, and one-way exports stay locked until a human clicks **Approve & Execute Action** (or triggers an authorized HITL gate).
 
 ---
@@ -150,7 +151,7 @@ Workmesh ships with 3 validated reference Playbooks ready out of the box (and `w
 
 - **[Architecture Guide](./docs/ARCHITECTURE.md)** — Binary layout, 3-Tier DAG engine, workspace isolation, persona/memory sync-back, host-aware runner probing, SQLite schema, and Tailscale workers.
 - **[Playbooks & Agent Personas](./docs/PLAYBOOKS.md)** — Chat-first creation vs YAML reference, all 7 stage kinds, `SOUL.md`/`MEMORY.md`, skills injection, and validation rules.
-- **[MCP & Harness Integration](./docs/MCP_AND_HARNESSES.md)** — `workmesh setup` internals, generated MCP configs per CLI, HTTP vs stdio MCP, and full reference for all 24 MCP tools, resources, and prompts.
+- **[MCP & Harness Integration](./docs/MCP_AND_HARNESSES.md)** — `workmesh setup` internals, generated MCP configs per CLI, HTTP vs stdio MCP, and full reference for all 26 MCP tools, resources, and prompts.
 - **[Web UI & HITL Guide](./docs/WEB_UI_AND_HITL.md)** — Display-first War-Room workbench, live DAG timeline, Debate Matrix, diffs, `?room=` deep-linking, and the slim 3-tab Workbench Overview.
 - **[Design History & Decision Log](./docs/DECISIONS.md)** — Chronological architectural decisions & verified engineering milestones.
 - **[TDAH Batch Factory Quickstart](./docs/TDAH_QUICKSTART.md)** — Runbook for `spec-driven-code-factory` + [`scripts/tdah-init.sh`](./scripts/tdah-init.sh).

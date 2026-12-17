@@ -55,6 +55,6 @@ Ask for quick sign-off before mutating files (unless user already told you to de
 Execute deployment **exclusively through Workmesh MCP tools**:
 1. Import chosen host skills via `workmesh_import_host_skill(slug, scope="shared", ...)`.
 2. Create any new custom skills via `workmesh_upsert_skill(...)`.
-3. Deploy validated Playbook YAML + concrete `personas` (`SOUL.md` & starter `MEMORY.md` per role — never empty placeholders!) via `workmesh_upsert_playbook`.
+3. Deploy validated Playbook YAML + concrete `personas` (`SOUL.md` & starter `MEMORY.md` per role — never empty placeholders!) + optional `sharedContextMd` (`agents/<id>/SHARED.md` for global repo conventions/constraints) via `workmesh_upsert_playbook`. Note that Workmesh automatically enables the default **`@pm` PM Orchestrator** (Auto Fast-Path runner, live `SHARED_CONTEXT.md` curation, neutral reviewer view) unless `orchestrator.enabled: false` is explicitly requested.
 4. Confirm `"reloaded": true`.
-5. Show the deployed summary and clickable Web UI link `http://127.0.0.1:3090`, and offer to start a first War-Room via `workmesh_create_room` (handing back `http://127.0.0.1:3090/?room=<roomId>`, matching [workmesh-run](../workmesh-run/SKILL.md)).
+5. Show the deployed summary and clickable Web UI link `http://127.0.0.1:3090`, and offer to start a first War-Room via `workmesh_create_room` (handing back `http://127.0.0.1:3090/?room=<roomId>`, matching [workmesh-run](../workmesh-run/SKILL.md)). During a run, inspect or update PM Shared Context via `workmesh_get_shared_context` / `workmesh_update_shared_context`.

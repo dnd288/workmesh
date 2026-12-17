@@ -58,7 +58,7 @@ workmesh mcp config
 
 ---
 
-## 3. Complete MCP Reference (`24 Tools`, `6 Base Resources`, `2 Prompts`)
+## 3. Complete MCP Reference (`26 Tools`, `6 Base Resources`, `2 Prompts`)
 
 Endpoint: `POST http://127.0.0.1:3090/mcp` (Streamable HTTP) or `workmesh mcp` (Stdio JSON-RPC `2024-11-05`).
 
@@ -76,7 +76,7 @@ Endpoint: `POST http://127.0.0.1:3090/mcp` (Streamable HTTP) or `workmesh mcp` (
 | `workmesh_resolve_finding` | Resolve or dismiss a finding with rationale and `resolvedInVer`. |
 | `workmesh_get_model_roi` | Query `v_model_friction_roi` analytics across rooms or per `playbookId`. |
 
-### Studio, Runner Sync & Orchestration Tools (`15`)
+### Studio, Shared Context & Orchestration Tools (`17`)
 
 | Tool | Description |
 | :--- | :--- |
@@ -88,13 +88,15 @@ Endpoint: `POST http://127.0.0.1:3090/mcp` (Streamable HTTP) or `workmesh mcp` (
 | `workmesh_import_host_skill` | Safely import an existing host `SKILL.md` into Workmesh shared/role scope + optional role attach. |
 | `workmesh_delete_skill` | Remove an unreferenced shared or role-local skill. |
 | `workmesh_list_playbooks` | Summarize all loaded Playbooks, roles, runner/model bindings, and DAG stage pipelines. |
-| `workmesh_get_playbook` | Inspect a Playbook's YAML plus every role's `SOUL.md`, `MEMORY.md`, and local skills. |
-| `workmesh_upsert_playbook` | Validate (`depends_on` acyclic, `max_loops <= 3`, runners/skills) and atomically save Playbook YAML + personas + hot-reload. |
+| `workmesh_get_playbook` | Inspect a Playbook's YAML, `sharedContextMd` (`agents/<id>/SHARED.md`), plus every role's `SOUL.md`, `MEMORY.md`, and local skills. |
+| `workmesh_upsert_playbook` | Validate (`depends_on` acyclic, `max_loops <= 3`, runners/skills) and atomically save Playbook YAML, `orchestrator`/`sharedContext` settings, optional `sharedContextMd`, and personas + hot-reload. |
 | `workmesh_delete_playbook` | Delete a Playbook YAML and its `agents/<playbookId>/` persona directory + reload. |
 | `workmesh_upsert_role` | Update a single role's label, `@mention`, runner `profile`, `model` override, `skills`, `SOUL.md`, or `MEMORY.md` (preserving omitted fields). |
 | `workmesh_delete_role` | Remove an unused role from a Playbook + delete its persona folder. |
 | `workmesh_create_room` | Create a room (`manual`, `local_repo`, `github_issue`, `github_pr`, `crm_deal`, or batch) with optional `autoStart: true`. |
 | `workmesh_start_run` | Trigger a full DAG run or a specific stage on an existing room. |
+| `workmesh_get_shared_context` | Fetch the current curated `@pm` Shared Context snapshot, rendered `SHARED_CONTEXT.md`, neutral reviewer view, and recent snapshot history for a Room. |
+| `workmesh_update_shared_context` | Set or append curated decisions, constraints, findings, user notes, or next handoff into a Room's Shared Context and broadcast live SSE `context.updated`. |
 
 ### Resources & Prompts
 

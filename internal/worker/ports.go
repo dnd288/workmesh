@@ -55,6 +55,7 @@ type wireChainRequest struct {
 	RoleMemory           string                `json:"roleMemory,omitempty"`
 	Skills               []string              `json:"skills,omitempty"`
 	InlineSkills         map[string]string     `json:"inlineSkills,omitempty"`
+	SharedContextMD      string                `json:"sharedContextMd,omitempty"`
 	ProfileID            string                `json:"profileId"`
 	ModelOverride        string                `json:"modelOverride,omitempty"`
 	Prompt               string                `json:"prompt"`
@@ -84,6 +85,7 @@ func toWireChainRequest(req executor.ChainRequest) wireChainRequest {
 		RoleMemory:           req.RoleMemory,
 		Skills:               req.Skills,
 		InlineSkills:         req.InlineSkills,
+		SharedContextMD:      req.SharedContextMD,
 		ProfileID:            req.ProfileID,
 		ModelOverride:        req.ModelOverride,
 		Prompt:               req.Prompt,
@@ -114,6 +116,7 @@ func fromWireChainRequest(w wireChainRequest) executor.ChainRequest {
 		RoleMemory:           w.RoleMemory,
 		Skills:               w.Skills,
 		InlineSkills:         w.InlineSkills,
+		SharedContextMD:      w.SharedContextMD,
 		ProfileID:            w.ProfileID,
 		ModelOverride:        w.ModelOverride,
 		Prompt:               w.Prompt,

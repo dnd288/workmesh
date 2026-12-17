@@ -268,3 +268,46 @@ func TestSyncRuntimeProfilesAcyclicAndPreservesCustomizations(t *testing.T) {
 		t.Fatalf("synced profiles must validate cleanly: %v", err)
 	}
 }
+
+func TestOrchestratorConfigValidationAndSync(t *testing.T) {
+	disabled := false
+	rp := RuntimeProfilesConfig{
+		DefaultEvaluator: "auto",
+		Orchestrator: OrchestratorConfig{
+			Enabled:         &disabled,
+			Profile:         "codex",
+			Model:           "gpt-5-mini",
+			MaxContextBytes: 12000,
+		},
+		Profiles: map[string]ProfileConfig{
+			"agy":   {Executor: "agy"},
+			"codex": {Executor: "codex"},
+		},
+	}
+	if rp.Orchestrator.IsEnabled() {
+		t.Fatalf("expected disabled orchestrator when Enabled=false")
+	}
+	if !(OrchestratorConfig{}).IsEnabled() {
+		t.Fatalf("expected zero-value OrchestratorConfig to default enabled")
+	}
+	if err := ValidateRuntimeProfiles(rp, ""); err != nil {
+		t.Fatalf("expected valid orchestrator profile: %v", err)
+	}
+
+	bad := rp
+	bad.Orchestrator.Profile = "nonexistent"
+	if err := ValidateRuntimeProfiles(bad, ""); err == nil {
+		t.Fatalf("expected error for missing orchestrator profile")
+	}
+
+	synced, _, err := SyncRuntimeProfiles(rp, []string{"agy"}, true)
+	if err != nil {
+		t.Fatalf("SyncRuntimeProfiles failed: %v", err)
+	}
+	if synced.Orchestrator.Profile != "" {
+		t.Fatalf("expected removed orchestrator profile cleared to Auto Fast-Path, got %q", synced.Orchestrator.Profile)
+	}
+	if synced.Orchestrator.MaxContextBytes != 12000 || synced.Orchestrator.IsEnabled() {
+		t.Fatalf("expected orchestrator settings preserved on sync: %+v", synced.Orchestrator)
+	}
+}

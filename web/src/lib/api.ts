@@ -17,6 +17,8 @@ import type {
   RuntimeProfilesResponse,
   SSEEventName,
   SettingsResponse,
+  SharedContextData,
+  SharedContextSnapshot,
   SkillDoc,
   SyncHostRunnersResponse,
   TestConnectionResponse,
@@ -144,12 +146,45 @@ export const api = {
     )}/export?format=${format}`,
 
   postMessage: (roomId: string, text: string) =>
-    requestJson<{ message?: RoomMessage; run?: Run }>(
+    requestJson<{
+      message?: RoomMessage;
+      pmReply?: RoomMessage;
+      sharedContext?: SharedContextSnapshot;
+      run?: Run;
+    }>(
       `/api/rooms/${encodeURIComponent(roomId)}/messages`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text }),
+      }
+    ),
+
+  getSharedContext: (roomId: string) =>
+    requestJson<{
+      sharedContext?: SharedContextSnapshot | null;
+      history: SharedContextSnapshot[];
+    }>(`/api/rooms/${encodeURIComponent(roomId)}/shared-context`),
+
+  updateSharedContext: (
+    roomId: string,
+    payload: {
+      updatedBy?: string;
+      summary?: string;
+      data?: SharedContextData;
+      goalConventions?: string;
+      addDecision?: string;
+      addFinding?: string;
+      addNote?: string;
+      nextHandoff?: string;
+    }
+  ) =>
+    requestJson<{ sharedContext: SharedContextSnapshot }>(
+      `/api/rooms/${encodeURIComponent(roomId)}/shared-context`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
       }
     ),
 
@@ -335,6 +370,7 @@ export const SSE_EVENT_NAMES: SSEEventName[] = [
   "message.created",
   "artifact.created",
   "debate.updated",
+  "context.updated",
   "run.waiting_hitl",
   "run.failed",
   "run.completed",

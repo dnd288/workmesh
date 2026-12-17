@@ -210,6 +210,22 @@ CREATE TABLE IF NOT EXISTS workers (
   last_heartbeat_at  TEXT NOT NULL
 );
 
+-- 13. Room Shared Contexts (PM Orchestrator)
+CREATE TABLE IF NOT EXISTS room_shared_contexts (
+  id                 TEXT PRIMARY KEY,
+  room_id            TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  run_id             TEXT,
+  version            INTEGER NOT NULL,
+  updated_by         TEXT NOT NULL,
+  trigger_stage      TEXT,
+  summary            TEXT NOT NULL DEFAULT '',
+  data_json          TEXT NOT NULL DEFAULT '{}',
+  rendered_md        TEXT NOT NULL DEFAULT '',
+  neutral_md         TEXT NOT NULL DEFAULT '',
+  created_at         TEXT NOT NULL,
+  UNIQUE(room_id, version)
+);
+
 CREATE INDEX IF NOT EXISTS idx_rooms_parent ON rooms(parent_room_id, batch_order);
 CREATE INDEX IF NOT EXISTS idx_evidence_room ON evidence_items(room_id);
 CREATE INDEX IF NOT EXISTS idx_runs_room ON runs(room_id, started_at);
@@ -219,6 +235,7 @@ CREATE INDEX IF NOT EXISTS idx_attempts_token ON execution_attempts(attempt_toke
 CREATE INDEX IF NOT EXISTS idx_messages_room ON room_messages(room_id, id);
 CREATE INDEX IF NOT EXISTS idx_artifacts_room_key ON artifacts(room_id, artifact_key, version);
 CREATE INDEX IF NOT EXISTS idx_findings_room ON debate_findings(room_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_shared_context_room ON room_shared_contexts(room_id, version DESC);
 
 DROP VIEW IF EXISTS v_model_friction_roi;
 CREATE VIEW v_model_friction_roi AS

@@ -266,6 +266,13 @@ func (wm *WorkspaceManager) populateWorkmeshDir(ws *PreparedWorkspace, opts Work
 		}
 		ws.MemoryFile = memPath
 	}
+	if strings.TrimSpace(opts.SharedContextMD) != "" {
+		scPath := filepath.Join(ws.WorkmeshDir, "SHARED_CONTEXT.md")
+		if err := os.WriteFile(scPath, []byte(opts.SharedContextMD), 0o644); err != nil {
+			return fmt.Errorf("write .workmesh/SHARED_CONTEXT.md: %w", err)
+		}
+		ws.SharedContextFile = scPath
+	}
 
 	skillOrder := collectWorkspaceSkills(opts.Skills, opts.RoleLocalSkillsDir, opts.InlineSkills)
 	var excludePatterns []string
@@ -332,27 +339,28 @@ func (wm *WorkspaceManager) populateWorkmeshDir(ws *PreparedWorkspace, opts Work
 		}
 	}
 
-	if ws.Mode == domain.WorkspaceScratchRO && (ws.SoulFile != "" || ws.MemoryFile != "" || len(ws.LoadedSkills) > 0) {
+	if ws.Mode == domain.WorkspaceScratchRO && (ws.SoulFile != "" || ws.MemoryFile != "" || ws.SharedContextFile != "" || len(ws.LoadedSkills) > 0) {
 		if err := writeScratchPersonaFiles(ws, opts); err != nil {
 			return err
 		}
 	}
 
 	ctxPayload := AttemptContextFile{
-		RoomID:       opts.Room.ID,
-		RunID:        opts.RunID,
-		StageExecID:  opts.StageExecID,
-		StageID:      opts.StageID,
-		RoleID:       opts.RoleID,
-		AttemptID:    opts.AttemptID,
-		ServerURL:    opts.ServerURL,
-		AttemptToken: opts.AttemptToken,
-		WorkDir:      ws.WorkDir,
-		EvidenceDir:  ws.EvidenceDir,
-		InputsDir:    ws.InputsDir,
-		SoulFile:     ws.SoulFile,
-		MemoryFile:   ws.MemoryFile,
-		ValidEvKeys:  ws.ValidEvKeys,
+		RoomID:            opts.Room.ID,
+		RunID:             opts.RunID,
+		StageExecID:       opts.StageExecID,
+		StageID:           opts.StageID,
+		RoleID:            opts.RoleID,
+		AttemptID:         opts.AttemptID,
+		ServerURL:         opts.ServerURL,
+		AttemptToken:      opts.AttemptToken,
+		WorkDir:           ws.WorkDir,
+		EvidenceDir:       ws.EvidenceDir,
+		InputsDir:         ws.InputsDir,
+		SoulFile:          ws.SoulFile,
+		MemoryFile:        ws.MemoryFile,
+		SharedContextFile: ws.SharedContextFile,
+		ValidEvKeys:       ws.ValidEvKeys,
 		LoadedSkills: ws.LoadedSkills,
 		BranchName:   ws.BranchName,
 		BaseBranch:   ws.BaseBranch,
@@ -835,12 +843,20 @@ func writeScratchPersonaFiles(ws *PreparedWorkspace, opts WorkspacePrepOpts) err
 			return fmt.Errorf("write workspace MEMORY.md: %w", err)
 		}
 	}
+	if ws.SharedContextFile != "" {
+		if err := os.WriteFile(filepath.Join(ws.WorkDir, "SHARED_CONTEXT.md"), []byte(opts.SharedContextMD), 0o644); err != nil {
+			return fmt.Errorf("write workspace SHARED_CONTEXT.md: %w", err)
+		}
+	}
 	var sb strings.Builder
 	label := strings.TrimSpace(opts.RoleLabel)
 	if label == "" {
 		label = opts.RoleID
 	}
 	fmt.Fprintf(&sb, "# Role Agent Workspace: %s (`%s`)\n\n", label, opts.RoleID)
+	if ws.SharedContextFile != "" {
+		sb.WriteString("- Read `SHARED_CONTEXT.md` (`.workmesh/SHARED_CONTEXT.md`) for curated DAG goals, agreed decisions, findings, and handoffs before inspecting `inputs/raw/`.\n")
+	}
 	if ws.SoulFile != "" {
 		sb.WriteString("- Read `SOUL.md` (`.workmesh/SOUL.md`) for role identity and guardrails.\n")
 	}

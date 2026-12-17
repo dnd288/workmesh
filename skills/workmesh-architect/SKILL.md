@@ -21,9 +21,10 @@ Because the Workmesh Web UI (`:3090`) focuses on displaying War-Rooms, diffs, an
    - Write new custom procedural skills via `workmesh_upsert_skill(slug, content, ...)`.
 
 3. **Create or Tune Playbooks & Agents:**
-   - Use `workmesh_upsert_playbook` (YAML or structured JSON + concrete `personas` `SOUL.md`/`MEMORY.md` per role). Remember `max_loops` MUST be `1..3` and `depends_on` must be acyclic.
+   - Use `workmesh_upsert_playbook` (YAML or structured JSON + concrete `personas` `SOUL.md`/`MEMORY.md` per role + optional `sharedContextMd` for `agents/<id>/SHARED.md`). Remember `max_loops` MUST be `1..3` and `depends_on` must be acyclic. Default `@pm` PM Orchestrator & 2-layer Shared Context are ON by default (override via `orchestrator:` if desired).
    - Use `workmesh_upsert_role` for targeted tweaks (runner, per-agent `model` override, `skills`, `soulMd`, `memoryMd`). Omitted fields preserve existing persona files.
 
-4. **Launch & Share Display Link:**
+4. **Launch, Steer `@pm` & Share Display Link:**
    - Start a War-Room immediately with `workmesh_create_room(playbookId=..., autoStart=true)`.
-   - Reply with the direct War-Room URL `http://127.0.0.1:3090/?room=<roomId>` so the user can monitor DAG progress, debates, diffs, and click HITL Approve in the browser.
+   - Inspect or inject decisions/constraints into live `@pm` Shared Context via `workmesh_get_shared_context` / `workmesh_update_shared_context`, or message `@pm` via `workmesh_post_message(roomId, "@pm ...")` without restarting the DAG.
+   - Reply with the direct War-Room URL `http://127.0.0.1:3090/?room=<roomId>` so the user can monitor DAG progress, `@pm` Shared Context drawer, debates, diffs, and click HITL Approve in the browser.

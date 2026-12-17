@@ -40,6 +40,7 @@ type ChainRequest struct {
 	Skills               []string
 	RoleLocalSkillsDir   string
 	InlineSkills         map[string]string
+	SharedContextMD      string
 	ProfileID            string
 	ModelOverride        string
 	Prompt               string
@@ -211,6 +212,7 @@ func (fc *FallbackChain) Execute(ctx context.Context, req ChainRequest) (ChainRe
 				Skills:               mergedSkills,
 				RoleLocalSkillsDir:   req.RoleLocalSkillsDir,
 				InlineSkills:         req.InlineSkills,
+				SharedContextMD:      req.SharedContextMD,
 				OutputSchema:         req.OutputSchema,
 				ExtraContext:         req.ExtraContext,
 			})

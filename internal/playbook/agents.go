@@ -72,6 +72,42 @@ func RoleDir(agentsDir, playbookID, roleID string) (string, error) {
 	return filepath.Join(agentsDir, playbookID, roleID), nil
 }
 
+// PlaybookSharedContextPath returns <agentsDir>/<playbookID>/SHARED.md after validating path safety.
+func PlaybookSharedContextPath(agentsDir, playbookID string) (string, error) {
+	if strings.TrimSpace(agentsDir) == "" {
+		return "", fmt.Errorf("agents directory is not configured")
+	}
+	if err := ValidateSlug(playbookID); err != nil {
+		return "", fmt.Errorf("invalid playbook id: %w", err)
+	}
+	return filepath.Join(agentsDir, playbookID, "SHARED.md"), nil
+}
+
+// LoadPlaybookSharedContext reads <agentsDir>/<playbookID>/SHARED.md cleanly, returning "" if missing.
+func LoadPlaybookSharedContext(agentsDir, playbookID string) string {
+	path, err := PlaybookSharedContextPath(agentsDir, playbookID)
+	if err != nil {
+		return ""
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+// SavePlaybookSharedContext atomically writes <agentsDir>/<playbookID>/SHARED.md (capped at 64 KB).
+func SavePlaybookSharedContext(agentsDir, playbookID, sharedMD string) error {
+	path, err := PlaybookSharedContextPath(agentsDir, playbookID)
+	if err != nil {
+		return err
+	}
+	if len(sharedMD) > maxRoleMemoryBytes {
+		sharedMD = sharedMD[:maxRoleMemoryBytes]
+	}
+	return atomicWriteFile(path, []byte(sharedMD), 0o644)
+}
+
 // LoadRolePersona loads SOUL.md, MEMORY.md, and role-local skills for a role.
 // Missing files cleanly return empty strings without failing.
 func LoadRolePersona(agentsDir, playbookID, roleID string, role Role) RolePersona {

@@ -38,6 +38,7 @@ import type {
   RoomDetail,
   RuntimeProfilesResponse,
   SettingsResponse,
+  SharedContextSnapshot,
   StageExecution,
   StreamingDeltaEntry,
   Worker,
@@ -238,6 +239,22 @@ export function App() {
               return next;
             });
           }
+        }
+
+        if (eventName === "context.updated") {
+          const snap = data as unknown as SharedContextSnapshot;
+          if (snap && snap.id) {
+            setRoomDetail((prev) => {
+              if (!prev || prev.room.id !== activeId) return prev;
+              const prevHist = prev.sharedContextHistory ?? [];
+              const nextHist = [
+                snap,
+                ...prevHist.filter((h) => h.id !== snap.id && h.version !== snap.version),
+              ];
+              return { ...prev, sharedContext: snap, sharedContextHistory: nextHist };
+            });
+          }
+          return;
         }
 
         if (
@@ -1096,6 +1113,9 @@ export function App() {
                     roomId={roomDetail.room.id}
                     evidence={roomDetail.evidence}
                     decisionGateLogs={roomDetail.decisionGateLogs}
+                    sharedContext={roomDetail.sharedContext ?? null}
+                    sharedContextHistory={roomDetail.sharedContextHistory ?? []}
+                    onAskPM={() => setComposerPrefill({ text: "@pm ", nonce: Date.now() })}
                     highlightedEvKey={highlightedEvKey}
                     selectedStageExecId={selectedStageExecId}
                     onClearHighlight={() => setHighlightedEvKey(null)}

@@ -50,9 +50,22 @@ type Config struct {
 
 type RuntimeProfilesConfig struct {
 	DefaultEvaluator  string                      `yaml:"default_evaluator,omitempty" json:"defaultEvaluator,omitempty"`
+	Orchestrator      OrchestratorConfig          `yaml:"orchestrator,omitempty" json:"orchestrator,omitempty"`
 	Evaluators        map[string]EvaluatorConfig  `yaml:"evaluators" json:"evaluators"`
 	PermissionPresets map[string]PermissionPreset `yaml:"permission_presets" json:"permissionPresets"`
 	Profiles          map[string]ProfileConfig    `yaml:"profiles" json:"profiles"`
+}
+
+type OrchestratorConfig struct {
+	Enabled         *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Profile         string `yaml:"profile,omitempty" json:"profile,omitempty"`
+	Model           string `yaml:"model,omitempty" json:"model,omitempty"`
+	MaxContextBytes int    `yaml:"max_context_bytes,omitempty" json:"maxContextBytes,omitempty"`
+	TimeoutMs       int    `yaml:"timeout_ms,omitempty" json:"timeoutMs,omitempty"`
+}
+
+func (c OrchestratorConfig) IsEnabled() bool {
+	return c.Enabled == nil || *c.Enabled
 }
 
 type EvaluatorConfig struct {
@@ -258,6 +271,11 @@ func ValidateRuntimeProfiles(rp RuntimeProfilesConfig, skillsDir string) error {
 	if defaultEval != "" && !strings.EqualFold(defaultEval, "auto") {
 		if _, ok := rp.Evaluators[defaultEval]; !ok {
 			return fmt.Errorf("default_evaluator references missing evaluator %q", defaultEval)
+		}
+	}
+	if p := strings.TrimSpace(rp.Orchestrator.Profile); p != "" {
+		if _, ok := rp.Profiles[p]; !ok {
+			return fmt.Errorf("orchestrator references missing profile %q", p)
 		}
 	}
 	for name, ev := range rp.Evaluators {

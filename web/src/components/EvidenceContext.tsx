@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Bot,
   Check,
   ChevronDown,
   ChevronRight,
@@ -9,6 +10,7 @@ import {
   FileText,
   Gauge,
   Loader2,
+  MessageSquare,
   Plus,
   Search,
   Upload,
@@ -24,12 +26,15 @@ import {
   formatUsd,
   matchesEvKey,
 } from "../lib/format";
-import type { DecisionGateLog, EvidenceItem } from "../types";
+import type { DecisionGateLog, EvidenceItem, SharedContextSnapshot } from "../types";
 
 interface EvidenceContextProps {
   roomId: string;
   evidence: EvidenceItem[];
   decisionGateLogs: DecisionGateLog[];
+  sharedContext?: SharedContextSnapshot | null;
+  sharedContextHistory?: SharedContextSnapshot[];
+  onAskPM?: () => void;
   highlightedEvKey: string | null;
   selectedStageExecId: string | null;
   onClearHighlight: () => void;
@@ -239,6 +244,9 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
   roomId,
   evidence,
   decisionGateLogs,
+  sharedContext,
+  sharedContextHistory = [],
+  onAskPM,
   highlightedEvKey,
   selectedStageExecId,
   onClearHighlight,
@@ -344,6 +352,167 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
 
   return (
     <div className="flex h-full flex-col overflow-y-auto">
+      {/* Section 0: PM Shared Context (@pm) */}
+      <div className="border-b border-zinc-800 bg-teal-950/10 p-3 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <Bot className="h-3.5 w-3.5 text-teal-400" />
+            <h3 className="text-xs font-bold uppercase tracking-wider text-teal-200">
+              PM Shared Context (@pm)
+            </h3>
+            {sharedContext && (
+              <span className="rounded border border-teal-500/40 bg-teal-500/15 px-1.5 py-0.5 font-mono text-[10px] text-teal-200">
+                v{sharedContext.version}
+              </span>
+            )}
+            {sharedContext?.updatedBy && (
+              <span className="rounded bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                {sharedContext.updatedBy}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {sharedContext?.renderedMd && (
+              <button
+                type="button"
+                onClick={() => {
+                  void copyToClipboard(sharedContext.renderedMd);
+                  setCopiedId("shared_context_md");
+                  window.setTimeout(() => setCopiedId(null), 1500);
+                }}
+                className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10.5px] text-zinc-300 hover:border-teal-500/50 hover:text-white"
+                title="Copy full SHARED_CONTEXT.md"
+              >
+                {copiedId === "shared_context_md" ? (
+                  <Check className="h-3 w-3 text-emerald-400" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+                <span>Copy MD</span>
+              </button>
+            )}
+            {onAskPM && (
+              <button
+                type="button"
+                onClick={onAskPM}
+                className="inline-flex items-center gap-1 rounded border border-teal-500/40 bg-teal-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-teal-200 hover:bg-teal-500/25"
+              >
+                <MessageSquare className="h-3 w-3" />
+                <span>Ask / Update @pm</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {sharedContext ? (
+          <div className="space-y-2 rounded-md border border-teal-500/25 bg-zinc-950/70 p-2.5 text-[11px] text-zinc-300">
+            <div>
+              <div className="font-mono text-[10px] uppercase tracking-wider text-teal-400">
+                Goal &amp; Conventions
+              </div>
+              <p className="mt-0.5 whitespace-pre-wrap text-zinc-200">
+                {sharedContext.data.goalConventions || "(none)"}
+              </p>
+              {sharedContext.data.playbookSharedMd && (
+                <p className="mt-1 whitespace-pre-wrap border-l-2 border-teal-500/40 pl-2 text-[10.5px] text-zinc-400">
+                  {sharedContext.data.playbookSharedMd}
+                </p>
+              )}
+            </div>
+
+            {(sharedContext.data.agreedDecisions.length > 0 ||
+              (sharedContext.data.notesFromUsers?.length ?? 0) > 0) && (
+              <div>
+                <div className="font-mono text-[10px] uppercase tracking-wider text-teal-400">
+                  Agreed Decisions &amp; Constraints
+                </div>
+                <ul className="mt-0.5 list-disc space-y-0.5 pl-4 text-zinc-200">
+                  {sharedContext.data.agreedDecisions.map((d, i) => (
+                    <li key={`dec-${i}`}>{d}</li>
+                  ))}
+                  {sharedContext.data.notesFromUsers?.map((n, i) => (
+                    <li key={`note-${i}`} className="text-teal-200">
+                      [User] {n}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {sharedContext.data.progressTimeline.length > 0 && (
+              <div>
+                <div className="font-mono text-[10px] uppercase tracking-wider text-teal-400">
+                  Progress Timeline
+                </div>
+                <ul className="mt-0.5 list-disc space-y-0.5 pl-4 text-zinc-300">
+                  {sharedContext.data.progressTimeline.slice(-5).map((item, i) => (
+                    <li key={`tl-${i}`}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {sharedContext.data.keyFindings.length > 0 && (
+              <div>
+                <div className="font-mono text-[10px] uppercase tracking-wider text-amber-300">
+                  Key Findings &amp; Open Risks
+                </div>
+                <ul className="mt-0.5 list-disc space-y-0.5 pl-4 text-amber-100/90">
+                  {sharedContext.data.keyFindings.map((f, i) => (
+                    <li key={`kf-${i}`}>{f}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {sharedContext.data.nextHandoff && (
+              <div className="rounded border border-zinc-800 bg-zinc-900/70 px-2 py-1.5">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-teal-400">
+                  Next Handoff:{" "}
+                </span>
+                <span className="text-zinc-200">{sharedContext.data.nextHandoff}</span>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-500">
+              <span>
+                Raw stage logs stay under <code className="font-mono text-zinc-400">inputs/raw/</code>
+              </span>
+              {sharedContext.triggerStage && (
+                <span className="font-mono">stage: {sharedContext.triggerStage}</span>
+              )}
+            </div>
+
+            {sharedContextHistory.length > 1 && (
+              <details className="pt-1 text-[10.5px] text-zinc-400">
+                <summary className="cursor-pointer font-mono text-[10px] text-teal-300 hover:underline">
+                  Version history ({sharedContextHistory.length} snapshots)
+                </summary>
+                <div className="mt-1.5 max-h-32 space-y-1 overflow-y-auto border-t border-zinc-800 pt-1.5">
+                  {sharedContextHistory.map((h) => (
+                    <div
+                      key={h.id}
+                      className="flex items-center justify-between gap-2 rounded bg-zinc-900/60 px-2 py-1 font-mono text-[10px]"
+                    >
+                      <span className="truncate text-zinc-300">
+                        v{h.version} · {h.triggerStage || "update"} ({h.updatedBy})
+                      </span>
+                      <span className="shrink-0 text-zinc-500">{formatTimeShort(h.createdAt)}</span>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            )}
+          </div>
+        ) : (
+          <div className="rounded border border-dashed border-zinc-800 bg-zinc-950/40 px-2.5 py-2 text-[11px] text-zinc-400">
+            No curated Shared Context snapshot yet — <code className="font-mono text-teal-300">@pm</code>{" "}
+            will seed <code className="font-mono">SHARED_CONTEXT.md</code> when the DAG starts or when you ask <code className="font-mono">@pm</code> directly.
+          </div>
+        )}
+      </div>
+
       {/* Section 1: Evidence Pack */}
       <div className="border-b border-zinc-800 p-3 space-y-2.5">
         <div className="flex items-center justify-between gap-2">

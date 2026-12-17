@@ -39,10 +39,11 @@ Opening this URL jumps directly into that room's live DAG, SSE stream, and HITL 
 - Click any stage node to filter **Attempts & ROI** and **Evidence & Gate** down to that exact execution.
 - Use **Finish Early** (graceful completion signal), **Resume** (after interruption/restart), or **Cancel**.
 
-### `Debate Matrix` & Targeted `@mention` Revision
-- Every critique (`HALLUCINATION`, `MUST_FIX`, `RISK`, `JUDGMENT_CALL`, `NOTE`) shows the raising role/model, target role/model, severity, and clickable `[ev:...]` citations that jump straight to raw source evidence.
+### `Debate Matrix`, `@pm` PM Orchestrator & Targeted `@mention` Revision
+- **`@pm` Shared Context (`Evidence & Gate` Drawer + Live Feed Cards)**: Watch `@pm` post concise 3–5 line stage updates & pre-HITL decision briefs in the stream, inspect curated Goal/Decisions/Timeline/Risks/Handoff snapshots with **Copy MD** and expandable version history in the right drawer, or ask `@pm` status / inject constraints (`@pm Prioritize Postgres...`) without triggering a DAG restart.
+- Every critique (`HALLUCINATION`, `MUST_FIX`, `RISK`, `JUDGMENT_CALL`, `NOTE`) shows the raising role/model, target role/model, severity, and clickable `[ev:...]` citations that jump straight to raw source evidence (`inputs/raw/` & `evidence/`).
 - For `JUDGMENT_CALL` items, pick **Option A** or **Option B**.
-- For open issues, mark **Accept** or **Dismiss**.
+- For open issues, mark **Accept** or **Dismiss**. Verdicts automatically sync back into Shared Context so downstream roles know what was resolved.
 - Need focused edits? Tag one or more roles in the composer (e.g. `@sa @presales tighten timeline assumptions`) or click **Run Targeted Revision** — Workmesh's `MentionPlanner` runs **only** the tagged roles instead of restarting the full DAG.
 
 ### `Artifact & Diff` + Export

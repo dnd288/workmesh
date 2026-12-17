@@ -492,6 +492,7 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	if pb, ok := s.getPlaybook(room.PlaybookID); ok {
 		mentionedRoles = runtime.ParseMentions(pb, text)
 	}
+	pmMentioned := runtime.HasPMMention(text)
 
 	msg := domain.RoomMessage{
 		RoomID:      roomID,
@@ -511,6 +512,18 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	s.hub.Publish(domain.SSEEvent{Type: "message.created", RoomID: roomID, Payload: msg})
 
 	resp := map[string]any{"message": msg}
+	if pmMentioned && s.engine != nil {
+		scSnap, pmMsg, pmErr := s.engine.HandlePMChat(r.Context(), roomID, text, "human_chat")
+		if scSnap != nil {
+			resp["sharedContext"] = scSnap
+		}
+		if pmMsg != nil {
+			resp["pmReply"] = pmMsg
+		}
+		if pmErr != nil {
+			resp["pmError"] = pmErr.Error()
+		}
+	}
 	if len(mentionedRoles) > 0 && s.mentionPlanner != nil {
 		run, rerr := s.mentionPlanner.RunMentionRevision(r.Context(), roomID, text)
 		if rerr != nil && !errors.Is(rerr, runtime.ErrNoRolesMentioned) {
@@ -525,6 +538,120 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusCreated, resp)
+}
+
+func (s *Server) handleGetSharedContext(w http.ResponseWriter, r *http.Request) {
+	roomID := r.PathValue("id")
+	if _, err := s.store.GetRoom(r.Context(), roomID); err != nil {
+		writeStoreErr(w, err, "room")
+		return
+	}
+	latest, err := s.store.GetLatestSharedContext(r.Context(), roomID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	history, err := s.store.ListSharedContextHistory(r.Context(), roomID, 25)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sharedContext": latest,
+		"history":       history,
+	})
+}
+
+func (s *Server) handleUpdateSharedContext(w http.ResponseWriter, r *http.Request) {
+	roomID := r.PathValue("id")
+	room, err := s.store.GetRoom(r.Context(), roomID)
+	if err != nil {
+		writeStoreErr(w, err, "room")
+		return
+	}
+	var req struct {
+		UpdatedBy       string                    `json:"updatedBy"`
+		Summary         string                    `json:"summary"`
+		Data            *domain.SharedContextData `json:"data"`
+		GoalConventions *string                   `json:"goalConventions"`
+		AgreedDecisions []string                  `json:"agreedDecisions"`
+		AddDecision     string                    `json:"addDecision"`
+		KeyFindings     []string                  `json:"keyFindings"`
+		AddFinding      string                    `json:"addFinding"`
+		NotesFromUsers  []string                  `json:"notesFromUsers"`
+		AddNote         string                    `json:"addNote"`
+		NextHandoff     *string                   `json:"nextHandoff"`
+	}
+	if err := decodeJSONBody(r, &req, false); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var data domain.SharedContextData
+	if req.Data != nil {
+		data = *req.Data
+	} else if latest, err := s.store.GetLatestSharedContext(r.Context(), roomID); err == nil && latest != nil {
+		data = latest.Data
+	} else {
+		data.GoalConventions = room.Title
+	}
+	if req.GoalConventions != nil {
+		data.GoalConventions = strings.TrimSpace(*req.GoalConventions)
+	}
+	if req.AgreedDecisions != nil {
+		data.AgreedDecisions = req.AgreedDecisions
+	}
+	if strings.TrimSpace(req.AddDecision) != "" {
+		data.AgreedDecisions = append(data.AgreedDecisions, strings.TrimSpace(req.AddDecision))
+	}
+	if req.KeyFindings != nil {
+		data.KeyFindings = req.KeyFindings
+	}
+	if strings.TrimSpace(req.AddFinding) != "" {
+		data.KeyFindings = append(data.KeyFindings, strings.TrimSpace(req.AddFinding))
+	}
+	if req.NotesFromUsers != nil {
+		data.NotesFromUsers = req.NotesFromUsers
+	}
+	if strings.TrimSpace(req.AddNote) != "" {
+		data.NotesFromUsers = append(data.NotesFromUsers, strings.TrimSpace(req.AddNote))
+	}
+	if req.NextHandoff != nil {
+		data.NextHandoff = strings.TrimSpace(*req.NextHandoff)
+	}
+
+	updatedBy := strings.TrimSpace(req.UpdatedBy)
+	if updatedBy == "" {
+		updatedBy = "user"
+	}
+	summary := strings.TrimSpace(req.Summary)
+	if summary == "" {
+		summary = "Shared Context updated manually"
+	}
+
+	var snap domain.SharedContextSnapshot
+	if s.engine != nil {
+		snap, err = s.engine.UpdateSharedContext(r.Context(), roomID, updatedBy, summary, data)
+	} else {
+		snap = domain.SharedContextSnapshot{
+			RoomID:       roomID,
+			UpdatedBy:    updatedBy,
+			TriggerStage: "manual_update",
+			Summary:      summary,
+			Data:         data,
+			RenderedMD:   runtime.RenderSharedContextMD(data, 16*1024),
+			NeutralMD:    runtime.RenderNeutralReviewerContextMD(data, 16*1024),
+		}
+		err = s.store.SaveSharedContextNextVersion(r.Context(), &snap)
+		if err == nil {
+			s.hub.Publish(domain.SSEEvent{Type: "context.updated", RoomID: roomID, Payload: snap})
+		}
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sharedContext": snap})
 }
 
 func (s *Server) handlePostDecision(w http.ResponseWriter, r *http.Request) {
@@ -613,6 +740,7 @@ func (s *Server) handlePostDecision(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		s.syncSharedContextOnDecision(r.Context(), roomID, findingID, verdict, chosenOpt, strings.TrimSpace(body.Note))
 	}
 
 	s.hub.Publish(domain.SSEEvent{
@@ -634,6 +762,80 @@ func (s *Server) handlePostDecision(w http.ResponseWriter, r *http.Request) {
 		"decision": dec,
 		"findings": findings,
 	})
+}
+
+func (s *Server) syncSharedContextOnDecision(ctx context.Context, roomID, findingID, verdict, chosenOpt, note string) {
+	if s.store == nil {
+		return
+	}
+	latest, err := s.store.GetLatestSharedContext(ctx, roomID)
+	if err != nil || latest == nil {
+		return
+	}
+	allFindings, err := s.store.ListFindings(ctx, roomID)
+	if err != nil {
+		return
+	}
+
+	var resolvedTitle string
+	var openLines []string
+	for _, f := range allFindings {
+		if f.ID == findingID {
+			resolvedTitle = f.Title
+		}
+		if (f.Status == domain.FindingOpen || f.Status == domain.FindingNeedsHITL) && strings.TrimSpace(f.HumanVerdict) == "" {
+			if len(openLines) < 5 {
+				openLines = append(openLines, fmt.Sprintf("[%s] %s", f.Severity, f.Title))
+			}
+		}
+	}
+
+	data := latest.Data
+	var kept []string
+	for _, existing := range data.KeyFindings {
+		if runtime.HasFindingSeverityPrefix(existing) {
+			continue
+		}
+		kept = append(kept, existing)
+	}
+	data.KeyFindings = append(kept, openLines...)
+
+	label := firstNonEmpty(chosenOpt, verdict, "RESOLVED")
+	if chosenOpt != "" {
+		label = "Option " + chosenOpt
+	}
+	decLine := fmt.Sprintf("[HITL] %s: %s", firstNonEmpty(resolvedTitle, findingID), label)
+	if note != "" {
+		decLine += " (" + note + ")"
+	}
+	seen := false
+	for _, existing := range data.AgreedDecisions {
+		if strings.TrimSpace(existing) == decLine {
+			seen = true
+			break
+		}
+	}
+	if !seen {
+		data.AgreedDecisions = append(data.AgreedDecisions, decLine)
+	}
+
+	summary := "Synced HITL decision into Shared Context"
+	if s.engine != nil {
+		_, _ = s.engine.UpdateSharedContext(ctx, roomID, "pm:hitl-decision", summary, data)
+		return
+	}
+	snap := domain.SharedContextSnapshot{
+		RoomID:       roomID,
+		UpdatedBy:    "pm:hitl-decision",
+		TriggerStage: "hitl_decision",
+		Summary:      summary,
+		Data:         data,
+		RenderedMD:   runtime.RenderSharedContextMD(data, 16*1024),
+		NeutralMD:    runtime.RenderNeutralReviewerContextMD(data, 16*1024),
+	}
+	if err := s.store.SaveSharedContextNextVersion(ctx, &snap); err == nil {
+		s.hub.Publish(domain.SSEEvent{Type: "context.updated", RoomID: roomID, Payload: snap})
+	}
 }
 
 func (s *Server) handleApproveRoom(w http.ResponseWriter, r *http.Request) {

@@ -167,6 +167,11 @@ func Validate(pb Playbook, rp config.RuntimeProfilesConfig) error {
 	if len(pb.Roles) == 0 {
 		return fmt.Errorf("playbook %q: roles cannot be empty", pb.ID)
 	}
+	if p := strings.TrimSpace(pb.Orchestrator.Profile); p != "" {
+		if _, ok := rp.Profiles[p]; !ok {
+			return fmt.Errorf("playbook %q: orchestrator references unknown profile %q", pb.ID, p)
+		}
+	}
 	for roleID, r := range pb.Roles {
 		if r.Profile == "" {
 			return fmt.Errorf("role %q missing profile", roleID)

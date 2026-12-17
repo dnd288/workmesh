@@ -54,7 +54,7 @@ function actorAvatarStyle(kind?: string, slug?: string): {
   ring: string;
   bg: string;
   text: string;
-  icon: "human" | "system" | "agent";
+  icon: "human" | "system" | "agent" | "pm";
 } {
   if (kind === "human" || slug === "you") {
     return {
@@ -62,6 +62,14 @@ function actorAvatarStyle(kind?: string, slug?: string): {
       bg: "bg-emerald-500/15",
       text: "text-emerald-300",
       icon: "human",
+    };
+  }
+  if (slug === "pm") {
+    return {
+      ring: "border-teal-500/50",
+      bg: "bg-teal-500/15",
+      text: "text-teal-300",
+      icon: "pm",
     };
   }
   if (
@@ -130,7 +138,16 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
 
   const mentionOptions = useMemo<MentionOption[]>(() => {
     const seen = new Set<string>();
-    const opts: MentionOption[] = [];
+    const opts: MentionOption[] = [
+      {
+        slug: "pm",
+        mention: "@pm",
+        label: "PM Orchestrator (ask status or add constraint — no DAG restart)",
+        profile: "pm",
+        kind: "agent",
+      },
+    ];
+    seen.add("pm");
 
     if (playbook?.roles) {
       for (const [roleKey, role] of Object.entries(playbook.roles)) {
@@ -384,11 +401,16 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
             const style = actorAvatarStyle(kind, slug);
             const stageExec = m.stageExecId ? execById.get(m.stageExecId) : undefined;
             const missingCites = stageExec?.missingCites ?? [];
+            const isPM = slug === "pm" || (m.authorBadge?.toLowerCase().startsWith("pm ") ?? false);
 
             return (
               <article
                 key={m.id}
-                className="rounded-md border border-zinc-800/80 bg-zinc-900/50 p-3 transition-colors hover:border-zinc-700/80"
+                className={`rounded-md border p-3 transition-colors ${
+                  isPM
+                    ? "border-teal-500/40 bg-teal-950/20 hover:border-teal-400/60"
+                    : "border-zinc-800/80 bg-zinc-900/50 hover:border-zinc-700/80"
+                }`}
               >
                 <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -402,7 +424,9 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
                         ) : (
                           <Cpu className="h-3.5 w-3.5" />
                         ))}
-                      {style.icon === "agent" && <Bot className="h-3.5 w-3.5" />}
+                      {(style.icon === "agent" || style.icon === "pm") && (
+                        <Bot className="h-3.5 w-3.5" />
+                      )}
                     </span>
 
                     <span className={`font-mono text-xs font-bold ${style.text}`}>
@@ -415,7 +439,9 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
                         className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
                           m.authorBadge.toLowerCase().includes("fallback")
                             ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
-                            : "border-zinc-700 bg-zinc-950 text-zinc-300"
+                            : isPM
+                              ? "border-teal-500/40 bg-teal-500/15 text-teal-200"
+                              : "border-zinc-700 bg-zinc-950 text-zinc-300"
                         }`}
                       >
                         {m.authorBadge}
@@ -621,7 +647,7 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
                 void handleSubmitMessage();
               }
             }}
-            placeholder="Type @role to trigger a targeted revision (Ctrl/Cmd+Enter to send)..."
+            placeholder="Type @pm (status/constraints, no restart) or @role (revision) (Ctrl/Cmd+Enter to send)..."
             className="min-h-[54px] flex-1 resize-none rounded border border-zinc-700 bg-zinc-950 px-2.5 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-sky-500 focus:outline-none"
           />
           <button

@@ -28,7 +28,7 @@ workmesh/
 │   ├── worker/                   # WorkerTransport seam: InProcessWorker & HMAC-signed RemoteWorkerHub/WorkerAgent
 │   ├── adapter/                  # LocalRepoAdapter, DocNormalizer, GitHubAdapter, NccCrmAdapter, CvPoolAdapter, Mework, Mello
 │   ├── export/                   # Pure-Go OOXML .docx builder, LibreOffice/fallback .pdf renderer, Markdown exporter
-│   ├── mcp/                      # 24-tool MCP server (Streamable HTTP POST /mcp + stdio JSON-RPC 2.0)
+│   ├── mcp/                      # 26-tool MCP server (Streamable HTTP POST /mcp + stdio JSON-RPC 2.0)
 │   ├── server/                   # net/http REST server, per-room SSE hub, hot-reload runtime, SPA fallback
 │   └── telemetry/                # Optional OTLP/HTTP JSON trace exporter (Blazo / OpenTelemetry compatible)
 ├── configs/runtime-profiles.yaml # Canonical runner, evaluator, and permission definitions
@@ -92,19 +92,17 @@ Workmesh avoids burning expensive frontier reasoning tokens on deterministic pas
 - **`git_worktree`**: Maintains a local worktree (or bare repo cache for remote GitHub repos) on branch `feat/<change_id>` under `.worktrees/`. Automatically adds `.workmesh/` to `.git/info/exclude` (and falls back to isolated git metadata if a sandbox blocks writing to parent `.git/worktrees/`) so prompt files and runtime tokens never enter `git commit`.
 
 ### OpenClaw / Multica-Style Personas & Memory Sync-Back
-On every attempt (`WorkspaceManager.Prepare` in `internal/executor/workspace.go`):
-1. Materializes the role's `agents/<playbook_id>/<role_id>/SOUL.md` and `MEMORY.md` directly into the attempt context and `.workmesh/`.
-2. Copies attached shared (`skills/<slug>/SKILL.md`) and role-local (`agents/<pb>/<role>/skills/<slug>/SKILL.md`) skill bundles into `.workmesh/skills/`, `.agents/skills/`, and `.claude/skills/` without clobbering existing repository-owned skills.
-3. Strips host API secrets (`defaultHostSecretsToStrip` + profile `unset_env`) before spawning CLI subprocesses.
-4. Injects short-lived, room-scoped `attempt_token` credentials so agents can post structured messages, findings, and artifacts back to the control plane via `workmesh step`.
-5. When an attempt completes successfully, any updated `.workmesh/MEMORY.md` (capped at 64 KB) is atomically written back to `agents/<playbook_id>/<role_id>/MEMORY.md` so each playbook role accumulates domain lessons across runs.
+1. **Materializes Curated Context & Personas**: Reads latest SQLite `room_shared_contexts` snapshot (seeded from optional parent batch context + `agents/<playbook_id>/SHARED.md` + `shared_context.initial_seed_md`) into `.workmesh/SHARED_CONTEXT.md` (plus scratch root `SHARED_CONTEXT.md` in `scratch_ro`), moves raw stage/gate outputs under `inputs/raw/`, and materializes `agents/<playbook_id>/<role_id>/SOUL.md` & `MEMORY.md` per attempt.
+2. **Neutral Reviewer View**: Inside `review_loop`, critics receive `NeutralMD` (keeping Goal & Conventions, Agreed Decisions, and Key Findings while stripping author `Progress Timeline` & `Next Handoff`).
+3. **PM Orchestrator Auto-Curation (`internal/runtime/orchestrator.go`)**: Enabled by default across every DAG (opt out via `orchestrator.enabled: false`). After every stage and before `hitl_gate`, `@pm` uses Auto Fast-Path (ready Direct API -> lightest CLI such as `agy` with `gemini-4-hydrogen-low` -> deterministic non-fatal fallback) to update Shared Context, broadcast SSE `context.updated`, and post 3–5 line `@pm` Feed Cards.
+4. **Memory & Batch Rollup Sync-Back**: When an attempt completes successfully, updated `.workmesh/MEMORY.md` syncs back to `agents/<playbook_id>/<role_id>/MEMORY.md`. In `batch` runs, completed child rooms roll up key decisions and findings back to parent Shared Context.
 
 ---
 
 ## 5. Durable SQLite WAL Authority & Crash Resume
 
 Raw CLI stdout/stderr is captured for observability and fallback pattern matching, **never as the source of truth**. Structured state lives in SQLite WAL (`internal/store`):
-- **Core tables**: `actors`, `rooms`, `evidence_items`, `runs`, `stage_executions`, `execution_attempts`, `decision_gate_logs`, `room_messages`, `artifacts` (versioned per `artifact_key`), `debate_findings`, `hitl_decisions`, `workers`.
+- **Core tables**: `actors`, `rooms`, `evidence_items`, `runs`, `stage_executions`, `execution_attempts`, `decision_gate_logs`, `room_messages`, `artifacts` (versioned per `artifact_key`), `debate_findings`, `hitl_decisions`, `workers`, `room_shared_contexts`.
 - **Analytics view**: `v_model_friction_roi` aggregates `total_findings`, `accepted_critical_count`, `friction_rejected_count`, `friction_rate`, `reviewer_cost_usd`, and `accepted_critical_per_usd` across every `(reviewer_model, author_model)` pair.
 - **Crash-Resumable Execution**: On startup (`workmesh serve`), stale active runs are marked `INTERRUPTED`. `POST /api/rooms/{id}/runs/{runId}/resume` continues from the persisted `ResumeCursor` without duplicating completed stages.
 

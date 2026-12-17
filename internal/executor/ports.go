@@ -79,6 +79,7 @@ type WorkspacePrepOpts struct {
 	Skills               []string
 	RoleLocalSkillsDir   string
 	InlineSkills         map[string]string
+	SharedContextMD      string
 	OutputSchema         string
 	ExtraContext         map[string]any
 }
@@ -94,9 +95,10 @@ type PreparedWorkspace struct {
 	WorkmeshDir     string
 	ContextFile     string
 	PromptFile      string
-	SoulFile        string
-	MemoryFile      string
-	EvidenceDir     string
+	SoulFile          string
+	MemoryFile        string
+	SharedContextFile string
+	EvidenceDir       string
 	InputsDir       string
 	SchemaFile      string
 	ValidEvKeys     []string
@@ -116,9 +118,10 @@ type AttemptContextFile struct {
 	WorkDir      string         `json:"work_dir"`
 	EvidenceDir  string         `json:"evidence_dir"`
 	InputsDir    string         `json:"inputs_dir,omitempty"`
-	SoulFile     string         `json:"soul_file,omitempty"`
-	MemoryFile   string         `json:"memory_file,omitempty"`
-	ValidEvKeys  []string       `json:"valid_ev_keys"`
+	SoulFile          string         `json:"soul_file,omitempty"`
+	MemoryFile        string         `json:"memory_file,omitempty"`
+	SharedContextFile string         `json:"shared_context_file,omitempty"`
+	ValidEvKeys       []string       `json:"valid_ev_keys"`
 	LoadedSkills []string       `json:"loaded_skills,omitempty"`
 	BranchName   string         `json:"branch_name,omitempty"`
 	BaseBranch   string         `json:"base_branch,omitempty"`

@@ -1251,3 +1251,52 @@ func TestFallbackChainModelOverridePrimaryOnly(t *testing.T) {
 		t.Fatalf("expected fallback runner to keep its own default model omp-default, got seen=%q attempt=%q", seenOmpFallbackModel, res2.Attempt.ModelName)
 	}
 }
+
+func TestWorkspaceMaterializesSharedContextAndRawInputs(t *testing.T) {
+	tmp := t.TempDir()
+	wm := NewWorkspaceManager(filepath.Join(tmp, "data"), filepath.Join(tmp, "skills"))
+	scContent := "# Goal & Conventions\nBuild clean Go service\n\n# Agreed Decisions & Constraints\n- WAL mode\n"
+
+	ws, err := wm.Prepare(context.Background(), WorkspacePrepOpts{
+		Room: domain.Room{
+			ID:            "rm_shared_ws",
+			PlaybookID:    "code_review",
+			Title:         "Shared Context WS",
+			WorkspaceMode: domain.WorkspaceScratchRO,
+		},
+		AttemptID:       "att_sc_1",
+		StageID:         "design",
+		RoleID:          "architect",
+		RoleLabel:       "Architect",
+		SharedContextMD: scContent,
+		Inputs: map[string]string{
+			"raw/stage_discover.md": "# Raw discover output",
+			"raw/gate_lint.txt":     "lint clean",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Prepare failed: %v", err)
+	}
+	if ws.SharedContextFile == "" {
+		t.Fatalf("expected SharedContextFile populated")
+	}
+	rawWorkmesh, err := os.ReadFile(filepath.Join(ws.WorkmeshDir, "SHARED_CONTEXT.md"))
+	if err != nil || string(rawWorkmesh) != scContent {
+		t.Fatalf("expected .workmesh/SHARED_CONTEXT.md mismatch: err=%v got=%q", err, string(rawWorkmesh))
+	}
+	rawRoot, err := os.ReadFile(filepath.Join(ws.WorkDir, "SHARED_CONTEXT.md"))
+	if err != nil || string(rawRoot) != scContent {
+		t.Fatalf("expected scratch root SHARED_CONTEXT.md mismatch: err=%v got=%q", err, string(rawRoot))
+	}
+	agentsRaw, err := os.ReadFile(filepath.Join(ws.WorkDir, "AGENTS.md"))
+	if err != nil || !strings.Contains(string(agentsRaw), "SHARED_CONTEXT.md") || !strings.Contains(string(agentsRaw), "inputs/raw/") {
+		t.Fatalf("expected AGENTS.md to reference SHARED_CONTEXT.md and inputs/raw/: %q", string(agentsRaw))
+	}
+	ctxRaw, err := os.ReadFile(ws.ContextFile)
+	if err != nil || !strings.Contains(string(ctxRaw), "shared_context_file") {
+		t.Fatalf("expected context.json to include shared_context_file: %q", string(ctxRaw))
+	}
+	if _, err := os.Stat(filepath.Join(ws.InputsDir, "raw", "stage_discover.md")); err != nil {
+		t.Fatalf("expected inputs/raw/stage_discover.md on disk: %v", err)
+	}
+}

@@ -257,6 +257,25 @@ func NewServer(deps Deps) *Server {
 			}
 			return map[string]any{"run": run}, nil
 		},
+		OnUpdateSharedContext: func(ctx context.Context, roomID, updatedBy, summary string, data domain.SharedContextData) (domain.SharedContextSnapshot, error) {
+			if s.engine != nil {
+				return s.engine.UpdateSharedContext(ctx, roomID, updatedBy, summary, data)
+			}
+			snap := domain.SharedContextSnapshot{
+				RoomID:       roomID,
+				UpdatedBy:    updatedBy,
+				TriggerStage: "mcp_update",
+				Summary:      summary,
+				Data:         data,
+				RenderedMD:   runtime.RenderSharedContextMD(data, 16*1024),
+				NeutralMD:    runtime.RenderNeutralReviewerContextMD(data, 16*1024),
+			}
+			if err := s.store.SaveSharedContextNextVersion(ctx, &snap); err != nil {
+				return domain.SharedContextSnapshot{}, err
+			}
+			s.hub.Publish(domain.SSEEvent{Type: "context.updated", RoomID: roomID, Payload: snap})
+			return snap, nil
+		},
 		ListCLIModels: func(ctx context.Context, executor string) any {
 			return s.listCLIModelCatalog(ctx, executor)
 		},
@@ -305,6 +324,8 @@ func (s *Server) registerRoutes() {
 	// Debate, Diff, Export, Messages, Decisions & Approval
 	m.HandleFunc("GET /api/rooms/{id}/diff", s.handleDiff)
 	m.HandleFunc("GET /api/rooms/{id}/artifacts/{key}/export", s.handleExportArtifact)
+	m.HandleFunc("GET /api/rooms/{id}/shared-context", s.handleGetSharedContext)
+	m.HandleFunc("PUT /api/rooms/{id}/shared-context", s.handleUpdateSharedContext)
 	m.HandleFunc("POST /api/rooms/{id}/messages", s.handlePostMessage)
 	m.HandleFunc("POST /api/rooms/{id}/decisions", s.handlePostDecision)
 	m.HandleFunc("POST /api/rooms/{id}/approve", s.handleApproveRoom)

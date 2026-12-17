@@ -40,6 +40,7 @@ type EngineOpts struct {
 	NamedEvaluators   map[string]gate.EvaluatorProvider
 	Telemetry         *telemetry.Client
 	Extractor         *executor.OutputExtractor
+	PMInvoker         PMInvoker
 	OnEvent           func(domain.SSEEvent)
 	OnWaitingHITL     func(ctx context.Context, room domain.Room, summary string)
 	FinishGracePeriod time.Duration
@@ -66,6 +67,7 @@ type Engine struct {
 	namedEvaluators   map[string]gate.EvaluatorProvider
 	otlp              *telemetry.Client
 	extractor         *executor.OutputExtractor
+	pmInvoker         PMInvoker
 	onEvent           func(domain.SSEEvent)
 	onWaitingHITL     func(ctx context.Context, room domain.Room, summary string)
 	FinishGracePeriod time.Duration
@@ -132,6 +134,7 @@ func NewEngine(opts EngineOpts) *Engine {
 		namedEvaluators:   named,
 		otlp:              opts.Telemetry,
 		extractor:         extractor,
+		pmInvoker:         opts.PMInvoker,
 		onEvent:           opts.OnEvent,
 		onWaitingHITL:     opts.OnWaitingHITL,
 		FinishGracePeriod: grace,
@@ -164,6 +167,9 @@ func (e *Engine) UpdateRuntime(cfg *config.Config, playbooks map[string]playbook
 		e.cfg = cfg
 		_, _, named := gate.BuildEvaluatorRegistry(cfg)
 		e.namedEvaluators = named
+		if updater, ok := e.pmInvoker.(interface{ UpdateConfig(*config.Config) }); ok {
+			updater.UpdateConfig(cfg)
+		}
 	}
 	if playbooks != nil {
 		pbs := make(map[string]playbook.Playbook, len(playbooks))
@@ -252,6 +258,7 @@ type execState struct {
 	validEvKeys   map[string]bool
 	activeState   *activeRunState
 	triggerPrompt string
+	sharedCtx     *domain.SharedContextSnapshot
 }
 
 func newExecState(room domain.Room, pb playbook.Playbook, run domain.Run, active *activeRunState) *execState {
@@ -285,6 +292,27 @@ func (st *execState) setRoom(r domain.Room) {
 	st.mu.Lock()
 	st.room = r
 	st.mu.Unlock()
+}
+
+func (st *execState) setSharedContext(sc *domain.SharedContextSnapshot) {
+	st.mu.Lock()
+	if sc == nil {
+		st.sharedCtx = nil
+	} else {
+		cp := *sc
+		st.sharedCtx = &cp
+	}
+	st.mu.Unlock()
+}
+
+func (st *execState) getSharedContext() *domain.SharedContextSnapshot {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.sharedCtx == nil {
+		return nil
+	}
+	cp := *st.sharedCtx
+	return &cp
 }
 
 func (st *execState) isNodeCompleted(stageID string) bool {
@@ -506,6 +534,7 @@ func (e *Engine) executeRun(
 	if isResume {
 		e.restoreExecutionContext(ctx, st)
 	}
+	e.seedInitialSharedContext(ctx, st)
 
 	var sig flowSignal
 	var execErr error
@@ -565,6 +594,7 @@ func (e *Engine) executeRun(
 	}
 
 	if sig.kind == flowEscalateHITL {
+		e.runPMStageUpdate(context.Background(), st, firstNonEmpty(sig.targetID, "escalated"), "hitl_escalate", sig.feedback, sig.feedback, true)
 		e.enterWaitingHITL(context.Background(), st, sig.targetID, sig.feedback)
 		return st.run, nil
 	}
@@ -659,17 +689,19 @@ func (e *Engine) runTopLevelStages(ctx context.Context, st *execState, stages []
 }
 
 func (e *Engine) executeStage(ctx context.Context, st *execState, stage playbook.Stage, loopDepth int) (flowSignal, error) {
+	var sig flowSignal
+	var err error
 	switch stage.Kind {
 	case "sequential":
-		return e.executeSequentialStage(ctx, st, stage)
+		sig, err = e.executeSequentialStage(ctx, st, stage)
 	case "parallel":
-		return e.executeParallelStage(ctx, st, stage)
+		sig, err = e.executeParallelStage(ctx, st, stage)
 	case "command_gate":
-		return e.executeCommandGateStage(ctx, st, stage)
+		sig, err = e.executeCommandGateStage(ctx, st, stage)
 	case "decision_gate":
-		return e.executeDecisionGateStage(ctx, st, stage)
+		sig, err = e.executeDecisionGateStage(ctx, st, stage)
 	case "review_loop":
-		return e.executeReviewLoopStage(ctx, st, stage)
+		sig, err = e.executeReviewLoopStage(ctx, st, stage)
 	case "loop_group":
 		return e.runLoopGroup(ctx, st, stage, loopDepth+1)
 	case "hitl_gate":
@@ -677,6 +709,16 @@ func (e *Engine) executeStage(ctx context.Context, st *execState, stage playbook
 	default:
 		return flowSignal{}, fmt.Errorf("unsupported stage kind %q (stage %q)", stage.Kind, stage.ID)
 	}
+	if err != nil {
+		return sig, err
+	}
+	if sig.kind != flowEarlyFinish && sig.kind != flowWaitingHITL && sig.kind != flowEscalateHITL {
+		st.mu.Lock()
+		stageOut := st.stageOutputs[stage.ID]
+		st.mu.Unlock()
+		e.runPMStageUpdate(ctx, st, stage.ID, stage.Kind, stageOut, sig.feedback, false)
+	}
+	return sig, nil
 }
 
 func (e *Engine) executeSequentialStage(ctx context.Context, st *execState, stage playbook.Stage) (flowSignal, error) {
@@ -1781,6 +1823,7 @@ func (e *Engine) executeHitlGateStage(ctx context.Context, st *execState, stage 
 	e.emitStageFinished(st.room.ID, se.ID, stage.ID, domain.StageSucceeded)
 
 	summary := fmt.Sprintf("Paused at HITL gate `%s` (%s) awaiting human approval.", stage.ID, firstNonEmpty(stage.Title, stage.ID))
+	e.runPMStageUpdate(ctx, st, stage.ID, "hitl_gate", summary, summary, true)
 	e.enterWaitingHITL(ctx, st, stage.ID, summary)
 	return flowSignal{kind: flowWaitingHITL, targetID: stage.ID}, nil
 }
@@ -1890,6 +1933,29 @@ func (e *Engine) invokeRoleAttempt(
 	mergedSkillSlugs = append(mergedSkillSlugs, persona.LocalSkills...)
 	inlineSkills := loadInlineSkillsMap(persona.SkillsDir, skillsDir, mergedSkillSlugs)
 
+	var sharedContextMD string
+	effectivePrompt := prompt
+	if isOrchestratorEnabled(cfg, st.playbook) {
+		var scSnap *domain.SharedContextSnapshot
+		if e.store != nil {
+			scSnap, _ = e.store.GetLatestSharedContext(ctx, freshRoom.ID)
+		}
+		if scSnap == nil {
+			scSnap = st.getSharedContext()
+		}
+		if scSnap != nil {
+			useNeutral := se.StageKind == "review_loop" && outputSchema == "review_findings"
+			if useNeutral {
+				sharedContextMD = scSnap.NeutralMD
+			} else {
+				sharedContextMD = scSnap.RenderedMD
+			}
+			if strings.TrimSpace(sharedContextMD) != "" && !strings.Contains(effectivePrompt, "Curated Shared Context") {
+				effectivePrompt += "\n\n## Curated Shared Context (`.workmesh/SHARED_CONTEXT.md`)\n" + sharedContextMD
+			}
+		}
+	}
+
 	req := executor.ChainRequest{
 		Room:               freshRoom,
 		RunID:              st.run.ID,
@@ -1902,10 +1968,11 @@ func (e *Engine) invokeRoleAttempt(
 		Skills:             role.Skills,
 		RoleLocalSkillsDir: persona.SkillsDir,
 		InlineSkills:       inlineSkills,
+		SharedContextMD:    sharedContextMD,
 		ProfileID:          role.Profile,
 		ModelOverride:      strings.TrimSpace(role.Model),
 		ChangeID:     changeID,
-		Prompt:       prompt,
+		Prompt:       effectivePrompt,
 		OutputSchema: outputSchema,
 		Evidence:     evidence,
 		Inputs:       inputs,
@@ -2781,10 +2848,10 @@ func buildStageInputs(artifacts, outputs, gateCtx map[string]string) map[string]
 		inputs["artifact_"+k+".md"] = v
 	}
 	for k, v := range outputs {
-		inputs["stage_"+k+".md"] = v
+		inputs["raw/stage_"+k+".md"] = v
 	}
 	for k, v := range gateCtx {
-		inputs["gate_"+k+".txt"] = v
+		inputs["raw/gate_"+k+".txt"] = v
 	}
 	return inputs
 }

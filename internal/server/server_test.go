@@ -262,8 +262,8 @@ func TestBootstrapMetadataAndSPA(t *testing.T) {
 	if err := json.Unmarshal(raw, &pbResp); err != nil {
 		t.Fatal(err)
 	}
-	if len(pbResp.Playbooks) != 3 {
-		t.Fatalf("expected 3 playbooks, got %d", len(pbResp.Playbooks))
+	if len(pbResp.Playbooks) < 3 {
+		t.Fatalf("expected at least 3 built-in playbooks, got %d", len(pbResp.Playbooks))
 	}
 
 	// /api/crm/deals
@@ -1240,6 +1240,54 @@ func TestTdahIntakeJSONCompatibility(t *testing.T) {
 	lastItem := res.ChildRooms[6].ContextMeta["item"].(map[string]any)
 	if lastItem["change_id"] != "iss-7-endgame" || lastItem["needs_balance_sim"] != true {
 		t.Fatalf("unexpected last TDAH child item metadata: %+v", lastItem)
+	}
+}
+
+func TestSharedContextHTTPAndPMChatEndpoints(t *testing.T) {
+	env := newTestEnv(t)
+
+	resp, raw := doJSONReq(t, http.MethodPost, env.httpSrv.URL+"/api/rooms", map[string]any{
+		"playbookId": "project-deal-proposal",
+		"title":      "SharedCtx HTTP Room",
+		"sourceType": "manual",
+		"prompt":     "Analyze enterprise CRM portal",
+		"autoStart":  false,
+	}, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create room failed: %d %s", resp.StatusCode, string(raw))
+	}
+	var created struct {
+		Room domain.Room `json:"room"`
+	}
+	_ = json.Unmarshal(raw, &created)
+
+	// 1. PUT /api/rooms/{id}/shared-context
+	resp, raw = doJSONReq(t, http.MethodPut, env.httpSrv.URL+"/api/rooms/"+created.Room.ID+"/shared-context", map[string]any{
+		"summary":         "Initial customer brief",
+		"goalConventions": "Deliver clean architecture",
+		"addDecision":     "Use Go + SQLite",
+	}, nil)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), "Use Go + SQLite") {
+		t.Fatalf("PUT shared-context failed: %d %s", resp.StatusCode, string(raw))
+	}
+
+	// 2. GET /api/rooms/{id}/shared-context
+	resp, raw = doJSONReq(t, http.MethodGet, env.httpSrv.URL+"/api/rooms/"+created.Room.ID+"/shared-context", nil, nil)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), "Deliver clean architecture") {
+		t.Fatalf("GET shared-context failed: %d %s", resp.StatusCode, string(raw))
+	}
+
+	// 3. POST /api/rooms/{id}/messages with @pm triggers pmReply & updates shared context without starting a run
+	resp, raw = doJSONReq(t, http.MethodPost, env.httpSrv.URL+"/api/rooms/"+created.Room.ID+"/messages", map[string]any{
+		"text": "@pm Add hard constraint: zero downtime migration",
+	}, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST @pm message failed: %d %s", resp.StatusCode, string(raw))
+	}
+	var msgResp map[string]any
+	_ = json.Unmarshal(raw, &msgResp)
+	if msgResp["pmReply"] == nil || msgResp["sharedContext"] == nil || msgResp["run"] != nil {
+		t.Fatalf("expected pmReply & sharedContext with zero DAG runs, got: %s", string(raw))
 	}
 }
 

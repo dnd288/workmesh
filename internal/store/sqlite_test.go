@@ -163,3 +163,85 @@ func TestModelFrictionROISumsIdenticalCostsAcrossRooms(t *testing.T) {
 		t.Fatalf("expected accepted_critical_per_usd=10.0, got %v", r.AcceptedCriticalPerUSD)
 	}
 }
+
+func TestSharedContextPersistenceAndHistory(t *testing.T) {
+	s, err := Open(":memory:")
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+
+	rm := &domain.Room{Title: "SharedCtx Room", PlaybookID: "code_review"}
+	if err := s.CreateRoom(ctx, rm); err != nil {
+		t.Fatalf("create room: %v", err)
+	}
+
+	latestEmpty, err := s.GetLatestSharedContext(ctx, rm.ID)
+	if err != nil || latestEmpty != nil {
+		t.Fatalf("expected (nil, nil) for empty shared context, got (%v, %v)", latestEmpty, err)
+	}
+
+	sc1 := &domain.SharedContextSnapshot{
+		RoomID:       rm.ID,
+		UpdatedBy:    "seed",
+		TriggerStage: "seed",
+		Summary:      "Seeded v1",
+		Data: domain.SharedContextData{
+			GoalConventions: "Build clean Go REST API",
+			AgreedDecisions: []string{"Use SQLite WAL"},
+			KeyFindings:     []string{"Initial risk: race conditions"},
+			NextHandoff:     "Start architect stage",
+		},
+		RenderedMD: "# Goal\nBuild clean Go REST API",
+		NeutralMD:  "# Goal\nBuild clean Go REST API",
+	}
+	if err := s.SaveSharedContextNextVersion(ctx, sc1); err != nil {
+		t.Fatalf("save v1: %v", err)
+	}
+	if sc1.Version != 1 {
+		t.Fatalf("expected version 1, got %d", sc1.Version)
+	}
+
+	sc2 := &domain.SharedContextSnapshot{
+		RoomID:       rm.ID,
+		UpdatedBy:    "pm:deepseek_api",
+		TriggerStage: "architect",
+		Summary:      "Architect completed",
+		Data: domain.SharedContextData{
+			GoalConventions:  "Build clean Go REST API",
+			AgreedDecisions:  []string{"Use SQLite WAL", "Add SSE events"},
+			ProgressTimeline: []string{"[architect] Designed schema"},
+			KeyFindings:      []string{"Initial risk: race conditions"},
+			NextHandoff:      "Implement handlers",
+			NotesFromUsers:   []string{"Keep tests fast"},
+		},
+		RenderedMD: "# Goal\nBuild clean Go REST API\n\n## Timeline\n- [architect]",
+		NeutralMD:  "# Goal\nBuild clean Go REST API",
+	}
+	if err := s.SaveSharedContextNextVersion(ctx, sc2); err != nil {
+		t.Fatalf("save v2: %v", err)
+	}
+	if sc2.Version != 2 {
+		t.Fatalf("expected version 2, got %d", sc2.Version)
+	}
+
+	latest, err := s.GetLatestSharedContext(ctx, rm.ID)
+	if err != nil || latest == nil {
+		t.Fatalf("get latest: %v, %v", latest, err)
+	}
+	if latest.Version != 2 || len(latest.Data.AgreedDecisions) != 2 || len(latest.Data.NotesFromUsers) != 1 {
+		t.Fatalf("unexpected latest snapshot: %+v", latest)
+	}
+
+	detail, err := s.GetRoomDetail(ctx, rm.ID)
+	if err != nil {
+		t.Fatalf("get room detail: %v", err)
+	}
+	if detail.SharedContext == nil || detail.SharedContext.Version != 2 {
+		t.Fatalf("expected RoomDetail SharedContext v2, got %+v", detail.SharedContext)
+	}
+	if len(detail.SharedContextHistory) != 2 || detail.SharedContextHistory[0].Version != 2 || detail.SharedContextHistory[1].Version != 1 {
+		t.Fatalf("expected descending history [2,1], got %+v", detail.SharedContextHistory)
+	}
+}

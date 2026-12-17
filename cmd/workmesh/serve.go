@@ -98,6 +98,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		FallbackEvaluator: fallbackEval,
 		NamedEvaluators:   namedEvals,
 		Telemetry:         otlp,
+		PMInvoker:         runtime.NewDefaultPMInvoker(cfg),
 	})
 
 	srv := server.NewServer(server.Deps{

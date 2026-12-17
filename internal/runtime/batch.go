@@ -142,6 +142,7 @@ func (b *BatchRunner) runBatch(ctx context.Context, parentRoomID string, isResum
 			return err
 		}
 
+		b.engine.RollupChildToParentContext(ctx, parent.ID, freshChild.ID)
 		parentRun.ResumeCursor.CompletedNodes = dedupeStrings(append(parentRun.ResumeCursor.CompletedNodes, freshChild.ID))
 		_ = b.store.UpdateRunState(ctx, parentRun.ID, domain.RunRunning, freshChild.ID, parentRun.ResumeCursor, false)
 	}
