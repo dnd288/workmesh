@@ -1297,7 +1297,8 @@ func TestRolePersonaInjectionAndMemorySyncBack(t *testing.T) {
 			"scout": {
 				Label:   "Architecture Scout",
 				Mention: "@scout",
-				Profile: "agy_pro",
+				Profile: "agy",
+				Model:   "gemini-4-carbon-high",
 				Skills:  []string{"citation-discipline"},
 			},
 		},
@@ -1339,11 +1340,13 @@ func TestRolePersonaInjectionAndMemorySyncBack(t *testing.T) {
 	chain := executor.NewFallbackChain(cfg, st, wsMgr, nil)
 
 	var seenPrompt string
+	var seenModel string
 	var hadSkillFile bool
 	chain.RegisterExecutor(&mockExecDriver{
 		execType: "agy",
 		fn: func(_ context.Context, req executor.ExecutionRequest) (executor.ExecutionResult, error) {
 			seenPrompt = req.Prompt
+			seenModel = req.Profile.Model
 			if _, err := os.Stat(filepath.Join(req.WorkDir, ".agents", "skills", "role-checklist", "SKILL.md")); err == nil {
 				hadSkillFile = true
 			}
@@ -1354,7 +1357,7 @@ func TestRolePersonaInjectionAndMemorySyncBack(t *testing.T) {
 				AttemptID:    req.AttemptID,
 				ProfileID:    req.ProfileID,
 				ExecutorType: "agy",
-				ModelName:    "gemini-pro-orchestrator-neon",
+				ModelName:    req.Profile.Model,
 				RawOutput:    "Scout summary ready.",
 			}, nil
 		},
@@ -1371,6 +1374,13 @@ func TestRolePersonaInjectionAndMemorySyncBack(t *testing.T) {
 	run, err := eng.StartRun(ctx, rm.ID, RunOpts{})
 	if err != nil || run.Status != domain.RunCompleted {
 		t.Fatalf("StartRun failed: status=%v err=%v", run.Status, err)
+	}
+	if seenModel != "gemini-4-carbon-high" {
+		t.Fatalf("expected role model override gemini-4-carbon-high, got %q", seenModel)
+	}
+	attempts, err := st.ListAttempts(ctx, rm.ID)
+	if err != nil || len(attempts) == 0 || attempts[0].ModelName != "gemini-4-carbon-high" {
+		t.Fatalf("expected persisted attempt model gemini-4-carbon-high, err=%v attempts=%+v", err, attempts)
 	}
 	if !strings.Contains(seenPrompt, "Verify every dependency.") || !strings.Contains(seenPrompt, "Prior constraint X.") || !strings.Contains(seenPrompt, "role-checklist") {
 		t.Fatalf("expected SOUL, MEMORY, and loaded skill injected into prompt, got:\n%s", seenPrompt)

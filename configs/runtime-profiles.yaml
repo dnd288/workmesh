@@ -9,7 +9,7 @@ evaluators:
         max_state_tokens: 64000
         max_question_tokens: 32000
         allow_long_context_262k: true
-        fallback_profile: deepseek_flash
+        fallback_profile: deepseek_api
     jev:
         kind: jev
         base_url: https://api.typesafe.ai/v1
@@ -19,7 +19,7 @@ evaluators:
         max_state_tokens: 64000
         max_question_tokens: 32000
         allow_long_context_262k: false
-        fallback_profile: deepseek_flash
+        fallback_profile: deepseek_api
 permission_presets:
     read_only_scratch:
         read: auto
@@ -32,31 +32,13 @@ permission_presets:
         external_write: confirm
         destructive: deny
 profiles:
-    agy_carbon:
-        executor: agy
-        model: gemini-4-carbon-high
-        binary: /home/mrdnd/.local/bin/agy
-        permissions: worktree_coder
-        timeout_sec: 900
-    agy_flash:
-        executor: agy
-        model: gemini-4-hydrogen-medium
-        binary: /home/mrdnd/.local/bin/agy
-        permissions: read_only_scratch
-        timeout_sec: 300
-    agy_neon:
-        executor: agy
-        model: gemini-4-neon-high
-        binary: /home/mrdnd/.local/bin/agy
-        permissions: worktree_coder
-        timeout_sec: 900
-    agy_pro:
+    agy:
         executor: agy
         model: gemini-pro-orchestrator-neon
         binary: /home/mrdnd/.local/bin/agy
         permissions: worktree_coder
         timeout_sec: 900
-    claude_reviewer:
+    claude:
         executor: claude
         model: sonnet
         binary: /home/mrdnd/.local/state/omarchy/agent-accounts/bin/claude
@@ -70,18 +52,18 @@ profiles:
             - too many requests
             - timeout
         fallback:
-            - codex_reviewer
-            - agy_flash
-            - deepseek_flash
-    codex_reviewer:
+            - codex
+            - agy
+            - deepseek_api
+    codex:
         executor: codex
         binary: /home/mrdnd/.local/state/omarchy/agent-accounts/bin/codex
         permissions: read_only_scratch
         timeout_sec: 600
         fallback:
-            - agy_flash
-            - deepseek_flash
-    deepseek_flash:
+            - agy
+            - deepseek_api
+    deepseek_api:
         executor: api
         provider: openai_compatible
         base_url: https://api.deepseek.com/v1
@@ -89,7 +71,7 @@ profiles:
         model: deepseek-chat
         permissions: read_only_scratch
         timeout_sec: 300
-    muse_coder:
+    muse:
         executor: muse
         binary: /home/mrdnd/.local/share/mise/shims/muse
         unset_env:
@@ -106,23 +88,23 @@ profiles:
             - weekly limit
             - timeout
         fallback:
-            - omp_coder
-    omp_coder:
+            - omp
+    omp:
         executor: omp
         binary: /home/mrdnd/.local/share/mise/shims/omp
         permissions: worktree_coder
         timeout_sec: 1500
         max_time: 25m
-    opencode_matcher:
+    opencode:
         executor: opencode
         binary: /usr/bin/opencode
         permissions: read_only_scratch
         timeout_sec: 600
         fallback:
-            - pi_fast
-            - agy_flash
-            - deepseek_flash
-    pi_fast:
+            - pi
+            - agy
+            - deepseek_api
+    pi:
         executor: pi
         binary: /usr/bin/pi
         permissions: read_only_scratch

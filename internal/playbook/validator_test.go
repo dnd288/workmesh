@@ -43,7 +43,7 @@ func TestValidatorRejectsCyclesMaxLoopsAndUnknownProfile(t *testing.T) {
 	pbCycle := Playbook{
 		ID:            "bad-cycle",
 		WorkspaceMode: "scratch_ro",
-		Roles:         map[string]Role{"ba": {Profile: "deepseek_flash"}},
+		Roles:         map[string]Role{"ba": {Profile: "deepseek_api"}},
 		Stages: []Stage{
 			{ID: "a", Kind: "sequential", Role: "ba", DependsOn: []string{"b"}},
 			{ID: "b", Kind: "sequential", Role: "ba", DependsOn: []string{"a"}},
@@ -57,7 +57,7 @@ func TestValidatorRejectsCyclesMaxLoopsAndUnknownProfile(t *testing.T) {
 	pbLoops := Playbook{
 		ID:            "bad-loops",
 		WorkspaceMode: "scratch_ro",
-		Roles:         map[string]Role{"ba": {Profile: "deepseek_flash"}},
+		Roles:         map[string]Role{"ba": {Profile: "deepseek_api"}},
 		Stages: []Stage{
 			{ID: "r", Kind: "review_loop", MaxLoops: 4, ReviewerRole: "ba", AuthorRole: "ba"},
 		},
@@ -87,7 +87,7 @@ func TestSaveFileAndFindPlaybookPath(t *testing.T) {
 		Name:          "Custom Test PB",
 		WorkspaceMode: "scratch_ro",
 		Roles: map[string]Role{
-			"ba": {Label: "BA", Mention: "@ba", Profile: "deepseek_flash"},
+			"ba": {Label: "BA", Mention: "@ba", Profile: "agy", Model: "gemini-4-carbon-high"},
 		},
 		Stages: []Stage{
 			{ID: "step1", Kind: "sequential", Role: "ba", Prompt: "Analyze"},
@@ -107,7 +107,7 @@ func TestSaveFileAndFindPlaybookPath(t *testing.T) {
 	}
 
 	loaded, err := LoadFile(found, rp)
-	if err != nil || loaded.ID != pb.ID {
-		t.Fatalf("LoadFile after SaveFile failed: %v", err)
+	if err != nil || loaded.ID != pb.ID || loaded.Roles["ba"].Model != "gemini-4-carbon-high" {
+		t.Fatalf("LoadFile after SaveFile failed: err=%v loaded=%+v", err, loaded)
 	}
 }

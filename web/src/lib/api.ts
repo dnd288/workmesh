@@ -231,6 +231,7 @@ export const api = {
       label: string;
       mention: string;
       profile: string;
+      model?: string;
       skills: string[];
       canWriteArtifacts: string[];
       soulMd: string;

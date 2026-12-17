@@ -91,7 +91,7 @@ func newTestEnv(t *testing.T, customExecs ...executor.RoleExecutor) *testEnv {
 			Evaluators: map[string]config.EvaluatorConfig{
 				"jev": {
 					Model:           "jev-latest",
-					FallbackProfile: "deepseek_flash",
+					FallbackProfile: "deepseek_api",
 				},
 			},
 			PermissionPresets: map[string]config.PermissionPreset{
@@ -99,15 +99,15 @@ func newTestEnv(t *testing.T, customExecs ...executor.RoleExecutor) *testEnv {
 				"worktree_coder":    {Read: "auto", WriteWorktree: "auto", ExternalWrite: "confirm", Destructive: "deny"},
 			},
 			Profiles: map[string]config.ProfileConfig{
-				"deepseek_flash": {Executor: "api", Model: "deepseek-chat", Permissions: "read_only_scratch", TimeoutSec: 60},
-				"agy_pro":        {Executor: "agy", Model: "gemini-pro", Permissions: "worktree_coder", TimeoutSec: 60},
-				"agy_flash":      {Executor: "agy", Model: "gemini-flash", Permissions: "read_only_scratch", TimeoutSec: 60},
-				"claude_reviewer": {
+				"deepseek_api": {Executor: "api", Model: "deepseek-chat", Permissions: "read_only_scratch", TimeoutSec: 60},
+				"agy":          {Executor: "agy", Model: "gemini-pro", Permissions: "worktree_coder", TimeoutSec: 60},
+				"claude": {
 					Executor: "claude", Model: "sonnet", Permissions: "read_only_scratch", TimeoutSec: 60,
 				},
-				"muse_coder":       {Executor: "muse", Model: "muse-v1", Permissions: "worktree_coder", TimeoutSec: 60},
-				"omp_coder":        {Executor: "omp", Model: "omp-v1", Permissions: "worktree_coder", TimeoutSec: 60},
-				"opencode_matcher": {Executor: "opencode", Model: "opencode-v1", Permissions: "read_only_scratch", TimeoutSec: 60},
+				"codex":    {Executor: "codex", Model: "codex-v1", Permissions: "read_only_scratch", TimeoutSec: 60},
+				"muse":     {Executor: "muse", Model: "muse-v1", Permissions: "worktree_coder", TimeoutSec: 60},
+				"omp":      {Executor: "omp", Model: "omp-v1", Permissions: "worktree_coder", TimeoutSec: 60},
+				"opencode": {Executor: "opencode", Model: "opencode-v1", Permissions: "read_only_scratch", TimeoutSec: 60},
 			},
 		},
 	}
@@ -247,7 +247,7 @@ func TestBootstrapMetadataAndSPA(t *testing.T) {
 
 	// /api/runtime-profiles
 	resp, raw = doJSONReq(t, http.MethodGet, env.httpSrv.URL+"/api/runtime-profiles", nil, nil)
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"claude_reviewer"`) {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"claude"`) {
 		t.Fatalf("unexpected runtime-profiles: %d %s", resp.StatusCode, string(raw))
 	}
 
@@ -517,7 +517,7 @@ func TestStepScopedAuthCitationsAndLifecycle(t *testing.T) {
 		RunID:            run.ID,
 		RoomID:           rm1.ID,
 		AttemptNumber:    1,
-		ProfileID:        "claude_reviewer",
+		ProfileID:        "claude",
 		ExecutorType:     "claude",
 		ModelName:        "sonnet",
 		AttemptTokenHash: domain.SHA256Hex(rawTok),
@@ -634,7 +634,7 @@ func TestMentionRevisionDiffExportDecisionsROIAndApproveSync(t *testing.T) {
 	_ = env.store.CreateStageExecution(ctx, &seRev)
 	_ = env.store.CreateAttempt(ctx, &domain.ExecutionAttempt{
 		ID: "att_rev_1", StageExecID: seRev.ID, RunID: run1.ID, RoomID: roomID, AttemptNumber: 1,
-		ProfileID: "claude_reviewer", ExecutorType: "claude", ModelName: "sonnet",
+		ProfileID: "claude", ExecutorType: "claude", ModelName: "sonnet",
 		Status: domain.AttemptSucceeded, CostUSD: 0.10,
 	})
 	_ = env.store.SaveArtifactNextVersion(ctx, &domain.Artifact{
@@ -979,7 +979,7 @@ func TestWorkerAgentPollAndResultOverHTTP(t *testing.T) {
 		StageExecID: se.ID,
 		StageID:     se.StageID,
 		RoleID:      "reviewer",
-		ProfileID:   "claude_reviewer",
+		ProfileID:   "claude",
 		Prompt:      "Audit over HTTP",
 	})
 	if err != nil {

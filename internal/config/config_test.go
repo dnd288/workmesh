@@ -14,20 +14,21 @@ func TestValidateActualRuntimeProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected runtime-profiles.yaml to validate cleanly, got error: %v", err)
 	}
-	if _, ok := rp.Profiles["muse_coder"]; !ok {
-		t.Fatalf("expected muse_coder profile")
+	if _, ok := rp.Profiles["muse"]; !ok {
+		t.Fatalf("expected muse runner")
 	}
-	if rp.Profiles["agy_pro"].Model != "gemini-pro-orchestrator-neon" {
-		t.Fatalf("expected agy_pro model gemini-pro-orchestrator-neon, got %q", rp.Profiles["agy_pro"].Model)
+	if rp.Profiles["agy"].Model != "gemini-pro-orchestrator-neon" {
+		t.Fatalf("expected agy model gemini-pro-orchestrator-neon, got %q", rp.Profiles["agy"].Model)
 	}
-	if rp.Profiles["agy_flash"].Model != "gemini-4-hydrogen-medium" {
-		t.Fatalf("expected agy_flash model gemini-4-hydrogen-medium, got %q", rp.Profiles["agy_flash"].Model)
+	for _, want := range []string{"agy", "claude", "codex", "deepseek_api", "muse", "omp", "opencode", "pi"} {
+		if _, ok := rp.Profiles[want]; !ok {
+			t.Fatalf("expected consolidated runner %q", want)
+		}
 	}
-	if _, ok := rp.Profiles["agy_neon"]; !ok {
-		t.Fatalf("expected agy_neon profile")
-	}
-	if _, ok := rp.Profiles["agy_carbon"]; !ok {
-		t.Fatalf("expected agy_carbon profile")
+	for _, legacy := range []string{"agy_pro", "agy_flash", "agy_neon", "agy_carbon"} {
+		if _, ok := rp.Profiles[legacy]; ok {
+			t.Fatalf("did not expect duplicate agy runner %q after consolidation", legacy)
+		}
 	}
 	if _, ok := rp.Evaluators["jev"]; !ok {
 		t.Fatalf("expected jev evaluator")

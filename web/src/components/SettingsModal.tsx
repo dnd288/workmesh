@@ -72,6 +72,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [agentLabel, setAgentLabel] = useState("");
   const [agentMention, setAgentMention] = useState("");
   const [agentProfile, setAgentProfile] = useState("");
+  const [agentModel, setAgentModel] = useState("");
   const [agentSkills, setAgentSkills] = useState<string[]>([]);
   const [agentArtifactsText, setAgentArtifactsText] = useState("");
   const [agentSoulMd, setAgentSoulMd] = useState("");
@@ -163,6 +164,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setAgentLabel(persona?.label || role.label || roleId);
     setAgentMention(persona?.mention || role.mention || `@${roleId}`);
     setAgentProfile(persona?.profile || role.profile || "");
+    setAgentModel(persona?.model ?? role.model ?? "");
     setAgentSkills([...(persona?.skills ?? role.skills ?? [])]);
     setAgentArtifactsText((persona?.canWriteArtifacts ?? role.canWriteArtifacts ?? []).join(", "));
     setAgentSoulMd(persona?.soulMd ?? "");
@@ -220,7 +222,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     maxStateTokens: 64000,
     maxQuestionTokens: 32000,
     allowLongContext262k: false,
-    fallbackProfile: "deepseek_flash",
+    fallbackProfile: "deepseek_api",
   };
 
   const geminiEvaluator: EvaluatorConfig = rpDraft?.evaluators?.gemini_decision ?? {
@@ -232,7 +234,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     maxStateTokens: 64000,
     maxQuestionTokens: 32000,
     allowLongContext262k: true,
-    fallbackProfile: "deepseek_flash",
+    fallbackProfile: "deepseek_api",
   };
 
   const updateEvaluatorField = <K extends keyof EvaluatorConfig>(
@@ -373,12 +375,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const beginCreateRole = () => {
     if (!rpDraft) return;
-    const firstRunner = Object.keys(rpDraft.profiles).sort()[0] ?? "";
+    const runnerKeys = Object.keys(rpDraft.profiles).sort();
+    const firstRunner = rpDraft.profiles["agy"] ? "agy" : runnerKeys[0] ?? "";
     setCreatingRole(true);
     setNewRoleId("");
     setAgentLabel("");
     setAgentMention("");
     setAgentProfile(firstRunner);
+    setAgentModel("");
     setAgentSkills(["citation-discipline"]);
     setAgentArtifactsText("");
     setAgentSoulMd(
@@ -411,6 +415,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         label: agentLabel.trim() || targetId,
         mention: agentMention.trim() || `@${targetId}`,
         profile: agentProfile,
+        model: agentModel.trim(),
         skills: agentSkills,
         canWriteArtifacts,
         soulMd: agentSoulMd,
@@ -425,9 +430,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         latest
       );
       onSaved(latest);
+      const effRunner = rpDraft?.profiles[agentProfile];
+      const effModel = agentModel.trim() || effRunner?.model || "";
       setBanner({
         kind: "ok",
-        text: `Saved agent @${targetId} (${agentProfile}) with SOUL.md, MEMORY.md & ${agentSkills.length} skill(s) → hot-reloaded.`,
+        text: `Saved agent @${targetId} (${agentProfile}${effModel ? `/${effModel}` : ""}) with SOUL.md, MEMORY.md & ${agentSkills.length} skill(s) → hot-reloaded.`,
       });
     } catch (err) {
       setBanner({
@@ -1438,7 +1445,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                           <label className="block">
                             <span className="font-mono text-[9.5px] uppercase text-zinc-500">
-                              Model
+                              Default Model (Role Overridable)
                             </span>
                             {prof.executor === "agy" && agyModels.length > 0 ? (
                               <select
@@ -1607,7 +1614,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     .filter(Boolean),
                                 })
                               }
-                              placeholder="e.g. omp_coder, deepseek_flash"
+                              placeholder="e.g. omp, agy, deepseek_api"
                               className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-[11px] text-zinc-100"
                             />
                           </label>
@@ -1682,7 +1689,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         {selectedPlaybook.name}
                       </div>
                       <div className="mt-0.5 font-mono text-[10px] text-zinc-400">
-                        Each role has Name, @mention, SOUL.md, MEMORY.md, Skills &amp; Runner.
+                        Each role has Name, @mention, SOUL.md, MEMORY.md, Skills, Runner &amp; Model override.
                       </div>
                     </div>
 
@@ -1693,6 +1700,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           const persona = data.playbookPersonas?.[selectedPlaybook.id]?.[roleId];
                           const active = !creatingRole && selectedRoleId === roleId;
                           const runnerProf = rpDraft.profiles[role.profile];
+                          const effectiveModel = role.model || runnerProf?.model || "";
                           const skillCnt =
                             (role.skills?.length ?? 0) + (persona?.localSkills?.length ?? 0);
                           return (
@@ -1724,9 +1732,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               <div className="mt-1 flex flex-wrap gap-1 font-mono text-[9.5px] text-zinc-500">
                                 <span>id: {roleId}</span>
                                 <span>·</span>
-                                <span>
+                                <span className={role.model ? "text-sky-300" : ""}>
                                   {runnerProf?.executor || "?"}
-                                  {runnerProf?.model ? `/${runnerProf.model}` : ""}
+                                  {effectiveModel ? `/${effectiveModel}` : ""}
+                                  {role.model ? " (override)" : ""}
                                 </span>
                                 <span>·</span>
                                 <span className="text-emerald-400/90">{skillCnt} skills</span>
@@ -1813,7 +1822,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </span>
                         <select
                           value={agentProfile}
-                          onChange={(e) => setAgentProfile(e.target.value)}
+                          onChange={(e) => {
+                            const nextId = e.target.value;
+                            const prevExec = rpDraft.profiles[agentProfile]?.executor;
+                            const nextExec = rpDraft.profiles[nextId]?.executor;
+                            setAgentProfile(nextId);
+                            if (prevExec && nextExec && prevExec !== nextExec) {
+                              setAgentModel("");
+                            }
+                          }}
                           className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
                         >
                           {Object.entries(rpDraft.profiles)
@@ -1821,12 +1838,81 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             .map(([pid, prof]) => (
                               <option key={pid} value={pid}>
                                 {pid} — [{prof.executor}
-                                {prof.model ? `/${prof.model}` : ""}]
+                                {prof.model ? ` default: ${prof.model}` : ""}]
                               </option>
                             ))}
                         </select>
                       </label>
-                      <label className="block">
+                      {(() => {
+                        const selectedRunnerProf = rpDraft.profiles[agentProfile];
+                        const defaultModelLabel = selectedRunnerProf?.model || "CLI default";
+                        return (
+                          <label className="block">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-[9.5px] uppercase text-zinc-400">
+                                Model (Agent Override)
+                              </span>
+                              {selectedRunnerProf?.executor === "agy" && (
+                                <button
+                                  type="button"
+                                  disabled={refreshingAgyModels}
+                                  onClick={() => void handleRefreshAgyModels()}
+                                  className="inline-flex items-center gap-1 font-mono text-[9.5px] text-sky-400 hover:underline disabled:opacity-50"
+                                  title="Refresh live agy models"
+                                >
+                                  <RefreshCw
+                                    className={`h-2.5 w-2.5 ${refreshingAgyModels ? "animate-spin" : ""}`}
+                                  />
+                                  <span>Refresh</span>
+                                </button>
+                              )}
+                            </div>
+                            {selectedRunnerProf?.executor === "agy" && agyModels.length > 0 ? (
+                              <select
+                                value={agentModel}
+                                onChange={(e) => setAgentModel(e.target.value)}
+                                className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                              >
+                                <option value="">
+                                  (Use runner default: {defaultModelLabel})
+                                </option>
+                                {agentModel &&
+                                  !agyModels.some((m) => m.id === agentModel) && (
+                                    <option value={agentModel}>{agentModel} (custom)</option>
+                                  )}
+                                {agyModels.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.id} — {m.label}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <>
+                                <input
+                                  type="text"
+                                  list={
+                                    selectedRunnerProf?.executor === "claude"
+                                      ? "claude-model-presets"
+                                      : undefined
+                                  }
+                                  value={agentModel}
+                                  onChange={(e) => setAgentModel(e.target.value)}
+                                  placeholder={`Inherit runner default (${defaultModelLabel})`}
+                                  className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-sky-500 focus:outline-none"
+                                />
+                                {selectedRunnerProf?.executor === "claude" && (
+                                  <datalist id="claude-model-presets">
+                                    <option value="sonnet" />
+                                    <option value="opus" />
+                                    <option value="haiku" />
+                                  </datalist>
+                                )}
+                              </>
+                            )}
+                          </label>
+                        );
+                      })()}
+                      <label className="block sm:col-span-2">
                         <span className="font-mono text-[9.5px] uppercase text-zinc-400">
                           Allowed Artifacts (comma-separated)
                         </span>

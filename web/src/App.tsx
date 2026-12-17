@@ -821,20 +821,24 @@ export function App() {
                           {pb.name}
                         </div>
                         <div className="mt-2 flex flex-wrap gap-1">
-                          {Object.entries(pb.roles).map(([rid, r]) => (
-                            <span
-                              key={rid}
-                              className="rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-400"
-                              title={
-                                (r.skills?.length ?? 0) > 0
-                                  ? `Runner: ${r.profile} | Skills: ${r.skills!.join(", ")}`
-                                  : `Runner: ${r.profile}`
-                              }
-                            >
-                              {r.mention || `@${rid}`}→{r.profile}
-                              {(r.skills?.length ?? 0) > 0 ? ` · ${r.skills!.length}s` : ""}
-                            </span>
-                          ))}
+                          {Object.entries(pb.roles).map(([rid, r]) => {
+                            const effectiveModel = r.model ? `/${r.model}` : "";
+                            return (
+                              <span
+                                key={rid}
+                                className="rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-400"
+                                title={
+                                  (r.skills?.length ?? 0) > 0
+                                    ? `Runner: ${r.profile}${effectiveModel} | Skills: ${r.skills!.join(", ")}`
+                                    : `Runner: ${r.profile}${effectiveModel}`
+                                }
+                              >
+                                {r.mention || `@${rid}`}→{r.profile}
+                                {effectiveModel}
+                                {(r.skills?.length ?? 0) > 0 ? ` · ${r.skills!.length}s` : ""}
+                              </span>
+                            );
+                          })}
                         </div>
                       </div>
                       <div className="mt-3 flex items-center gap-1 border-t border-zinc-800/80 pt-2 font-mono text-[10.5px] font-semibold text-emerald-300">

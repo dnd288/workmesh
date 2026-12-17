@@ -412,6 +412,8 @@ func (s *Server) handleUpdatePlaybookRoles(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	cfg := s.snapshotConfig()
+
 	// Deep copy roles map cleanly
 	nextRoles := make(map[string]playbook.Role, len(pb.Roles))
 	for k, v := range pb.Roles {
@@ -423,12 +425,17 @@ func (s *Server) handleUpdatePlaybookRoles(w http.ResponseWriter, r *http.Reques
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown role %q in playbook %q", roleID, playbookID))
 			return
 		}
-		role.Profile = strings.TrimSpace(profID)
+		trimmedProf := strings.TrimSpace(profID)
+		oldProf := cfg.RuntimeProfiles.Profiles[role.Profile]
+		newProf := cfg.RuntimeProfiles.Profiles[trimmedProf]
+		if oldProf.Executor != "" && newProf.Executor != "" && !strings.EqualFold(oldProf.Executor, newProf.Executor) {
+			role.Model = ""
+		}
+		role.Profile = trimmedProf
 		nextRoles[roleID] = role
 	}
 	pb.Roles = nextRoles
 
-	cfg := s.snapshotConfig()
 	if status, err := s.savePlaybookAndReload(cfg, pb); err != nil {
 		writeError(w, status, err.Error())
 		return
@@ -473,6 +480,7 @@ func (s *Server) handleUpsertPlaybookRole(w http.ResponseWriter, r *http.Request
 		Label             string   `json:"label"`
 		Mention           string   `json:"mention"`
 		Profile           string   `json:"profile"`
+		Model             string   `json:"model"`
 		Skills            []string `json:"skills"`
 		CanWriteArtifacts []string `json:"canWriteArtifacts"`
 		SoulMD            string   `json:"soulMd"`
@@ -535,6 +543,7 @@ func (s *Server) handleUpsertPlaybookRole(w http.ResponseWriter, r *http.Request
 		Label:             label,
 		Mention:           mention,
 		Profile:           profID,
+		Model:             strings.TrimSpace(body.Model),
 		Skills:            cleanSkills,
 		CanWriteArtifacts: cleanArtifacts,
 	}

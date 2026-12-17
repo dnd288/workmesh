@@ -120,6 +120,12 @@
     - **Runner Materialization & Memory Sync-Back:** Khi chạy mỗi attempt, `WorkspaceManager.Prepare` nạp trực tiếp `SOUL.md`, `MEMORY.md`, `.workmesh/skills/<sk>/`, `.agents/skills/<sk>/`, và `.claude/skills/<sk>/` (với `git_worktree`: không ghi đè skill có sẵn trong repo và tự exclude qua `.git/info/exclude` để sạch `git status`). Kết thúc attempt thành công, thay đổi trong `.workmesh/MEMORY.md` (hoặc `MEMORY.md`) được đồng bộ ngược an toàn (atomic, capped 64KB) về `agents/<pb>/<role>/MEMORY.md`.
     - **Agent Studio UI & CRUD API:** Bổ sung `PUT/DELETE /api/settings/playbooks/{id}/roles/{roleId}` và `PUT/DELETE /api/settings/skills/{slug}` cùng tab **`Playbook Agents`** & **`Runners & Harnesses`** trên Web UI. Đồng thời sửa triệt để race condition đọc `st.room.ID` trong `executeParallelStage` / `persistAttemptResults` / `persistStepExtras` ([`internal/runtime/runner.go`](../internal/runtime/runner.go)).
 
+25. **Gộp Runner về đúng 1 Runner / Harness & Chuyển chọn Model xuống từng Playbook Agent Role:**
+    - **1 Runner / 1 Harness (`configs/runtime-profiles.yaml`):** Xóa bỏ các profile nhân bản theo model/role (`agy_pro`, `agy_neon`, `agy_carbon`, `agy_flash`, `claude_reviewer`, `codex_reviewer`, `muse_coder`, `omp_coder`, `opencode_matcher`, `pi_fast`, `deepseek_flash`), hợp nhất gọn về **8 runner** đại diện cho từng công cụ thật: `agy` (default `gemini-pro-orchestrator-neon`), `claude` (`sonnet`), `codex`, `muse`, `omp`, `opencode`, `pi`, và `deepseek_api`.
+    - **Per-Agent `model` Override (`playbook.Role.Model` → `ChainRequest.ModelOverride`):** Bổ sung field `model` trực tiếp trên từng Role trong `playbooks/*.yaml` (`@ba`, `@presales` [CV], `@researcher` dùng `profile: agy` + `model: gemini-4-hydrogen-medium`; `@sa`, `@presales` [Proposal], `@designer` dùng `profile: agy` kế thừa mặc định `gemini-pro-orchestrator-neon`).
+    - **Isolation khi Fallback:** `FallbackChain.Execute` chỉ áp dụng `req.ModelOverride` ở lượt primary (`idx == 0`), tuyệt đối không làm rò chuỗi model của `agy` sang runner fallback khác họ (`omp`, `codex`, `deepseek_api`...).
+    - **UI Agent Inspector:** Bổ sung ô **Model (Agent Override)** ngay cạnh **Runner / Harness Binding** trong tab **`Playbook Agents`** (dạng dropdown `agy models` kèm nút `Refresh` khi chọn `agy`, tự reset override khi đổi sang harness khác họ, và hiển thị `<mention>→<runner>/<model>` trên Quick-Start card).
+
 ---
 
 ## 5. Kết quả Kiểm chứng Tự động (Verified Test & Build Summary)

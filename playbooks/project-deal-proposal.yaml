@@ -7,23 +7,24 @@ roles:
   ba:
     label: Business Analyst
     mention: "@ba"
-    profile: agy_flash
+    profile: agy
+    model: gemini-4-hydrogen-medium
     skills: [citation-discipline]
   sa:
     label: Solution Architect
     mention: "@sa"
-    profile: agy_pro
+    profile: agy
     skills: [citation-discipline]
   presales:
     label: Presales Lead
     mention: "@presales"
-    profile: agy_pro
+    profile: agy
     skills: [citation-discipline]
     can_write_artifacts: [proposal, client_qa]
   reviewer:
     label: Adversarial Deal Reviewer
     mention: "@reviewer"
-    profile: claude_reviewer
+    profile: claude
     skills: [adversarial-reviewer, citation-discipline]
 
 stages:

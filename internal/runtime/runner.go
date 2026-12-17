@@ -1903,6 +1903,7 @@ func (e *Engine) invokeRoleAttempt(
 		RoleLocalSkillsDir: persona.SkillsDir,
 		InlineSkills:       inlineSkills,
 		ProfileID:          role.Profile,
+		ModelOverride:      strings.TrimSpace(role.Model),
 		ChangeID:     changeID,
 		Prompt:       prompt,
 		OutputSchema: outputSchema,
@@ -2549,10 +2550,10 @@ func (e *Engine) resolveAttemptModel(res executor.ChainResult, role playbook.Rol
 	}
 	if cfg := e.snapshotConfig(); cfg != nil {
 		if prof, ok := cfg.RuntimeProfiles.Profiles[role.Profile]; ok {
-			return firstNonEmpty(prof.Model, prof.Executor, role.Profile)
+			return firstNonEmpty(role.Model, prof.Model, prof.Executor, role.Profile)
 		}
 	}
-	return role.Profile
+	return firstNonEmpty(role.Model, role.Profile)
 }
 
 func (e *Engine) resolveTargetModel(ctx context.Context, roomID, authorRoleID string, authorRole playbook.Role) string {
@@ -2578,10 +2579,10 @@ func (e *Engine) resolveTargetModel(ctx context.Context, roomID, authorRoleID st
 	}
 	if cfg := e.snapshotConfig(); cfg != nil {
 		if prof, ok := cfg.RuntimeProfiles.Profiles[authorRole.Profile]; ok {
-			return firstNonEmpty(prof.Model, prof.Executor, authorRole.Profile)
+			return firstNonEmpty(authorRole.Model, prof.Model, prof.Executor, authorRole.Profile)
 		}
 	}
-	return authorRole.Profile
+	return firstNonEmpty(authorRole.Model, authorRole.Profile)
 }
 
 func (e *Engine) backfillFindingModels(ctx context.Context, findingID, raisedByModel, targetModel string) {

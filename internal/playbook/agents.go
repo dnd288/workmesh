@@ -32,6 +32,7 @@ type RolePersona struct {
 	Label             string   `json:"label"`
 	Mention           string   `json:"mention"`
 	Profile           string   `json:"profile"`
+	Model             string   `json:"model,omitempty"`
 	Skills            []string `json:"skills,omitempty"`
 	LocalSkills       []string `json:"localSkills,omitempty"`
 	CanWriteArtifacts []string `json:"canWriteArtifacts,omitempty"`
@@ -77,6 +78,7 @@ func LoadRolePersona(agentsDir, playbookID, roleID string, role Role) RolePerson
 		Label:             role.Label,
 		Mention:           role.Mention,
 		Profile:           role.Profile,
+		Model:             role.Model,
 		Skills:            skillsCopy,
 		CanWriteArtifacts: canWriteCopy,
 	}

@@ -56,6 +56,7 @@ type wireChainRequest struct {
 	Skills               []string              `json:"skills,omitempty"`
 	InlineSkills         map[string]string     `json:"inlineSkills,omitempty"`
 	ProfileID            string                `json:"profileId"`
+	ModelOverride        string                `json:"modelOverride,omitempty"`
 	Prompt               string                `json:"prompt"`
 	SystemPrompt         string                `json:"systemPrompt,omitempty"`
 	OutputSchema         string                `json:"outputSchema,omitempty"`
@@ -84,6 +85,7 @@ func toWireChainRequest(req executor.ChainRequest) wireChainRequest {
 		Skills:               req.Skills,
 		InlineSkills:         req.InlineSkills,
 		ProfileID:            req.ProfileID,
+		ModelOverride:        req.ModelOverride,
 		Prompt:               req.Prompt,
 		SystemPrompt:         req.SystemPrompt,
 		OutputSchema:         req.OutputSchema,
@@ -113,6 +115,7 @@ func fromWireChainRequest(w wireChainRequest) executor.ChainRequest {
 		Skills:               w.Skills,
 		InlineSkills:         w.InlineSkills,
 		ProfileID:            w.ProfileID,
+		ModelOverride:        w.ModelOverride,
 		Prompt:               w.Prompt,
 		SystemPrompt:         w.SystemPrompt,
 		OutputSchema:         w.OutputSchema,

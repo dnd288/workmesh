@@ -611,12 +611,12 @@ public static class CultivationCalculator
 	// Check recorded fallback attempt in SQLite Attempt Lineage
 	hasFallback := false
 	for _, att := range detail.Attempts {
-		if att.FallbackReason != "" && att.ProfileID == "muse_coder" {
+		if att.FallbackReason != "" && att.ProfileID == "muse" {
 			hasFallback = true
 		}
 	}
 	if !hasFallback {
-		t.Fatalf("expected muse_coder fallback_reason recorded in execution_attempts: %+v", detail.Attempts)
+		t.Fatalf("expected muse fallback_reason recorded in execution_attempts: %+v", detail.Attempts)
 	}
 
 	// Verify merge really landed on main & dotnet test passes on main!
@@ -970,8 +970,8 @@ func TestE2E_Smoke4_CrashResumeRemoteWorkerMcpAndOTLP(t *testing.T) {
 			Name:          "Smoke Resume",
 			WorkspaceMode: domain.WorkspaceScratchRO,
 			Roles: map[string]playbook.Role{
-				"r_local":  {Label: "Local", Mention: "@local", Profile: "deepseek_flash"},
-				"r_remote": {Label: "Remote", Mention: "@remote", Profile: "claude_reviewer"},
+				"r_local":  {Label: "Local", Mention: "@local", Profile: "deepseek_api"},
+				"r_remote": {Label: "Remote", Mention: "@remote", Profile: "claude"},
 			},
 			Stages: []playbook.Stage{
 				{ID: "s1", Kind: "sequential", Role: "r_local", Prompt: "fast stage 1"},

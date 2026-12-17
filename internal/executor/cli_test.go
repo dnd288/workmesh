@@ -1091,3 +1091,163 @@ func TestWorkspaceMaterializesSoulMemoryAndNativeSkills(t *testing.T) {
 		t.Fatalf("expected clean git status after skill injection, err=%v out=%q", err, string(statusOut))
 	}
 }
+
+func TestFallbackChainModelOverridePrimaryOnly(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open memory store: %v", err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+
+	tmp := t.TempDir()
+	wsMgr := NewWorkspaceManager(filepath.Join(tmp, "data"), filepath.Join(tmp, "skills"))
+	cfg := &config.Config{
+		Port: 3090,
+		RuntimeProfiles: config.RuntimeProfilesConfig{
+			Profiles: map[string]config.ProfileConfig{
+				"agy": {
+					Executor:       "agy",
+					Model:          "gemini-pro-orchestrator-neon",
+					RetryOnSignals: []string{"429", "rate limit"},
+					Fallback:       []string{"omp"},
+				},
+				"omp": {
+					Executor: "omp",
+					Model:    "omp-default",
+				},
+			},
+		},
+	}
+
+	rm := &domain.Room{
+		PlaybookID:    "project-deal-proposal",
+		Title:         "Model Override Room",
+		Status:        domain.RoomRunning,
+		WorkspaceMode: domain.WorkspaceScratchRO,
+	}
+	if err := st.CreateRoom(ctx, rm); err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{
+		RoomID:      rm.ID,
+		TriggerKind: domain.TriggerInitialDAG,
+		Status:      domain.RunRunning,
+	}
+	if err := st.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	se := &domain.StageExecution{
+		RunID:     run.ID,
+		RoomID:    rm.ID,
+		StageID:   "discovery",
+		StageKind: "sequential",
+		RoleID:    "ba",
+		ActorID:   "act_sys_workmesh",
+		Status:    domain.StageRunning,
+	}
+	if err := st.CreateStageExecution(ctx, se); err != nil {
+		t.Fatal(err)
+	}
+	se2 := &domain.StageExecution{
+		RunID:     run.ID,
+		RoomID:    rm.ID,
+		StageID:   "discovery_fallback",
+		StageKind: "sequential",
+		RoleID:    "ba",
+		ActorID:   "act_sys_workmesh",
+		Status:    domain.StageRunning,
+	}
+	if err := st.CreateStageExecution(ctx, se2); err != nil {
+		t.Fatal(err)
+	}
+
+	// Sub-case 1: primary succeeds -> receives ModelOverride without mutating runner default
+	var seenAgyModel string
+	fc1 := NewFallbackChain(cfg, st, wsMgr, nil)
+	fc1.RegisterExecutor(&stubRoleExecutor{
+		typ: "agy",
+		fn: func(ctx context.Context, req ExecutionRequest, _ func(string)) (ExecutionResult, error) {
+			seenAgyModel = req.Profile.Model
+			return ExecutionResult{
+				AttemptID:    req.AttemptID,
+				ProfileID:    req.ProfileID,
+				ExecutorType: "agy",
+				ModelName:    req.Profile.Model,
+				ExitCode:     0,
+				RawOutput:    "ok",
+			}, nil
+		},
+	})
+	res1, err := fc1.Execute(ctx, ChainRequest{
+		Room:          *rm,
+		RunID:         run.ID,
+		StageExecID:   se.ID,
+		StageID:       "discovery",
+		RoleID:        "ba",
+		ProfileID:     "agy",
+		ModelOverride: "gemini-4-carbon-high",
+		Prompt:        "hi",
+	})
+	if err != nil {
+		t.Fatalf("primary model override execute failed: %v", err)
+	}
+	if seenAgyModel != "gemini-4-carbon-high" || res1.Attempt.ModelName != "gemini-4-carbon-high" {
+		t.Fatalf("expected overridden model gemini-4-carbon-high, got seen=%q attempt=%q", seenAgyModel, res1.Attempt.ModelName)
+	}
+	if cfg.RuntimeProfiles.Profiles["agy"].Model != "gemini-pro-orchestrator-neon" {
+		t.Fatalf("runner default model mutated: %q", cfg.RuntimeProfiles.Profiles["agy"].Model)
+	}
+
+	// Sub-case 2: primary returns 429 -> fallback runner receives its OWN default model, NOT primary override
+	var seenAgyFailModel, seenOmpFallbackModel string
+	fc2 := NewFallbackChain(cfg, st, wsMgr, nil)
+	fc2.RegisterExecutor(&stubRoleExecutor{
+		typ: "agy",
+		fn: func(ctx context.Context, req ExecutionRequest, _ func(string)) (ExecutionResult, error) {
+			seenAgyFailModel = req.Profile.Model
+			return ExecutionResult{
+				AttemptID:    req.AttemptID,
+				ProfileID:    req.ProfileID,
+				ExecutorType: "agy",
+				ModelName:    req.Profile.Model,
+				ExitCode:     1,
+				Stderr:       "429 rate limit",
+				ErrorMessage: "429",
+			}, fmt.Errorf("429 rate limit")
+		},
+	})
+	fc2.RegisterExecutor(&stubRoleExecutor{
+		typ: "omp",
+		fn: func(ctx context.Context, req ExecutionRequest, _ func(string)) (ExecutionResult, error) {
+			seenOmpFallbackModel = req.Profile.Model
+			return ExecutionResult{
+				AttemptID:    req.AttemptID,
+				ProfileID:    req.ProfileID,
+				ExecutorType: "omp",
+				ModelName:    req.Profile.Model,
+				ExitCode:     0,
+				RawOutput:    "omp recovered",
+			}, nil
+		},
+	})
+	res2, err := fc2.Execute(ctx, ChainRequest{
+		Room:          *rm,
+		RunID:         run.ID,
+		StageExecID:   se2.ID,
+		StageID:       "discovery_fallback",
+		RoleID:        "ba",
+		ProfileID:     "agy",
+		ModelOverride: "gemini-4-carbon-high",
+		Prompt:        "hi",
+	})
+	if err != nil {
+		t.Fatalf("fallback execute failed: %v", err)
+	}
+	if seenAgyFailModel != "gemini-4-carbon-high" {
+		t.Fatalf("expected primary attempt to use override, got %q", seenAgyFailModel)
+	}
+	if seenOmpFallbackModel != "omp-default" || res2.Attempt.ModelName != "omp-default" {
+		t.Fatalf("expected fallback runner to keep its own default model omp-default, got seen=%q attempt=%q", seenOmpFallbackModel, res2.Attempt.ModelName)
+	}
+}

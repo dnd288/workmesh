@@ -187,7 +187,7 @@ func TestSettingsCenterCRUDHotReloadAndProbes(t *testing.T) {
 	badRP := settingsPayload.RuntimeProfiles
 	badProfiles := make(map[string]config.ProfileConfig, len(badRP.Profiles))
 	for k, v := range badRP.Profiles {
-		if k != "agy_pro" {
+		if k != "agy" {
 			badProfiles[k] = v
 		}
 	}
@@ -406,7 +406,8 @@ func TestPlaybookRolePersonaAndSkillsCRUD(t *testing.T) {
 	roleBody, _ := json.Marshal(map[string]any{
 		"label":             "Security Auditor",
 		"mention":           "@security",
-		"profile":           "agy_neon",
+		"profile":           "agy",
+		"model":             "gemini-4-carbon-high",
 		"skills":            []string{"security-audit", "citation-discipline"},
 		"canWriteArtifacts": []string{"security_notes"},
 		"soulMd":            "# Security Soul\nChallenge every external integration.",
@@ -422,8 +423,10 @@ func TestPlaybookRolePersonaAndSkillsCRUD(t *testing.T) {
 	rawRoleResp, _ := io.ReadAll(roleResp.Body)
 	roleResp.Body.Close()
 
-	if !strings.Contains(string(rawRoleResp), "Challenge every external integration.") || !strings.Contains(string(rawRoleResp), `"security-audit"`) {
-		t.Fatalf("expected saved SOUL and skills in settings response, got: %s", string(rawRoleResp))
+	if !strings.Contains(string(rawRoleResp), "Challenge every external integration.") ||
+		!strings.Contains(string(rawRoleResp), `"security-audit"`) ||
+		!strings.Contains(string(rawRoleResp), `"gemini-4-carbon-high"`) {
+		t.Fatalf("expected saved SOUL, model override and skills in settings response, got: %s", string(rawRoleResp))
 	}
 
 	// 3. Deleting attached skill must return 400

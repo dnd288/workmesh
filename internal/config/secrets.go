@@ -53,7 +53,7 @@ var builtinSettingsSpecs = []SettingSpec{
 		Key:       "DEEPSEEK_API_KEY",
 		Group:     "providers",
 		Label:     "DeepSeek API Key",
-		Hint:      "Used by deepseek_flash Direct API profile and Jev LLM fallback",
+		Hint:      "Used by deepseek_api Direct API runner and System 1 LLM fallback",
 		IsSecret:  true,
 		InputType: "password",
 	},

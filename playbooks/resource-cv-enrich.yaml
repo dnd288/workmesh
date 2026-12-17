@@ -7,19 +7,20 @@ roles:
   presales:
     label: Presales Technical Lead
     mention: "@presales"
-    profile: agy_flash
+    profile: agy
+    model: gemini-4-hydrogen-medium
     skills: [citation-discipline]
     can_write_artifacts: [role_spec, enriched_cv, interview_kit]
   resource_mgr:
     label: Resource Manager
     mention: "@resource_mgr"
-    profile: opencode_matcher
+    profile: opencode
     skills: [citation-discipline]
     can_write_artifacts: [candidate_matches]
   hr_ta:
     label: HR / TA Compliance Auditor
     mention: "@hr_ta"
-    profile: claude_reviewer
+    profile: claude
     skills: [adversarial-reviewer, citation-discipline]
 
 stages:

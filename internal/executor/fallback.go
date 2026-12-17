@@ -41,6 +41,7 @@ type ChainRequest struct {
 	RoleLocalSkillsDir   string
 	InlineSkills         map[string]string
 	ProfileID            string
+	ModelOverride        string
 	Prompt               string
 	SystemPrompt         string
 	OutputSchema         string
@@ -177,6 +178,10 @@ func (fc *FallbackChain) Execute(ctx context.Context, req ChainRequest) (ChainRe
 
 	for idx, profID := range chain {
 		prof := cfg.RuntimeProfiles.Profiles[profID]
+		// Only override Model on the primary runner (idx == 0) so fallbacks onto other harnesses keep their own default model.
+		if idx == 0 && strings.TrimSpace(req.ModelOverride) != "" {
+			prof.Model = strings.TrimSpace(req.ModelOverride)
+		}
 		attemptNum := idx + 1
 		attemptID := domain.NewID("att")
 		rawToken := domain.NewSecretToken()

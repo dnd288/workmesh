@@ -351,6 +351,7 @@ export interface PlaybookRole {
   label: string;
   mention: string;
   profile: string;
+  model?: string;
   skills?: string[];
   canWriteArtifacts?: string[];
 }
@@ -543,6 +544,7 @@ export interface RolePersona {
   label: string;
   mention: string;
   profile: string;
+  model?: string;
   skills?: string[];
   localSkills?: string[];
   canWriteArtifacts?: string[];
