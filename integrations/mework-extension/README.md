@@ -22,11 +22,11 @@ Copy (recommended when running across WSL / separate hosts) or symlink **only th
 
 ```bash
 # Option A: Copy (safe across WSL <-> Linux boundaries)
-cp -r /home/mrdnd/src/workmesh/integrations/mework-extension/workmesh \
+cp -r /path/to/workmesh/integrations/mework-extension/workmesh \
   ~/src/mezon-assistant/extensions/workmesh
 
 # Option B: Symlink (same host)
-ln -s /home/mrdnd/src/workmesh/integrations/mework-extension/workmesh \
+ln -s /path/to/workmesh/integrations/mework-extension/workmesh \
   ~/src/mezon-assistant/extensions/workmesh
 ```
 
@@ -70,7 +70,7 @@ Configure the shared URL and HMAC secret on both `mework` and `workmesh`:
 
 | Variable | Side | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `WORKMESH_URL` | `mework` | `http://127.0.0.1:3090` | Workmesh HTTP base URL (use `http://100.76.162.19:3090` over Tailscale if `mework` runs on WSL). |
+| `WORKMESH_URL` | `mework` | `http://127.0.0.1:3090` | Workmesh HTTP base URL (use `http://<tailscale-ip>:3090` over Tailscale if `mework` runs on WSL). |
 | `WORKMESH_HMAC_SECRET` | `mework` & `workmesh` | *(empty in `mework`; required in prod)* | Shared secret used for `X-Workmesh-Signature` HMAC-SHA256 signing & verification. |
 | `MEWORK_WEBHOOK_SECRET` | `workmesh` / `mework` | Fallback to `WORKMESH_HMAC_SECRET` | Alternate env name honored by both Workmesh `config.Load()` and this extension. |
 | `WORKMESH_MEWORK_URL` | `workmesh` | *(empty = disabled)* | Mework base URL where Workmesh POSTs `pipeline: "workmesh_hitl"` to `/api/v1/webhook`. |

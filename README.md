@@ -1,0 +1,193 @@
+# Workmesh
+
+> **Author workflows in your coding CLI. Watch live multi-agent debates, diffs, and HITL approvals in one single Go binary.**
+
+[![Go Version](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
+[![React UI](https://img.shields.io/badge/Web_UI-React_19_%2B_Tailwind_v4-61DAFB?logo=react&logoColor=black)](./web)
+[![SQLite WAL](https://img.shields.io/badge/Storage-SQLite_WAL_%280_CGO%29-003B57?logo=sqlite&logoColor=white)](./internal/store)
+[![MCP Server](https://img.shields.io/badge/MCP-24_Tools_%28HTTP_%2B_Stdio%29-7C3AED)](./docs/MCP_AND_HARNESSES.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
+
+**Workmesh** is a standalone multi-agent **DAG War-Room Orchestrator** built for vibe-code teams.
+
+Instead of forcing developers into another heavy browser-based Kanban/YAML editor or re-implementing coding agents from scratch, Workmesh splits responsibilities cleanly:
+
+1. **Plug into your coding harness (`workmesh setup`)** — Install Workmesh MCP, vibe-coder skills, and the interactive `workmesh-builder` agent into **Antigravity (`agy`), Claude Code, OpenCode, Oh My Pi (`omp`), Codex, Cursor**, or universal `~/.agents/skills` in one interactive terminal wizard.
+2. **Design & launch from chat** — Describe what you want in plain language (zero YAML jargon). `workmesh-builder` interviews you one question at a time, pairs distinct host-ready harnesses/models for adversarial review, deploys validated Playbooks + per-role `SOUL.md`/`MEMORY.md`, and returns a clickable War-Room URL.
+3. **Watch & approve in the embedded Web UI (`:3090`)** — The React 19 Workbench focuses on **display, diff inspection, evidence verification, model ROI analytics, and 1-click HITL approval**.
+
+---
+
+## Why Workmesh?
+
+- **CLI-First, Zero API Keys Required** — Orchestrates your machine's already-authenticated CLI coding tools (`agy`, `claude`, `codex`, `muse`, `omp`, `opencode`, `pi`) with 1 runner per harness, per-agent model overrides, and strictly acyclic fallback chains. *(Direct OpenAI-compatible & Anthropic APIs remain optional.)*
+- **3-Tier Execution Saves Tokens (`System 0 -> 1 -> 2`)**:
+  - **System 0 (`command_gate`)**: Deterministic 0-token shell checks (unit tests, linters, schema validators, JSON KPI assertions).
+  - **System 1 (`decision_gate`)**: Fast millisecond routing & risk triage via Google Gemini Decision or TypeSafe Jev (with LLM/offline fallback) so code bugs retry inner loops without re-running expensive design stages.
+  - **System 2 (`parallel` / `sequential` / `review_loop`)**: Isolated worktree execution with cross-model adversarial review (`HALLUCINATION`, `MUST_FIX`, `RISK`, `JUDGMENT_CALL`) tied to strict `[ev:...]` citations.
+- **Host-Aware & Portable** — Probes both binaries and real local credential files before suggesting or assigning any CLI runner. Never routes agents onto unconfigured tools.
+- **Single Self-Contained Binary** — Compiles backend Go API + SSE hub + SQLite WAL (`modernc.org/sqlite`, no CGO) + embedded React 19 UI (`//go:embed all:dist`) into a single `workmesh` binary.
+- **No Unapproved Side Effects** — Local git merges, GitHub comments/PR updates, CRM write-backs, and one-way exports stay locked until a human clicks **Approve & Execute Action** (or triggers an authorized HITL gate).
+
+---
+
+## Architecture Overview
+
+```mermaid
+flowchart LR
+    Harnesses["Coding Harnesses (agy, claude, opencode, omp, codex, cursor)"]
+    Mcp["Workmesh MCP Server (/mcp HTTP & stdio)"]
+    Control["Single Go Binary (:3090 HTTP/SSE)"]
+    Dag["3-Tier DAG Engine (System 0 / 1 / 2)"]
+    Sqlite["SQLite WAL State & DebateLedger"]
+    Exec["Host-Ready Runners (CLI Accounts + APIs)"]
+    UI["Embedded React 19 UI (Display, Diff & HITL)"]
+    Targets["Targets (Git Worktrees, GitHub, CRM, .docx/.pdf)"]
+
+    Harnesses -->|"Chat: workmesh-builder / brainstorm / run"| Mcp
+    Mcp --> Control
+    Control --> Dag
+    Dag --> Sqlite
+    Dag -->|"SOUL.md + MEMORY.md + Skills"| Exec
+    Exec -->|"`workmesh step` scoped RPC"| Control
+    Control -->|"SSE Live Stream"| UI
+    UI -->|"Approve & Execute Action"| Targets
+```
+
+See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the deep architectural breakdown, SQLite tables, 3-Tier DAG internals, and Tailscale multi-node workers.
+
+---
+
+## 60-Second Quick Start
+
+### Prerequisites
+
+- **Go `1.26+`**
+- **Bun** (to build the React 19 frontend embedded into the binary)
+- **Git** (`>= 2.25` recommended for worktrees)
+- At least one logged-in CLI coding harness (`agy`, `claude`, `opencode`, `omp`, `codex`, `muse`, or `pi`), or an API key such as `DEEPSEEK_API_KEY`
+
+### 1. Clone & Build Single Binary
+
+```bash
+git clone https://github.com/dnd288/workmesh.git
+cd workmesh
+make build
+```
+
+This builds `web/dist` via `bun run build` and embeds it into `./workmesh`.
+
+### 2. Run the Interactive Harness Installer
+
+```bash
+./workmesh setup
+```
+
+`workmesh setup` scans your machine and launches an interactive terminal wizard:
+1. **Select Coding Harnesses** (`Space` to toggle, `Enter` to continue) — pre-selects only detected/logged-in harnesses (`Antigravity`, `Claude Code`, `OpenCode`, `Oh My Pi`, `OpenAI Codex`, `Cursor`, `Universal ~/.agents/skills`).
+2. **Choose MCP Transport** — **Streamable HTTP** (`http://127.0.0.1:3090/mcp`, instant hot-reload) or **Stdio** (`workmesh mcp`).
+3. **Sync Host Runners** — Generates `configs/runtime-profiles.yaml` for your logged-in runners with strictly acyclic fallback chains and cleanly rebinds any orphaned playbook roles.
+4. **Preview & Confirm** — Merges only the `workmesh` entry into existing MCP JSON/TOML files without touching your other servers, symlinks skills, and safely separates legacy symlinks before writing agent files.
+
+### 3. Start the Display & Control-Plane Server
+
+```bash
+./workmesh serve
+# Or expose safely on loopback + your Tailscale IP (never 0.0.0.0):
+./start.sh --tailscale
+```
+
+Open **`http://127.0.0.1:3090`** in your browser.
+
+### 4. Design or Launch Workflows Right From Your CLI
+
+- **Design a custom Playbook via interactive chat (Antigravity):**
+  ```bash
+  agy --agent workmesh-builder
+  ```
+- **Or in Claude Code / OpenCode / OMP / Codex / Cursor:**
+  Ask your agent to use `workmesh-brainstorm` (guided zero-jargon interview + MCP deployment) or `workmesh-run` (offload the current task/repo/PR to a live War-Room and return `http://127.0.0.1:3090/?room=<roomId>`).
+
+---
+
+## Supported Harnesses (`workmesh setup`)
+
+| Target | MCP Config Merged | Skills Installed | Agent Installed | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **Antigravity (`agy`)** | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/skills/` | `~/.gemini/config/agents/workmesh-builder/agent.md` | Full MCP + portable `workmesh-builder` custom agent |
+| **Claude Code (`claude`)** | `~/.claude.json` | `~/.claude/skills/` | `~/.claude/agents/workmesh-builder.md` | Preserves all existing settings & `mcpServers` |
+| **OpenCode (`opencode`)** | `~/.config/opencode/opencode.json` | `~/.config/opencode/skills/` | — | OpenCode v2 `mcp.servers` (`type: "remote"`, `oauth: false` or `type: "local"`) |
+| **Oh My Pi (`omp`)** | `~/.omp/agent/mcp.json` | `~/.omp/agent/skills/` | — | Ready for `omp` MCP & `--skill` loading |
+| **OpenAI Codex (`codex`)** | `~/.codex/config.toml` | `~/.codex/skills/` | — | Safe idempotent `[mcp_servers.workmesh]` TOML upsert |
+| **Cursor (`cursor`)** | `~/.cursor/mcp.json` | `~/.agents/skills/` | — | Standard `mcpServers.workmesh` entry |
+| **Universal (`universal`)** | — | `~/.agents/skills/` | — | Shared skill folder discovered by `muse`, `pi`, `omp`, `codex`, `opencode` |
+
+---
+
+## Bundled Skills & Builder Agent
+
+| Component | Path | Purpose |
+| :--- | :--- | :--- |
+| **`workmesh-builder`** | [`.agents/agents/workmesh-builder/agent.md`](./.agents/agents/workmesh-builder/agent.md) | Zero-jargon `/grill-me` architect agent that inspects your host via MCP, proposes 2 DAG topologies, and deploys Playbooks + personas. |
+| **`workmesh-brainstorm`** | [`skills/workmesh-brainstorm/SKILL.md`](./skills/workmesh-brainstorm/SKILL.md) | 4-phase interactive discovery -> 1-question interview -> Lean vs Adversarial brainstorm -> MCP deploy protocol. |
+| **`workmesh-architect`** | [`skills/workmesh-architect/SKILL.md`](./skills/workmesh-architect/SKILL.md) | Direct MCP control-plane playbook/role/skill authoring & hot-reload skill. |
+| **`workmesh-run`** | [`skills/workmesh-run/SKILL.md`](./skills/workmesh-run/SKILL.md) | Offload a task, PR, bug, or brief from any repo into a War-Room and return `http://127.0.0.1:3090/?room=<roomId>`. |
+| **`adversarial-reviewer`** | [`skills/adversarial-reviewer/SKILL.md`](./skills/adversarial-reviewer/SKILL.md) | Forces critical findings to verify raw evidence `[ev:...]` and emit structured `DebateLedger` verdicts. |
+| **`citation-discipline`** | [`skills/citation-discipline/SKILL.md`](./skills/citation-discipline/SKILL.md) | Blocks unverified claims outside original sources (`[NEED_VERIFY]`, `[ASSUMPTION]`). |
+| **`openspec-tdd-worker`** | [`skills/openspec-tdd-worker/SKILL.md`](./skills/openspec-tdd-worker/SKILL.md) | Isolated `git_worktree` TDD worker protocol with `workmesh step` progress reporting. |
+
+---
+
+## Included Playbooks & Starter Recipes
+
+Workmesh ships with 3 validated reference Playbooks ready out of the box (and `workmesh-builder` includes 4 starter recipes for **PR / Code Review**, **Feature Factory TDD**, **Research & Proposal**, and **Bug Hunt & Fix**):
+
+1. **[`project-deal-proposal`](./playbooks/project-deal-proposal.yaml)** (`scratch_ro`): Parallel BA + SA analysis -> Presales proposal draft -> System 1 commercial risk gate -> cross-model adversarial `review_loop` -> `.docx`/`.pdf` export & HITL approval.
+2. **[`resource-cv-enrich`](./playbooks/resource-cv-enrich.yaml)** (`scratch_ro`): Normalize client requirements -> match internal CV pool -> enrich CV strictly from source evidence -> 3-way HR/TA anti-hallucination audit + interview kit -> side-by-side HITL diff.
+3. **[`spec-driven-code-factory`](./playbooks/spec-driven-code-factory.yaml)** (`git_worktree`, `sequential_children` batching): Lore/spec research -> static data catalog extraction -> nested outer/inner `loop_group` (OpenSpec validate `System 0` -> TDD implementation -> `dotnet test` `System 0` -> `decision_gate` `System 1` failure triage -> Monte Carlo balance KPI assert `System 0`) -> pre-merge canon gate -> HITL `--no-ff` merge.
+
+---
+
+## CLI Command Reference
+
+| Command | Description |
+| :--- | :--- |
+| `workmesh setup` *(alias `init`)* | Interactive TUI installer: detect ready CLIs, plug MCP/skills/agents into selected harnesses, sync `configs/runtime-profiles.yaml` (`--yes`, `--dry-run`, `--harnesses`, `--transport`, `--port`, `--sync-runners`, `--copy`, `--plain`, `--root`). |
+| `workmesh serve` | Start the Workmesh HTTP/SSE control plane, `/mcp` Streamable HTTP server, and embedded React 19 UI (`--port`, `--bind`, `--tailscale`, `--db`, `--profiles`, `--playbooks`, `--skills`). |
+| `workmesh mcp` | Start the stdio MCP server (`--root` auto-detected from binary dir) or print setup JSON snippets via `workmesh mcp config`. |
+| `workmesh doctor` | Verify SQLite writability, required/optional tools (`git`, `dotnet`, `gh`, `libreoffice`, `pdftotext`, `openspec`, `mello-cli`), real CLI login readiness, evaluators, and API key presence. |
+| `workmesh validate` | Validate `configs/runtime-profiles.yaml` (acyclic fallback chains, presets, skills) and all `playbooks/*.yaml` (acyclic DAG, `max_loops <= 3`). |
+| `workmesh worker` | Run a remote Tailscale worker agent polling the control plane (`--server`, `--capabilities`, `--secret`). |
+| `workmesh step` | Scoped per-attempt helper CLI for agents (`post-message`, `add-finding`, `write-artifact`, `resolve-finding`, `list-evidence`, `assert-json`, `validate-openspec`, `merge-worktree`). |
+| `workmesh export` | Export any stored artifact version from SQLite to `.docx` (pure-Go OOXML), `.pdf`, or `.md`. |
+
+---
+
+## Documentation Index
+
+- **[Architecture Guide](./docs/ARCHITECTURE.md)** — Binary layout, 3-Tier DAG engine, workspace isolation, persona/memory sync-back, host-aware runner probing, SQLite schema, and Tailscale workers.
+- **[Playbooks & Agent Personas](./docs/PLAYBOOKS.md)** — Chat-first creation vs YAML reference, all 7 stage kinds, `SOUL.md`/`MEMORY.md`, skills injection, and validation rules.
+- **[MCP & Harness Integration](./docs/MCP_AND_HARNESSES.md)** — `workmesh setup` internals, generated MCP configs per CLI, HTTP vs stdio MCP, and full reference for all 24 MCP tools, resources, and prompts.
+- **[Web UI & HITL Guide](./docs/WEB_UI_AND_HITL.md)** — Display-first War-Room workbench, live DAG timeline, Debate Matrix, diffs, `?room=` deep-linking, and the slim 3-tab Workbench Overview.
+- **[Design History & Decision Log](./docs/DECISIONS.md)** — Chronological architectural decisions & verified engineering milestones.
+- **[TDAH Batch Factory Quickstart](./docs/TDAH_QUICKSTART.md)** — Runbook for `spec-driven-code-factory` + [`scripts/tdah-init.sh`](./scripts/tdah-init.sh).
+- **[Mework Bridge Extension](./integrations/mework-extension/README.md)** — Optional webhook/DM approval bridge for Mework.
+
+---
+
+## Development
+
+```bash
+make vet         # Run go vet ./...
+make test-race   # Run full Go race-detector suite across all packages
+make ui          # Build React 19 UI with bun
+make build       # Build UI + compile embedded single binary ./workmesh
+make validate    # Validate runtime-profiles.yaml and playbooks/*.yaml
+make doctor      # Inspect local environment, CLIs, tools, and evaluators
+```
+
+---
+
+## License
+
+Released under the [MIT License](./LICENSE).

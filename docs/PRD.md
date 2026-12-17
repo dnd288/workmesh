@@ -2,7 +2,7 @@
 
 > **Phiên bản:** v2.0  
 > **Ngày cập nhật:** 2026-12-17  
-> **Workspace mục tiêu:** `/home/mrdnd/src/workmesh`  
+> **Workspace mục tiêu:** `<repo-root>/workmesh`  
 > **Đóng gói & Runtime:** Single Go Binary (`workmesh`: `serve` | `worker` | `step`) + Embedded React 19 UI  
 > **Cổng dịch vụ mặc định:** `:3090` (loopback `127.0.0.1:3090`, tùy chọn `--tailscale`; tránh đụng `:3080` của `sunshine-dsh`, `:5090` của `sunshine-collector`, `:8080` của `mework`)
 
@@ -30,7 +30,7 @@ Trong hệ sinh thái làm việc hằng ngày có hai nhóm tác vụ phức t�
 
 | Thành phần | Vai trò & Ranh giới trách nhiệm (Single Responsibility) | Mức độ phụ thuộc |
 | :--- | :--- | :--- |
-| **`workmesh`** | Lõi điều phối độc lập (`/home/mrdnd/src/workmesh`): quản lý Room, Batch/Epic Runner, Evidence Pack, Runtime Profiles & Skills, 3-Tier DAG Engine (`System 0/1/2`), DebateLedger, Attempt Lineage, Artifact Diff, và Embedded React 19 Workbench. | **Core Standalone** |
+| **`workmesh`** | Lõi điều phối độc lập (`<repo-root>/workmesh`): quản lý Room, Batch/Epic Runner, Evidence Pack, Runtime Profiles & Skills, 3-Tier DAG Engine (`System 0/1/2`), DebateLedger, Attempt Lineage, Artifact Diff, và Embedded React 19 Workbench. | **Core Standalone** |
 | **`Local Git Repo / GitHub`** | Adapter bản địa làm việc trực tiếp với thư mục git local (`git worktree`, commit/merge, chuẩn hóa `.doc`/`.pdf`/`.docx`) và GitHub Issues/PR qua `gh` / REST. | **Native Adapter** |
 | **`ncc-crm-v2`** | System of Record thương mại (tùy chọn): Deals, Quotes, Rate Cards, Resource Requests, Employees, Skills, Attachments, Mezon Targets. Chỉ bị ghi ngược (comment/attachment) sau khi người dùng bấm Approve. | **Optional Adapter** |
 | **`mework`** (`mezon-assistant`) | Daemon Go + NATS JetStream chạy 24/7 (tùy chọn): Event Router bắt webhook CRM/Mezon, kéo lịch sử Mezon gửi sang Workmesh, và nhận callback tạo Async HITL Approval Card trên Mezon DM qua `extensions/workmesh/` (`Plugin API v1`). | **Optional Bridge** |

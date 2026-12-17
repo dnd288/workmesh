@@ -2,7 +2,7 @@
   "playbookId": "spec-driven-code-factory",
   "title": "TDAH Pure .NET — 7-Frame Game Engine Batch Factory",
   "sourceType": "local_repo",
-  "repoPath": "/home/mrdnd/src/tdah-mezon-dotnet",
+  "repoPath": "/path/to/tdah-mezon-dotnet",
   "baseBranch": "main",
   "autoStart": true,
   "batchItems": [

@@ -1,6 +1,6 @@
 /**
  * Copies text to clipboard with an HTTP-safe fallback for non-HTTPS origins
- * (such as http://100.76.162.19:3090 over Tailscale).
+ * (such as http://100.64.x.y:3090 over Tailscale).
  */
 export async function copyToClipboard(text: string): Promise<boolean> {
   if (typeof navigator !== "undefined" && window.isSecureContext && navigator.clipboard?.writeText) {

@@ -6,11 +6,11 @@ Runbook 3 bước để khởi tạo repo TDAH độc lập từ tài liệu thi
 
 ## Bước 1 — Khởi tạo Repo TDAH Pure `.NET` + OpenSpec (`scripts/tdah-init.sh`)
 
-Chạy script từ thư mục `/home/mrdnd/src/workmesh`:
+Chạy script từ thư mục root của Workmesh (`/path/to/workmesh`):
 
 ```bash
-cd /home/mrdnd/src/workmesh
-./scripts/tdah-init.sh /path/to/TDAH_Version1.01.doc /home/mrdnd/src/tdah-mezon-dotnet
+cd /path/to/workmesh
+./scripts/tdah-init.sh /path/to/TDAH_Version1.01.doc /path/to/tdah-mezon-dotnet
 ```
 
 Script thực hiện tự động:
@@ -25,19 +25,19 @@ Script thực hiện tự động:
 ### 2.1. Bật Workmesh Server
 
 ```bash
-cd /home/mrdnd/src/workmesh
-./workmesh doctor          # Kiểm tra go, dotnet, libreoffice, 7 CLIs & Jev
-./start.sh --tailscale     # Bind 127.0.0.1:3090 và 100.76.162.19:3090
+cd /path/to/workmesh
+./workmesh doctor          # Kiểm tra go, dotnet, libreoffice, CLIs & Jev
+./start.sh --tailscale     # Bind 127.0.0.1:3090 và <tailscale-ip>:3090
 ```
 
 ### 2.2. Nạp Intake (Chọn 1 trong 2 cách)
 
 - **Cách A — Qua Web UI (`:3090`):**
-  1. Mở `http://127.0.0.1:3090` (hoặc `http://100.76.162.19:3090` qua Tailscale).
-  2. Bấm **New Room** → chọn **Local Git Repo** → trỏ tới `/home/mrdnd/src/tdah-mezon-dotnet` → chọn Playbook **`spec-driven-code-factory`** và danh sách 7 Khung.
+  1. Mở `http://127.0.0.1:3090` (hoặc `http://<tailscale-ip>:3090` qua Tailscale).
+  2. Bấm **New Room** → chọn **Local Git Repo** → trỏ tới `/path/to/tdah-mezon-dotnet` → chọn Playbook **`spec-driven-code-factory`** và danh sách 7 Khung.
 
 - **Cách B — Qua `curl` với `examples/tdah-intake.json`:**
-  *(Nếu dùng đường dẫn repo khác `/home/mrdnd/src/tdah-mezon-dotnet`, sửa field `"repoPath"` trong `examples/tdah-intake.json` trước khi POST.)*
+  *(Sửa field `"repoPath"` trong `examples/tdah-intake.json` trỏ tới đường dẫn repo TDAH của bạn trước khi POST.)*
 
   ```bash
   curl -sS -X POST http://127.0.0.1:3090/api/rooms \
@@ -76,6 +76,6 @@ bun add -g @fission-ai/openspec
 # hoặc: npm install -g @fission-ai/openspec
 
 # Kiểm tra trong repo TDAH
-cd /home/mrdnd/src/tdah-mezon-dotnet
+cd /path/to/tdah-mezon-dotnet
 openspec --version
 ```

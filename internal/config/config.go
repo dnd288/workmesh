@@ -337,7 +337,7 @@ func DetectTailscaleIP() string {
 			return ip
 		}
 	}
-	return "100.76.162.19"
+	return ""
 }
 
 func CheckBinary(name, explicitPath string, required bool, note string) ToolCheck {

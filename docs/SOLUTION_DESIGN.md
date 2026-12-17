@@ -2,9 +2,9 @@
 
 > **Phiên bản:** v2.0  
 > **Ngày cập nhật:** 2026-12-17  
-> **Workspace mục tiêu:** `/home/mrdnd/src/workmesh`  
-> **Runtime & Đóng gói:** Go `1.26+` *(xác minh trên `x300`: `go1.27.4`)* · `modernc.org/sqlite` *(WAL, 0 CGO)* · React 19 + Vite 6 + Tailwind CSS v4 *(`bun` build, nhúng qua `//go:embed all:dist`)*  
-> **Cổng dịch vụ mặc định:** `:3090` *(bind `127.0.0.1:3090`, bật `--tailscale` mới bind `100.76.162.19:3090`; tránh đụng `:3080` của `sunshine-dsh`, `:5090` của `sunshine-collector`, `:8080` của `mework`)*
+> **Workspace mục tiêu:** `<repo-root>/workmesh`  
+> **Runtime & Đóng gói:** Go `1.26+` · `modernc.org/sqlite` *(WAL, 0 CGO)* · React 19 + Vite 6 + Tailwind CSS v4 *(`bun` build, nhúng qua `//go:embed all:dist`)*  
+> **Cổng dịch vụ mặc định:** `:3090` *(bind `127.0.0.1:3090`, bật `--tailscale` mới bind `<tailscale-ip>:3090`; tránh đụng `:3080` của `sunshine-dsh`, `:5090` của `sunshine-collector`, `:8080` của `mework`)*
 
 ---
 
@@ -90,7 +90,7 @@
   - `.pdf`: trích xuất qua `pdftotext` (Poppler) hoặc pure-Go fallback.
   - `.docx` / `.doc` cũ (ví dụ `TDAH_Version1.01.doc` 114 trang): tự động chuẩn hóa ngay lúc intake qua `libreoffice --headless --convert-to txt` (hoặc `antiword` / `pandoc`), lưu bản `.md`/`.txt` kèm **Table of Contents index** vào `EvidencePack` để agent đọc đúng section mà không bị rác encoding nhị phân.
 
-### 2.2. Cấu trúc thư mục `/home/mrdnd/src/workmesh`
+### 2.2. Cấu trúc thư mục `<repo-root>/workmesh`
 
 ```text
 workmesh/
@@ -450,7 +450,7 @@ profiles:
 
   agy_pro:
     executor: agy
-    binary: "/home/mrdnd/.local/bin/agy"
+    binary: "~/.local/bin/agy"
     model: "gemini-pro"
     permissions: worktree_coder
     timeout_sec: 900
@@ -458,14 +458,14 @@ profiles:
 
   agy_flash:
     executor: agy
-    binary: "/home/mrdnd/.local/bin/agy"
+    binary: "~/.local/bin/agy"
     model: "gemini-flash"
     permissions: read_only_scratch
     timeout_sec: 300
 
   claude_reviewer:
     executor: claude
-    binary: "/home/mrdnd/.local/state/omarchy/agent-accounts/bin/claude"
+    binary: "~/.local/state/omarchy/agent-accounts/bin/claude"
     model: "sonnet"
     permissions: read_only_scratch
     timeout_sec: 600
@@ -474,13 +474,13 @@ profiles:
 
   codex_reviewer:
     executor: codex
-    binary: "/home/mrdnd/.local/state/omarchy/agent-accounts/bin/codex"
+    binary: "~/.local/state/omarchy/agent-accounts/bin/codex"
     permissions: read_only_scratch
     timeout_sec: 600
 
   muse_coder:
     executor: muse
-    binary: "/home/mrdnd/.local/share/mise/shims/muse"
+    binary: "~/.local/share/mise/shims/muse"
     unset_env: ["META_API_KEY"]   # Bắt buộc: ép chạy subscription quota, không đốt pay-as-you-go
     permissions: worktree_coder
     timeout_sec: 1200
@@ -490,7 +490,7 @@ profiles:
 
   omp_coder:
     executor: omp
-    binary: "/home/mrdnd/.local/share/mise/shims/omp"
+    binary: "~/.local/share/mise/shims/omp"
     max_time: "25m"
     permissions: worktree_coder
     timeout_sec: 1500
@@ -781,13 +781,13 @@ Thay vì chỉ phụ thuộc vào regex bắt JSON từ stdout dễ vỡ của C
 
 | Executor | Binary thực tế trên `x300` | Headless Arguments | Cơ chế kiểm soát |
 | :--- | :--- | :--- | :--- |
-| `claude` | `/home/mrdnd/.local/state/omarchy/agent-accounts/bin/claude` | `-p <prompt> --dangerously-skip-permissions [--model <m>] --output-format stream-json --verbose` | Parse NDJSON delta + timeout kill PGID |
-| `agy` | `/home/mrdnd/.local/bin/agy` | `-p <prompt> --dangerously-skip-permissions [--model <m>] --output-format stream-json` | Parse NDJSON delta + timeout |
+| `claude` | `~/.local/state/omarchy/agent-accounts/bin/claude` | `-p <prompt> --dangerously-skip-permissions [--model <m>] --output-format stream-json --verbose` | Parse NDJSON delta + timeout kill PGID |
+| `agy` | `~/.local/bin/agy` | `-p <prompt> --dangerously-skip-permissions [--model <m>] --output-format stream-json` | Parse NDJSON delta + timeout |
 | `opencode` | `/usr/bin/opencode` | `run [--model <m>] --format json <prompt>` | JSON line stream |
-| `codex` | `/home/mrdnd/.local/state/omarchy/agent-accounts/bin/codex` | `exec [--model <m>] --json <prompt>` | JSON event stream |
+| `codex` | `~/.local/state/omarchy/agent-accounts/bin/codex` | `exec [--model <m>] --json <prompt>` | JSON event stream |
 | `pi` | `/usr/bin/pi` | `-p --mode json [--model <m>] <prompt>` | JSON event stream |
-| `muse` | `/home/mrdnd/.local/share/mise/shims/muse` | `exec --json [--model <m>] --prompt-file .workmesh/PROMPT.md` | **`unset_env: ["META_API_KEY"]`** ép dùng subscription |
-| `omp` | `/home/mrdnd/.local/share/mise/shims/omp` | `-p --mode json --no-title [--max-time <d>] [--model <m>] [--output-schema <file>] <prompt>` | JSON mode + strict `--output-schema` |
+| `muse` | `~/.local/share/mise/shims/muse` | `exec --json [--model <m>] --prompt-file .workmesh/PROMPT.md` | **`unset_env: ["META_API_KEY"]`** ép dùng subscription |
+| `omp` | `~/.local/share/mise/shims/omp` | `-p --mode json --no-title [--max-time <d>] [--model <m>] [--output-schema <file>] <prompt>` | JSON mode + strict `--output-schema` |
 | `api` | Built-in Go `net/http` | OpenAI `/chat/completions` & Anthropic `/v1/messages` SSE | Auto stream-recovery & backoff |
 
 **FallbackChain (`internal/executor/fallback.go`):** Mỗi lần spawn fail, matcher kiểm tra exit code + regex `retry_on_signals` (`429`, `rate limit`, `rate_limit`, `quota`, `too many requests`, `5-hour`, `weekly limit`, timeout exit `124`) → tự động tạo `execution_attempts` kế tiếp với profile trong `fallback[]` và ghi `fallback_reason`.
@@ -813,7 +813,7 @@ Thay vì chỉ phụ thuộc vào regex bắt JSON từ stdout dễ vỡ của C
 
 ### 5.6. Control Plane ↔ Worker Seam (`workmesh worker`)
 - **Phase 1 mặc định (`InProcessWorker`):** `workmesh serve` chạy worker pool ngay trong process bằng goroutines, gọi qua interface `WorkerTransport`.
-- **Phase 2 mở rộng (`workmesh worker` Daemon):** Chạy `workmesh worker --server http://100.76.162.19:3090 --capabilities claude,dotnet` trên máy phụ (ví dụ giữa `x300` và `wsl` qua Tailscale) để san tải hoặc chạy agent cần tool riêng của máy đó. Server điều phối bằng hàng đợi SQLite + heartbeat trên bảng `workers`.
+- **Phase 2 mở rộng (`workmesh worker` Daemon):** Chạy `workmesh worker --server http://<tailscale-ip>:3090 --capabilities claude,dotnet` trên máy phụ (ví dụ qua Tailscale) để san tải hoặc chạy agent cần tool riêng của máy đó. Server điều phối bằng hàng đợi SQLite + heartbeat trên bảng `workers`.
 
 ---
 
@@ -829,7 +829,7 @@ Tất cả adapter implement 2 interface tùy chọn `EvidenceAdapter` và `Acti
    - Dùng `gh` CLI (đã cài sẵn `/usr/bin/gh`) hoặc GitHub REST API: lấy danh sách/nội dung Issue & PR comment thành `[ev:gh_issue_#]`, tạo label/issue cho Batch Factory, đăng summary comment sạch và đóng Issue sau khi qua gate/`Approve`.
 3. **`NccCrmAdapter` (Optional — Phase 1):**
    - Xác thực `Authorization: Bearer <CRM_API_TOKEN>`.
-   - Endpoints đọc đã xác minh trên `/home/mrdnd/src/ncc-crm-v2`: `GET /deals/:id`, `/deals/:id/quotes`, `/deal-resource-requests`, `/rate-cards`, `/rate-cards/resolve`, `/employees`, `/skills/batch`, `/comments?entityType=deal&entityId=:id`, `/attachments/download/:id`, `/mezon/targets?entityType=deal&entityId=:id`.
+   - Endpoints đọc hỗ trợ CRM backend (`ncc-crm-v2`): `GET /deals/:id`, `/deals/:id/quotes`, `/deal-resource-requests`, `/rate-cards`, `/rate-cards/resolve`, `/employees`, `/skills/batch`, `/comments?entityType=deal&entityId=:id`, `/attachments/download/:id`, `/mezon/targets?entityType=deal&entityId=:id`.
    - *Gap đã ghi nhận:* `ncc-crm-v2` chưa có endpoint GET raw cho `mezon_message_logs` (route `POST /mezon/summary/sync/:dealId` hiện chỉ là placeholder). Workmesh giải quyết bằng cách nhận `mezonMessages[]` qua payload từ `mework` (đọc từ MCP `:3179`) hoặc cho dán/upload trực tiếp ở Web UI.
    - Endpoints ghi (**chỉ chạy sau `POST /api/rooms/:id/approve`**): `POST /comments`, `POST /attachments/deal/:id`. Hỗ trợ `CRM_MOCK_MODE=true` bằng fixture JSON khi dev/test offline.
 4. **`CvPoolAdapter` (Optional — Phase 1):**
@@ -879,14 +879,14 @@ Sự kiện real-time đẩy về React UI:
 - Build tĩnh bằng `bun run build` → `web/dist/` được Go nhúng trực tiếp thành binary duy nhất.
 - **Debate Matrix & Verdict Controls:** Cho phép bấm chọn `Option A/B` cho `JUDGMENT_CALL` và đánh dấu `Accept` / `Dismiss` trên từng finding để tự động cập nhật bảng **Model Friction & ROI**.
 - **Attempt Lineage Drawer & Jev Inspector:** Bấm vào bất kỳ node nào trên DAG Strip để xem log của từng Attempt (`attempt 1` fail `429` → `attempt 2` pass) và bảng phân phối xác suất của `Jev`.
-- **Clipboard Fallback trên HTTP Tailscale:** Giữ helper fallback `execCommand('copy')` (đã kiểm chứng trên `sunshine-dsh`) để Copy Proposal / CV chạy trơn tru trên URL `http://100.76.162.19:3090`.
+- **Clipboard Fallback trên HTTP Tailscale:** Giữ helper fallback `execCommand('copy')` để Copy Proposal / CV chạy trơn tru trên URL HTTP qua Tailscale (`http://100.64.x.y:3090`).
 
 ---
 
 ## 8. Bảo mật, Guardrails & Kế hoạch Kiểm thử
 
 ### 8.1. Guardrails
-1. **Network Isolation:** Mặc định bind `127.0.0.1:3090`. Chỉ khi chạy `./start.sh --tailscale` mới bind đúng Tailscale IP (`100.76.162.19:3090`), không mở `0.0.0.0`.
+1. **Network Isolation:** Mặc định bind `127.0.0.1:3090`. Chỉ khi chạy `./start.sh --tailscale` mới bind đúng Tailscale IP (`<tailscale-ip>:3090`), không mở `0.0.0.0`.
 2. **Scoped `attempt_token` cho `workmesh step`:** Mỗi attempt sinh ngẫu nhiên 1 token ngắn hạn có quyền ghi duy nhất vào `room_id`/`run_id` của chính nó qua loopback; token hết hiệu lực ngay khi attempt kết thúc.
 3. **HMAC-SHA256 Webhook Auth:** Xác thực chữ ký header `X-Workmesh-Signature` giữa `mework` ↔ `workmesh`.
 4. **No Unapproved Side-Effects:** Mọi adapter ghi ra ngoài (`CRM`, `GitHub`, `Mezon`) hoặc merge nhạy cảm khi có `hitl_approval` đều bị khóa ở tầng Go code (`permission_policy: confirm`) nếu chưa có bản ghi `APPROVE_SYNC` trong `hitl_decisions`. Mọi executor không bao giờ được truyền CRM JWT hay secret `.env` của hệ thống ngoài vào môi trường chạy agent (đồng thời áp `unset_env` như đã cấu hình cho `muse`).

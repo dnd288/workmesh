@@ -702,7 +702,7 @@ func TestMeworkAdapter_HMACAndHITLWebhook(t *testing.T) {
 		PlaybookID:     "project-deal-proposal",
 		Status:         domain.RoomWaitingHITL,
 		MezonChannelID: "mz_ch_42",
-	}, "http://100.76.162.19:3090/rooms/rm_42", 2, "2 findings waiting HITL")
+	}, "http://100.64.0.10:3090/rooms/rm_42", 2, "2 findings waiting HITL")
 	if err != nil {
 		t.Fatalf("send HITL webhook: %v", err)
 	}

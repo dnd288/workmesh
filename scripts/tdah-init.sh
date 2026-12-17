@@ -18,7 +18,7 @@ Arguments:
   --force            Allow initializing into an existing non-git directory
 
 Examples:
-  ./scripts/tdah-init.sh ~/docs/TDAH_Version1.01.doc /home/mrdnd/src/tdah-mezon-dotnet
+  ./scripts/tdah-init.sh ~/docs/TDAH_Version1.01.doc /path/to/tdah-mezon-dotnet
 EOF
 }
 
@@ -847,7 +847,7 @@ Next Steps — Launch Workmesh Intake:
 
   2) Open Workmesh Web UI:
        Localhost : http://127.0.0.1:3090
-       Tailscale : http://100.76.162.19:3090
+       Tailscale : http://<tailscale-ip>:3090
 
   3) Or launch the 7-Frame Batch Factory via curl:
        python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["repoPath"]=sys.argv[2]; print(json.dumps(d))' \\

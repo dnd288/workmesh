@@ -470,7 +470,7 @@ const IntakeModal: React.FC<IntakeModalProps> = ({
       setTitle("TDAH Pure .NET Engine — 7-Frame Batch");
     }
     if (!repoPath.trim()) {
-      setRepoPath("/home/mrdnd/src/tdah-mezon-dotnet");
+      setRepoPath("/path/to/tdah-mezon-dotnet");
     }
     setBaseBranch("main");
     setBatchItems(TDAH_SEVEN_FRAMES.map((item) => ({ ...item })));
@@ -725,7 +725,7 @@ const IntakeModal: React.FC<IntakeModalProps> = ({
                       type="text"
                       value={repoPath}
                       onChange={(e) => setRepoPath(e.target.value)}
-                      placeholder="/home/mrdnd/src/tdah"
+                      placeholder="/path/to/your-repo"
                       className="w-full rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-sky-500 focus:outline-none"
                     />
                   </div>

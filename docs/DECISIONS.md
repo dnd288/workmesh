@@ -33,7 +33,7 @@
    - Khi thiếu cả `TYPESAFE_JEV_API_KEY` lẫn `DEEPSEEK_API_KEY` (chạy offline hoàn toàn), `OfflineFallbackEvaluator` trả `provider: "offline_fallback"` với `min_confidence: 0.40` để route về `default` / `escalate_hitl`, **tuyệt đối không tự ý auto-pass merge `main` khi không có evaluator thật**.
 
 7. **Tailscale Dual Explicit Bind (`--tailscale`) & Scoped `workmesh step` Loopback URL:**
-   - Khi bật `--tailscale`, server mở 2 listener tường minh: `127.0.0.1:3090` (cho `workmesh step` gọi nội bộ nhanh không vòng qua Tailscale) **và** `100.76.162.19:3090` (cho trình duyệt & `workmesh worker` từ xa) — tuyệt đối không bind `0.0.0.0`.
+   - Khi bật `--tailscale`, server mở 2 listener tường minh: `127.0.0.1:3090` (cho `workmesh step` gọi nội bộ nhanh không vòng qua Tailscale) **và** `<tailscale-ip>:3090` (cho trình duyệt & `workmesh worker` từ xa) — tuyệt đối không bind `0.0.0.0`.
    - Trong `git_worktree` mode, `.workmesh/` được tự động thêm vào `.git/info/exclude` của worktree để file `context.json`, `PROMPT.md`, token và `FINISH_REQUESTED` không bao giờ lọt vào `git commit`.
 
 8. **Playbook 3 `pre_merge_confidence` Route Symmetry & Sibling Branch Skipping:**
@@ -54,7 +54,7 @@
 
 11. **`integrations/mework-extension/` dùng biên giới `go.mod` lồng nhau để không đụng `wsl:~/src/mezon-assistant`:**
     - Xác minh trên `wsl` cấu trúc `mework` Plugin API `v1` (`extensions.Context`, `mezonbot.ActionHandler`, `ingress.WebhookRequest`).
-    - Tạo `integrations/mework-extension/go.mod` riêng để `go vet ./...` và `go test ./...` ở root `/home/mrdnd/src/workmesh` chạy độc lập sạch sẽ mà vẫn giữ `integrations/mework-extension/workmesh/pipeline.go` hoàn toàn nguyên vẹn để copy/symlink vào `~/src/mezon-assistant/extensions/workmesh/` kèm 3 dòng đăng ký trong `extensions/register.go`.
+    - Tạo `integrations/mework-extension/go.mod` riêng để `go vet ./...` và `go test ./...` ở root `<repo-root>/workmesh` chạy độc lập sạch sẽ mà vẫn giữ `integrations/mework-extension/workmesh/pipeline.go` hoàn toàn nguyên vẹn để copy/symlink vào `~/src/mezon-assistant/extensions/workmesh/` kèm 3 dòng đăng ký trong `extensions/register.go`.
 
 12. **`GitHubAdapter` chế độ kép (`gh` CLI + REST API v3 fallback) & Gated Side-Effect:**
     - Ưu tiên `gh` CLI (đã xác minh `/usr/bin/gh`) cho Issue/PR intake (`ev:gh_issue_<n>`, `ev:gh_pr_<n>`), fallback sang GitHub REST API v3 dùng `GITHUB_TOKEN` (cho phép mock HTTP server khi test).
@@ -79,7 +79,7 @@
     - **`ExportPDF`:** Dùng `libreoffice --headless --convert-to pdf` trên file `.docx` vừa tạo để giữ đẹp typography, đồng thời có fallback minimal pure-Go `%PDF-1.4` khi chạy môi trường headless thiếu LibreOffice.
 
 17. **`MelloSyncAdapter` strictly one-way & `APPROVE_SYNC`-gated:**
-    - Chỉ đẩy 1 chiều (`mello-cli` đã phát hiện sẵn ở `/home/mrdnd/.local/bin/mello-cli` hoặc HTTP API fallback) sau khi Room có `APPROVE_SYNC` record; tuyệt đối không biến Mello thành control plane.
+    - Chỉ đẩy 1 chiều (`mello-cli` nếu cài trong `PATH` / `~/.local/bin/mello-cli` hoặc HTTP API fallback) sau khi Room có `APPROVE_SYNC` record; tuyệt đối không biến Mello thành control plane.
 
 ---
 
@@ -138,7 +138,7 @@
 
 28. **Host-Aware Runner Readiness Detection (`CheckRunnerStatus`) & Loại bỏ Unauthenticated Runners (`codex`, `claude`, `pi`):**
     - Bổ sung [`internal/config/runners_probe.go`](../internal/config/runners_probe.go) (`CheckRunnerStatus`, `DiscoverHostCLIs`, `EvaluateAllRunners`) kiểm tra song song **cả binary lẫn file đăng nhập/cấu hình thật** trên máy (không bao giờ coi shim Omarchy chưa login như `codex`, OAuth token rỗng như `claude`, hay `auth.json` rỗng `{}` như `pi` là runner sẵn sàng).
-    - Gỡ `codex`, `claude`, `pi` khỏi [`configs/runtime-profiles.yaml`](../configs/runtime-profiles.yaml) — chỉ giữ **5 runner thật sự ready** trên máy (`agy`, `muse`, `omp`, `opencode`, `deepseek_api`), bỏ hardcode path `/home/mrdnd/...` (tự tìm qua `CheckBinary` trong `PATH` + `~/.local/bin`, `~/.local/share/mise/shims`). Chuyển `@reviewer` (`project-deal-proposal`) và `@hr_ta` (`resource-cv-enrich`) sang `omp`.
+    - Gỡ `codex`, `claude`, `pi` khỏi [`configs/runtime-profiles.yaml`](../configs/runtime-profiles.yaml) — chỉ giữ **5 runner thật sự ready** trên máy (`agy`, `muse`, `omp`, `opencode`, `deepseek_api`), bỏ hardcode path `~/.local/...` (tự tìm qua `CheckBinary` trong `PATH` + `~/.local/bin`, `~/.local/share/mise/shims`). Chuyển `@reviewer` (`project-deal-proposal`) và `@hr_ta` (`resource-cv-enrich`) sang `omp`.
     - MCP `workmesh_list_runners`, dynamic resource `workmesh://schema/playbook`, `GET /api/settings`, `workmesh doctor`, và Web UI tab `Runners & Harnesses` đều trả/hiển thị rõ `readyRunners`, `notReadyRunners`, `detectedHostCLIs` (kèm badge `READY` / `NOT LOGGED IN` / `MISSING`), đồng thời khóa rule trong `workmesh-builder` và skills: **chỉ gán runner có `ready: true` trên máy hiện tại**.
 
 ---
@@ -153,4 +153,10 @@
   - `TestE2E_Smoke3_ResourceCVEnrichEndToEnd`: Pass — Mock Deal #43 + `CvPoolAdapter`, HR Audit Loop gỡ hallucination -> v2 + `interview_kit` + Diff `Raw CV <-> Enrich v2`.
   - `TestE2E_Smoke4_CrashResumeRemoteWorkerMcpAndOTLP`: Pass — Crash-Resume (`ResumeCursor`), `WorkerAgent` HTTP round-trip, `workmesh mcp` JSON-RPC tools, Blazo OTLP trace span delivery.
 - **`./workmesh validate` & `./workmesh doctor`:** Pass exit `0`; xác nhận đủ `7` CLI binaries, `git`, `dotnet 10.0.405`, `gh`, `libreoffice`, `pdftotext`, `mello-cli` `READY`, binary đơn `workmesh` (`22M`).
+
+29. **Interactive TUI Harness Kit (`workmesh setup`), Zero-Jargon Vibe-Coder Skills & Display-First Slim Web UI:**
+    - Bổ sung lệnh `workmesh setup` / `workmesh init` ([`cmd/workmesh/setup.go`](../cmd/workmesh/setup.go), [`internal/setup/`](../internal/setup)) bằng raw-mode POSIX termios (`golang.org/x/sys/unix`, 0 dependency ngoài, fallback plain-mode khi pipe) giúp team vibe code cài nhanh MCP, 3 bundled skills (`workmesh-brainstorm`, `workmesh-architect`, `workmesh-run`) và agent `workmesh-builder` vào 7 harness (`agy`, `claude`, `opencode`, `omp`, `codex`, `cursor`, `universal ~/.agents/skills`) đồng thời sync runner sẵn sàng (`SyncRuntimeProfiles` + `RebindOrphanedRoles`) và bẻ symlink cũ an toàn trước khi ghi `agent.md`.
+    - Bổ sung MCP tool `workmesh_sync_host_runners` (nâng tổng lên 24 tools) và endpoint `POST /api/settings/sync-host-runners`.
+    - Chuyển `.agents/agents/workmesh-builder/agent.md` sang skill path portable `//skills/...`, cập nhật kỹ năng trả lời zero-jargon + `?room=<roomId>` deep-link.
+    - Rút gọn Web UI Settings modal (`SettingsModal.tsx`: 2.484 dòng -> 860 dòng) thành **Workbench Overview** thiên về hiển thị & sync (`Playbooks & Team`, `Harness & Setup`, `Optional Keys`) để giữ trải nghiệm War-Room tập trung quan sát DAG, phản biện, diff và bấm HITL Approve.
 

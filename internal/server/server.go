@@ -96,7 +96,7 @@ func NewServer(deps Deps) *Server {
 		cfg = &config.Config{
 			Port:        3090,
 			Bind:        "127.0.0.1",
-			TailscaleIP: "100.76.162.19",
+			TailscaleIP: "",
 			DataDir:     "data",
 			CRMMockMode: true,
 		}

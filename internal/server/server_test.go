@@ -1020,15 +1020,15 @@ func TestDualExplicitBindAndTailscaleDedup(t *testing.T) {
 
 	// 2. Deduplicate when Bind == TailscaleIP
 	srvDedup := NewServer(Deps{
-		Config: &config.Config{Port: 3090, Bind: "100.76.162.19", Tailscale: true, TailscaleIP: "100.76.162.19"},
+		Config: &config.Config{Port: 3090, Bind: "100.64.0.10", Tailscale: true, TailscaleIP: "100.64.0.10"},
 		Store:  st,
 	})
 	addrs, err := srvDedup.ResolveBindAddresses()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(addrs) != 2 || addrs[0] != "127.0.0.1:3090" || addrs[1] != "100.76.162.19:3090" {
-		t.Fatalf("expected deduplicated [127.0.0.1:3090 100.76.162.19:3090], got %v", addrs)
+	if len(addrs) != 2 || addrs[0] != "127.0.0.1:3090" || addrs[1] != "100.64.0.10:3090" {
+		t.Fatalf("expected deduplicated [127.0.0.1:3090 100.64.0.10:3090], got %v", addrs)
 	}
 
 	// 3. Start dual explicit listeners on 127.0.0.1:0 and 127.0.0.2:0
