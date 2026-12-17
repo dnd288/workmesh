@@ -46,6 +46,18 @@ func defaultProviderPresets() []ProviderPreset {
 			TimeoutSec:  300,
 		},
 		{
+			Key:         "gemini_flash",
+			ProfileID:   "gemini_flash",
+			Label:       "Google Gemini Flash (OpenAI-Compatible)",
+			Executor:    "api",
+			Provider:    "openai_compatible",
+			BaseURL:     "https://generativelanguage.googleapis.com/v1beta/openai",
+			APIKeyEnv:   "GEMINI_API_KEY",
+			Model:       "gemini-2.5-flash",
+			Permissions: "read_only_scratch",
+			TimeoutSec:  300,
+		},
+		{
 			Key:         "openrouter",
 			ProfileID:   "openrouter_sonnet",
 			Label:       "OpenRouter (Claude / Gemini / Qwen)",
@@ -183,6 +195,7 @@ func (s *Server) handleSaveProfiles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON payload: "+err.Error())
 		return
 	}
+	rp.DefaultEvaluator = strings.TrimSpace(rp.DefaultEvaluator)
 	if rp.Evaluators == nil {
 		rp.Evaluators = map[string]config.EvaluatorConfig{}
 	}
@@ -305,53 +318,8 @@ func (s *Server) handleTestSetting(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 
 	switch target {
-	case "jev":
-		evCfg, ok := cfg.RuntimeProfiles.Evaluators["jev"]
-		if !ok {
-			evCfg = config.EvaluatorConfig{
-				BaseURL:   gate.DefaultJevBaseURL,
-				Model:     gate.DefaultJevModel,
-				APIKeyEnv: "TYPESAFE_JEV_API_KEY",
-			}
-		}
-		apiKey := strings.TrimSpace(os.Getenv(firstNonEmpty(evCfg.APIKeyEnv, "TYPESAFE_JEV_API_KEY")))
-		if apiKey == "" {
-			apiKey = strings.TrimSpace(cfg.JevAPIKey)
-		}
-		if apiKey == "" {
-			writeJSON(w, http.StatusOK, map[string]any{
-				"ok":        false,
-				"target":    "jev",
-				"latencyMs": time.Since(start).Milliseconds(),
-				"message":   fmt.Sprintf("%s is not set — Jev currently uses fallback (%s or offline safe fallback)", firstNonEmpty(evCfg.APIKeyEnv, "TYPESAFE_JEV_API_KEY"), firstNonEmpty(evCfg.FallbackProfile, "none")),
-			})
-			return
-		}
-		client := gate.NewJevClientFromConfig(evCfg, apiKey)
-		client.Timeout = 6 * time.Second
-		resp, err := client.Evaluate(r.Context(), gate.EvalRequest{
-			State: "Workmesh connectivity probe: 1 + 1 = 2.",
-			Questions: []playbook.DecisionQuestion{
-				{ID: "ping", Kind: "noul", Prompt: "Does state confirm 1 + 1 = 2?"},
-			},
-			Model: evCfg.Model,
-		})
-		if err != nil {
-			writeJSON(w, http.StatusOK, map[string]any{
-				"ok":        false,
-				"target":    "jev",
-				"latencyMs": time.Since(start).Milliseconds(),
-				"message":   err.Error(),
-			})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":        true,
-			"target":    "jev",
-			"latencyMs": resp.LatencyMs,
-			"model":     resp.Model,
-			"message":   fmt.Sprintf("Connected to %s (%s), confidence=%.2f", evCfg.BaseURL, resp.Model, resp.MinConfidence),
-		})
+	case "jev", "gemini_decision":
+		writeJSON(w, http.StatusOK, probeSystem1Evaluator(r.Context(), cfg, target, start))
 
 	case "profile":
 		profID := strings.TrimSpace(body.ProfileID)
@@ -474,6 +442,73 @@ func (s *Server) handleTestSetting(w http.ResponseWriter, r *http.Request) {
 
 	default:
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("unsupported test target %q", target))
+	}
+}
+
+func probeSystem1Evaluator(ctx context.Context, cfg *config.Config, evalID string, start time.Time) map[string]any {
+	var evCfg config.EvaluatorConfig
+	var ok bool
+	if cfg != nil {
+		evCfg, ok = cfg.RuntimeProfiles.Evaluators[evalID]
+	}
+	if !ok {
+		if evalID == "gemini_decision" {
+			evCfg = config.EvaluatorConfig{
+				Kind:      "gemini_decision",
+				BaseURL:   gate.DefaultGeminiDecisionBaseURL,
+				Model:     gate.DefaultGeminiDecisionModel,
+				APIKeyEnv: "GEMINI_API_KEY",
+			}
+		} else {
+			evCfg = config.EvaluatorConfig{
+				Kind:      "jev",
+				BaseURL:   gate.DefaultJevBaseURL,
+				Model:     gate.DefaultJevModel,
+				APIKeyEnv: "TYPESAFE_JEV_API_KEY",
+			}
+		}
+	}
+
+	kind := gate.ResolveEvaluatorKind(evalID, evCfg)
+	defaultKeyEnv := "TYPESAFE_JEV_API_KEY"
+	if kind == "gemini_decision" {
+		defaultKeyEnv = "GEMINI_API_KEY"
+	}
+
+	apiKey := gate.ResolveEvaluatorAPIKey(cfg, evalID, evCfg)
+	if apiKey == "" {
+		return map[string]any{
+			"ok":        false,
+			"target":    evalID,
+			"latencyMs": time.Since(start).Milliseconds(),
+			"message":   fmt.Sprintf("%s is not set — System 1 falls back (%s or offline safe fallback)", firstNonEmpty(evCfg.APIKeyEnv, defaultKeyEnv), firstNonEmpty(evCfg.FallbackProfile, "none")),
+		}
+	}
+
+	probeCfg := evCfg
+	probeCfg.TimeoutMs = 6000
+	client := gate.BuildEvaluatorFromConfig(evalID, probeCfg, apiKey)
+	resp, err := client.Evaluate(ctx, gate.EvalRequest{
+		State: "Workmesh connectivity probe: 1 + 1 = 2.",
+		Questions: []playbook.DecisionQuestion{
+			{ID: "ping", Kind: "noul", Prompt: "Does state confirm 1 + 1 = 2?"},
+		},
+		Model: probeCfg.Model,
+	})
+	if err != nil {
+		return map[string]any{
+			"ok":        false,
+			"target":    evalID,
+			"latencyMs": time.Since(start).Milliseconds(),
+			"message":   err.Error(),
+		}
+	}
+	return map[string]any{
+		"ok":        true,
+		"target":    evalID,
+		"latencyMs": resp.LatencyMs,
+		"model":     resp.Model,
+		"message":   fmt.Sprintf("Connected to %s (%s), confidence=%.2f", probeCfg.BaseURL, resp.Model, resp.MinConfidence),
 	}
 }
 

@@ -406,7 +406,7 @@ export const DagStrip: React.FC<DagStripProps> = ({
                             </span>
                           ) : (
                             <span className="rounded border border-zinc-800 bg-zinc-950 px-1 py-0.5 font-mono text-[9.5px] text-zinc-500">
-                              {stage.provider || "jev"}
+                              {gateLog?.provider || stage.provider || "system1"}
                             </span>
                           )}
                           {jevMs !== undefined && (

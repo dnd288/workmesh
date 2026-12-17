@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -270,7 +271,7 @@ func decodeSingleAnswer(q playbook.DecisionQuestion, raw any, fallbackConf float
 	case string:
 		return AnswerDetail{Kind: kind, Value: v, Confidence: pickFallbackConf(fallbackConf, 1.0)}, nil
 	case map[string]any:
-		return decodeMapAnswer(kind, v, fallbackConf)
+		return decodeMapAnswer(q, kind, v, fallbackConf)
 	default:
 		return AnswerDetail{}, fmt.Errorf("unsupported answer type %T", raw)
 	}
@@ -300,8 +301,8 @@ func buildScalarAnswer(kind string, val float64, fallbackConf float64) AnswerDet
 	}
 }
 
-func decodeMapAnswer(kind string, m map[string]any, fallbackConf float64) (AnswerDetail, error) {
-	probs := extractProbabilities(m)
+func decodeMapAnswer(q playbook.DecisionQuestion, kind string, m map[string]any, fallbackConf float64) (AnswerDetail, error) {
+	probs := extractProbabilities(q, m)
 	explicitConf, hasConf := extractFloatField(m, "confidence")
 
 	switch kind {
@@ -391,24 +392,48 @@ func decodeMapAnswer(kind string, m map[string]any, fallbackConf float64) (Answe
 	}
 }
 
-func extractProbabilities(m map[string]any) map[string]float64 {
+func extractProbabilities(q playbook.DecisionQuestion, m map[string]any) map[string]float64 {
 	for _, key := range []string{"probabilities", "probs"} {
 		raw, ok := m[key]
 		if !ok || raw == nil {
 			continue
 		}
-		pm, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		out := make(map[string]float64, len(pm))
-		for k, v := range pm {
-			if f, ok := toFloat64(v); ok {
-				out[k] = f
+		switch pv := raw.(type) {
+		case map[string]any:
+			out := make(map[string]float64, len(pv))
+			for k, v := range pv {
+				if f, ok := toFloat64(v); ok {
+					out[k] = f
+				}
 			}
-		}
-		if len(out) > 0 {
-			return out
+			if len(out) > 0 {
+				return out
+			}
+		case []any:
+			legendRaw, _ := m["legend"].([]any)
+			out := make(map[string]float64, len(pv))
+			for i, v := range pv {
+				f, ok := toFloat64(v)
+				if !ok {
+					continue
+				}
+				label := ""
+				if i < len(legendRaw) {
+					if s, sok := legendRaw[i].(string); sok {
+						label = strings.TrimSpace(s)
+					}
+				}
+				if label == "" && i < len(q.Scale) {
+					label = strings.TrimSpace(q.Scale[i])
+				}
+				if label == "" {
+					label = strconv.Itoa(i)
+				}
+				out[label] = f
+			}
+			if len(out) > 0 {
+				return out
+			}
 		}
 	}
 	return nil

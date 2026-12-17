@@ -85,7 +85,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 
 	inProc := worker.NewInProcessWorker(chain, st)
 	workerHub := worker.NewRemoteWorkerHub(inProc, st, cfg)
-	primaryEval, fallbackEval := gate.BuildEvaluators(cfg)
+	primaryEval, fallbackEval, namedEvals := gate.BuildEvaluatorRegistry(cfg)
 
 	engine := runtime.NewEngine(runtime.EngineOpts{
 		Store:             st,
@@ -96,6 +96,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		CommandGate:       gate.NewCommandGateRunner(),
 		Evaluator:         primaryEval,
 		FallbackEvaluator: fallbackEval,
+		NamedEvaluators:   namedEvals,
 		Telemetry:         otlp,
 	})
 

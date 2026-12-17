@@ -223,7 +223,7 @@ export const api = {
     ),
 
   testConnection: (payload: {
-    target: "jev" | "profile" | "crm" | "github" | "mework";
+    target: "jev" | "gemini_decision" | "profile" | "crm" | "github" | "mework";
     profileId?: string;
   }) =>
     requestJson<TestConnectionResponse>("/api/settings/test", {

@@ -42,6 +42,14 @@ var builtinSettingsSpecs = []SettingSpec{
 		InputType: "password",
 	},
 	{
+		Key:       "GEMINI_API_KEY",
+		Group:     "providers",
+		Label:     "Google Gemini API Key (Gemini Decision / AI Studio)",
+		Hint:      "Used by System 1 Gemini Decisions API (gemini-decision-2 / gemini-decision-1, $0.10/1M input, 0 output tokens)",
+		IsSecret:  true,
+		InputType: "password",
+	},
+	{
 		Key:       "DEEPSEEK_API_KEY",
 		Group:     "providers",
 		Label:     "DeepSeek API Key",

@@ -20,6 +20,9 @@ func TestValidateActualRuntimeProfiles(t *testing.T) {
 	if _, ok := rp.Evaluators["jev"]; !ok {
 		t.Fatalf("expected jev evaluator")
 	}
+	if _, ok := rp.Evaluators["gemini_decision"]; !ok {
+		t.Fatalf("expected gemini_decision evaluator")
+	}
 }
 
 func TestValidateDetectsCycleAndMissingFallback(t *testing.T) {

@@ -64,7 +64,13 @@ function actorAvatarStyle(kind?: string, slug?: string): {
       icon: "human",
     };
   }
-  if (kind === "system" || slug === "jev" || slug === "cmd") {
+  if (
+    kind === "system" ||
+    slug === "jev" ||
+    slug === "gemini_decision" ||
+    !!slug?.startsWith("system1") ||
+    slug === "cmd"
+  ) {
     return {
       ring: "border-violet-500/40",
       bg: "bg-violet-500/15",

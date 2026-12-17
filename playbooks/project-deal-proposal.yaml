@@ -51,9 +51,9 @@ stages:
 
   - id: proposal_risk_gate
     kind: decision_gate
-    title: Jev Commercial Risk Gate
+    title: System 1 Commercial Risk Gate
     depends_on: [draft_proposal]
-    provider: jev
+    provider: system1
     state_from: ["artifacts.proposal", "evidence.crm_deal", "evidence.crm_quotes"]
     questions:
       - id: has_rate_card_gap

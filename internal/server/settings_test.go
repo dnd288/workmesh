@@ -255,3 +255,108 @@ func TestSettingsCenterCRUDHotReloadAndProbes(t *testing.T) {
 		}
 	}
 }
+
+func TestGeminiDecisionSettingsProbeAndHotReload(t *testing.T) {
+	t.Setenv("TYPESAFE_JEV_API_KEY", "")
+	t.Setenv("GEMINI_API_KEY", "")
+	t.Setenv("GOOGLE_API_KEY", "")
+	t.Setenv("DEEPSEEK_API_KEY", "")
+
+	mockGemini := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/decisions" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("x-goog-api-key") != "AIzaSy-test-secret-5678" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"invalid x-goog-api-key"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"model":"gemini-decision-2",
+			"answers":{"ping":{"type":"noul","noul":0.99,"confidence":0.99}},
+			"usage":{"total_input_tokens":24,"total_output_tokens":0}
+		}`))
+	}))
+	defer mockGemini.Close()
+
+	srv, httpSrv, _ := newSettingsTestServer(t)
+
+	// 1. Save GEMINI_API_KEY securely
+	secBody, _ := json.Marshal(map[string]any{
+		"values": map[string]string{
+			"GEMINI_API_KEY": "AIzaSy-test-secret-5678",
+		},
+	})
+	sreq, _ := http.NewRequest(http.MethodPut, httpSrv.URL+"/api/settings/secrets", bytes.NewReader(secBody))
+	sreq.Header.Set("Content-Type", "application/json")
+	sresp, err := http.DefaultClient.Do(sreq)
+	if err != nil || sresp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /api/settings/secrets failed: %v status=%v", err, sresp.StatusCode)
+	}
+	rawSec, _ := io.ReadAll(sresp.Body)
+	sresp.Body.Close()
+	if strings.Contains(string(rawSec), "AIzaSy-test-secret-5678") {
+		t.Fatalf("raw GEMINI_API_KEY leaked in /api/settings response")
+	}
+	if !strings.Contains(string(rawSec), "AIza…5678") {
+		t.Fatalf("expected masked GEMINI_API_KEY AIza…5678, got: %s", string(rawSec))
+	}
+
+	// 2. Fetch GET /api/settings, switch defaultEvaluator to gemini_decision & point to mock
+	gresp, err := http.Get(httpSrv.URL + "/api/settings")
+	if err != nil || gresp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/settings failed: %v", err)
+	}
+	var payload struct {
+		RuntimeProfiles config.RuntimeProfilesConfig `json:"runtimeProfiles"`
+		ProviderPresets []ProviderPreset             `json:"providerPresets"`
+	}
+	if err := json.NewDecoder(gresp.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	gresp.Body.Close()
+
+	rp := payload.RuntimeProfiles
+	gemEv, ok := rp.Evaluators["gemini_decision"]
+	if !ok {
+		t.Fatalf("expected gemini_decision in default runtimeProfiles evaluators")
+	}
+	gemEv.BaseURL = mockGemini.URL
+	rp.Evaluators["gemini_decision"] = gemEv
+	rp.DefaultEvaluator = "gemini_decision"
+
+	rpBytes, _ := json.Marshal(rp)
+	preq, _ := http.NewRequest(http.MethodPut, httpSrv.URL+"/api/settings/profiles", bytes.NewReader(rpBytes))
+	preq.Header.Set("Content-Type", "application/json")
+	presp, err := http.DefaultClient.Do(preq)
+	if err != nil || presp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /api/settings/profiles failed: %v status=%v", err, presp.StatusCode)
+	}
+	_ = presp.Body.Close()
+
+	// 3. Probe gemini_decision live via /api/settings/test
+	probeBody, _ := json.Marshal(map[string]string{"target": "gemini_decision"})
+	tresp, err := http.Post(httpSrv.URL+"/api/settings/test", "application/json", bytes.NewReader(probeBody))
+	if err != nil || tresp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/settings/test gemini_decision failed: %v", err)
+	}
+	var probeOut struct {
+		OK      bool   `json:"ok"`
+		Model   string `json:"model"`
+		Message string `json:"message"`
+	}
+	_ = json.NewDecoder(tresp.Body).Decode(&probeOut)
+	tresp.Body.Close()
+	if !probeOut.OK || probeOut.Model != "gemini-decision-2" {
+		t.Fatalf("expected gemini_decision probe OK with gemini-decision-2, got %+v", probeOut)
+	}
+
+	// 4. Verify live Engine hot-reloaded primary evaluator to gemini_decision
+	cfgSnap := srv.snapshotConfig()
+	prim, _, _ := gate.BuildEvaluatorRegistry(cfgSnap)
+	if prim.Name() != "gemini_decision" {
+		t.Fatalf("expected hot-reloaded primary evaluator gemini_decision, got %s", prim.Name())
+	}
+}

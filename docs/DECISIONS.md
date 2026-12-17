@@ -101,14 +101,19 @@
     - Tích hợp sẵn Quick-Add Provider Presets (`DeepSeek`, `OpenRouter`, `OpenAI`, `Anthropic`, `New-API / Proxy`, `Ollama Local`) + nút `Test` kiểm tra kết nối trực tiếp từng provider, Jev, và adapter ngay trên UI.
 
 21. **Actionable Quick-Start Home Screen (Zero Hardcoded Playbook Branches):**
-    - Thay màn hình trống bằng Quick-Start Home hiển thị trạng thái sẵn sàng (CLIs, System 1 Jev, Provider API Keys) và render động các thẻ **Quick-Start Playbooks** từ `/api/playbooks`; bấm thẻ bất kỳ sẽ mở thẳng Intake Modal chọn sẵn Playbook và tab tương ứng dựa theo `workspaceMode` / `evidenceProfile`.
+    - Thay màn hình trống bằng Quick-Start Home hiển thị trạng thái sẵn sàng (CLIs, System 1 Gate, Provider API Keys) và render động các thẻ **Quick-Start Playbooks** từ `/api/playbooks`; bấm thẻ bất kỳ sẽ mở thẳng Intake Modal chọn sẵn Playbook và tab tương ứng dựa theo `workspaceMode` / `evidenceProfile`.
+
+22. **Hỗ trợ Google Gemini Decision (`gemini-decision-2` / `gemini-decision-1`) cho System 1 (`decision_gate`):**
+    - Tích hợp `GeminiDecisionClient` ([`internal/gate/gemini_decision.go`](../internal/gate/gemini_decision.go)) gọi trực tiếp Google Gemini Decisions REST API (`POST https://generativelanguage.googleapis.com/v1beta/decisions`, header `x-goog-api-key: $GEMINI_API_KEY`, payload `model`, `input`, `questions` với `type: noul|choice|score`, `instructions`, `criteria` map/array, `total_input_tokens`, chi phí `$0.10/1M input`, `0 output tokens`, native context lên tới `262k`).
+    - Nâng cấp `DecodeAnswerMap` / `extractProbabilities` hỗ trợ cả `probabilities` dạng object lẫn array + `legend` (cho câu `score` của Gemini Decision).
+    - Dùng `BuildEvaluatorRegistry` hỗ trợ chuyển linh hoạt `default_evaluator`: `auto` (ưu tiên `jev` nếu set -> fallback `gemini_decision`, hoặc tự nâng `gemini_decision` làm chính nếu chỉ set `GEMINI_API_KEY`), `gemini_decision` (chính -> fallback `jev` -> `FallbackLLMEvaluator` -> `OfflineFallbackEvaluator`), hoặc `jev`, cộng thêm override theo stage (`provider: system1` / `gemini_decision` / `jev`) và test live + chọn trực tiếp trên Web UI (`Settings & Keys` → tab `API Keys & System 1`).
 
 ---
 
 ## 5. Kết quả Kiểm chứng Tự động (Verified Test & Build Summary)
 
-- **`web/` Frontend Build (`bun install && bun run build`):** `tsc --noEmit` & `vite build` exit `0` (`dist/index.html` + CSS + JS, nhúng vào binary qua `web/embed.go`).
-- **`go vet ./...` & `go test -race -count=1 ./...`:** Pass **100%** trên toàn bộ 15 Go packages (`cmd/workmesh`, `internal/{adapter,config,debate,executor,export,gate,mcp,playbook,runtime,server,store,telemetry,worker}`, `tests/e2e`) với `-race`, 0 fail, 0 skip (bao gồm `TestSecretsSaveLoadMaskAndProfilesRoundTrip`, `TestSaveFileAndFindPlaybookPath`, `TestSettingsCenterCRUDHotReloadAndProbes`).
+- **`web/` Frontend Build (`bun run build`):** `tsc --noEmit` & `vite build` exit `0` (`dist/index.html`, CSS, JS nhúng vào binary qua `web/embed.go`).
+- **`go vet ./...` & `go test -race -count=1 ./...`:** Pass **100%** trên toàn bộ 15 test packages (`cmd/workmesh`, `internal/{adapter,config,debate,executor,export,gate,mcp,playbook,runtime,server,store,telemetry,worker}`, `tests/e2e`) với `-race`, 0 fail, 0 skip (bao gồm `TestSecretsSaveLoadMaskAndProfilesRoundTrip`, `TestSaveFileAndFindPlaybookPath`, `TestSettingsCenterCRUDHotReloadAndProbes`, `TestGeminiDecisionClientPrimitivesCostMathAndRouting`, `TestGeminiDecisionContextTrimming64kAnd262k`, `TestBuildEvaluatorsPriorityAndFallbackChain`, `TestGeminiDecisionSettingsProbeAndHotReload`).
 - **4 Kịch bản E2E Smoke (`tests/e2e/smoke_test.go`):**
   - `TestE2E_Smoke1_TdahRealDotnet10CodeFactory`: Pass trên repo `.NET 10` (`net10.0`) thật — `dotnet test` fail vòng 1 → Jev triage `code_bug` quay nội bộ `inner_loop` không gọi lại `design_spec` → `muse_coder` `429` tự fallback sang `omp_coder` → `dotnet test` pass → `TDAH.BalanceSim` + `workmesh step assert-json` pass → Jev `pre_merge_confidence` pass → `workmesh step merge-worktree` merge `--no-ff` sạch về `main`.
   - `TestE2E_Smoke2_ProjectDealProposalEndToEnd`: Pass — Mock CRM Deal #42, `PARALLEL`, `REVIEW_LOOP`, Option A & `ACCEPTED`, `@sa @presales` -> v3, Diff, `.docx`/`.pdf` export, `APPROVE_SYNC`, `v_model_friction_roi`.

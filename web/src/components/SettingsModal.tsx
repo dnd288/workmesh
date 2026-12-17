@@ -141,6 +141,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   );
 
   const jevEvaluator: EvaluatorConfig = rpDraft?.evaluators?.jev ?? {
+    kind: "jev",
     baseUrl: "https://api.typesafe.ai/v1",
     model: "jev-latest",
     apiKeyEnv: "TYPESAFE_JEV_API_KEY",
@@ -151,15 +152,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     fallbackProfile: "deepseek_flash",
   };
 
-  const updateJevField = <K extends keyof EvaluatorConfig>(key: K, val: EvaluatorConfig[K]) => {
+  const geminiEvaluator: EvaluatorConfig = rpDraft?.evaluators?.gemini_decision ?? {
+    kind: "gemini_decision",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    model: "gemini-decision-2",
+    apiKeyEnv: "GEMINI_API_KEY",
+    timeoutMs: 10000,
+    maxStateTokens: 64000,
+    maxQuestionTokens: 32000,
+    allowLongContext262k: true,
+    fallbackProfile: "deepseek_flash",
+  };
+
+  const updateEvaluatorField = <K extends keyof EvaluatorConfig>(
+    id: "jev" | "gemini_decision",
+    key: K,
+    val: EvaluatorConfig[K]
+  ) => {
     setRpDraft((prev) => {
       if (!prev) return prev;
-      const cur = prev.evaluators?.jev ?? jevEvaluator;
+      const def = id === "gemini_decision" ? geminiEvaluator : jevEvaluator;
+      const cur = prev.evaluators?.[id] ?? def;
       return {
         ...prev,
         evaluators: {
           ...prev.evaluators,
-          jev: { ...cur, [key]: val },
+          [id]: { ...cur, kind: cur.kind || id, [key]: val },
         },
       };
     });
@@ -188,11 +206,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
       let latest = await api.saveSecrets({ values, clearKeys });
 
-      // 2. Also save Jev evaluator config if edited
+      // 2. Also save System 1 defaultEngine + evaluator configs if edited
       if (rpDraft) {
         latest = await api.saveProfiles({
           ...latest.runtimeProfiles,
-          evaluators: rpDraft.evaluators,
+          defaultEvaluator:
+            rpDraft.defaultEvaluator ?? latest.runtimeProfiles.defaultEvaluator ?? "auto",
+          evaluators: {
+            ...latest.runtimeProfiles.evaluators,
+            ...rpDraft.evaluators,
+          },
         });
       }
 
@@ -300,7 +323,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleTest = async (
-    target: "jev" | "profile" | "crm" | "github" | "mework",
+    target: "jev" | "gemini_decision" | "profile" | "crm" | "github" | "mework",
     profileId?: string
   ) => {
     const key = profileId ? `profile:${profileId}` : target;
@@ -557,7 +580,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="grid grid-cols-4 border-b border-zinc-800 bg-zinc-900/40">
           {(
             [
-              { id: "keys", label: "API Keys & Jev", icon: KeyRound },
+              { id: "keys", label: "API Keys & System 1", icon: KeyRound },
               { id: "profiles", label: "Providers & Profiles", icon: Cpu },
               { id: "roles", label: "Playbook Roles", icon: Workflow },
               { id: "integrations", label: "Integrations", icon: Plug },
@@ -615,120 +638,327 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           ) : tab === "keys" ? (
             <div className="space-y-4">
-              {/* System 1 Jev Configuration */}
-              <div className="rounded-lg border border-sky-500/30 bg-sky-950/15 p-3.5">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              {/* System 1 Decision Gate Configuration (Gemini Decision & TypeSafe Jev) */}
+              <div className="space-y-3 rounded-lg border border-sky-500/30 bg-sky-950/15 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="flex items-center gap-2">
                       <Zap className="h-4 w-4 text-sky-400" />
                       <h3 className="text-xs font-bold uppercase tracking-wider text-sky-200">
-                        System 1 Decision Gate — TypeSafe Jev
+                        System 1 Decision Gate — Primary Engine &amp; Fallback
                       </h3>
                     </div>
                     <p className="mt-0.5 text-[11px] text-zinc-400">
-                      Evaluates noul/choice/score (~$0.042/1M input). Automatically falls back if
-                      key is unset or unreachable.
+                      Choose between Google Gemini Decision and TypeSafe Jev (zero output tokens).
+                      If primary is unset or fails, Workmesh automatically cascades through the
+                      fallback chain.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    disabled={probeBusy === "jev"}
-                    onClick={() => void handleTest("jev")}
-                    className="inline-flex items-center gap-1.5 rounded border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
-                  >
-                    {probeBusy === "jev" ? (
-                      <Loader2 className="h-3 w-3 animate-spin" />
-                    ) : (
-                      <Zap className="h-3 w-3" />
-                    )}
-                    <span>Test Jev</span>
-                  </button>
-                </div>
 
-                {probeResults["jev"] && (
-                  <div
-                    className={`mb-3 flex items-center gap-2 rounded border px-2.5 py-1.5 font-mono text-[11px] ${
-                      probeResults["jev"].ok
-                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
-                        : "border-amber-500/40 bg-amber-500/10 text-amber-200"
-                    }`}
-                  >
-                    {probeResults["jev"].ok ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                    ) : (
-                      <XCircle className="h-3.5 w-3.5 shrink-0" />
-                    )}
-                    <span>
-                      {probeResults["jev"].message} ({probeResults["jev"].latencyMs}ms)
-                    </span>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
                   <label className="block">
                     <span className="font-mono text-[10px] uppercase text-zinc-400">
-                      Base URL
-                    </span>
-                    <input
-                      type="text"
-                      value={jevEvaluator.baseUrl}
-                      onChange={(e) => updateJevField("baseUrl", e.target.value)}
-                      className="mt-1 w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="font-mono text-[10px] uppercase text-zinc-400">Model</span>
-                    <input
-                      type="text"
-                      value={jevEvaluator.model}
-                      onChange={(e) => updateJevField("model", e.target.value)}
-                      className="mt-1 w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="font-mono text-[10px] uppercase text-zinc-400">
-                      Fallback LLM Profile
+                      Active Primary Engine
                     </span>
                     <select
-                      value={jevEvaluator.fallbackProfile}
-                      onChange={(e) => updateJevField("fallbackProfile", e.target.value)}
-                      className="mt-1 w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                      value={rpDraft.defaultEvaluator || "auto"}
+                      onChange={(e) =>
+                        setRpDraft((prev) =>
+                          prev ? { ...prev, defaultEvaluator: e.target.value } : prev
+                        )
+                      }
+                      className="mt-1 block rounded border border-sky-500/40 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-400 focus:outline-none"
                     >
-                      <option value="">(None — use Offline Safe Fallback)</option>
-                      {Object.keys(rpDraft.profiles)
-                        .sort()
-                        .map((pid) => (
-                          <option key={pid} value={pid}>
-                            {pid} ({rpDraft.profiles[pid]?.executor}
-                            {rpDraft.profiles[pid]?.model ? `/${rpDraft.profiles[pid]?.model}` : ""})
-                          </option>
-                        ))}
+                      <option value="auto">
+                        Auto (Jev if key set → Gemini Decision → Fallback LLM)
+                      </option>
+                      <option value="gemini_decision">
+                        Google Gemini Decision (gemini-decision-2 → Jev → Fallback LLM)
+                      </option>
+                      <option value="jev">
+                        TypeSafe Jev (jev-latest → Gemini Decision → Fallback LLM)
+                      </option>
                     </select>
                   </label>
                 </div>
 
-                <div className="mt-2.5 flex flex-wrap items-center gap-4 text-[11px] text-zinc-300">
-                  <label className="flex items-center gap-1.5 font-mono">
-                    <span>Timeout (ms):</span>
-                    <input
-                      type="number"
-                      value={jevEvaluator.timeoutMs}
-                      onChange={(e) =>
-                        updateJevField("timeoutMs", Number(e.target.value) || 8000)
-                      }
-                      className="w-24 rounded border border-zinc-700 bg-zinc-950 px-2 py-0.5 font-mono text-xs text-zinc-100"
-                    />
-                  </label>
-                  <label className="flex cursor-pointer items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={jevEvaluator.allowLongContext262k}
-                      onChange={(e) =>
-                        updateJevField("allowLongContext262k", e.target.checked)
-                      }
-                    />
-                    <span>Allow 262k Danger-Zone Long Context header</span>
-                  </label>
+                {/* Google Gemini Decision Card */}
+                <div className="rounded-md border border-zinc-800 bg-zinc-950/70 p-3">
+                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-300">
+                          gemini_decision
+                        </span>
+                        <span className="text-xs font-semibold text-zinc-100">
+                          Google Gemini Decision (Decisions API)
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[10.5px] text-zinc-400">
+                        noul / choice / score · $0.10 / 1M input · 0 output tokens · up to 262k
+                        tokens (uses GEMINI_API_KEY)
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={probeBusy === "gemini_decision"}
+                      onClick={() => void handleTest("gemini_decision")}
+                      className="inline-flex items-center gap-1.5 rounded border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
+                    >
+                      {probeBusy === "gemini_decision" ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Zap className="h-3 w-3" />
+                      )}
+                      <span>Test Gemini Decision</span>
+                    </button>
+                  </div>
+
+                  {probeResults["gemini_decision"] && (
+                    <div
+                      className={`mb-2.5 flex items-center gap-2 rounded border px-2.5 py-1.5 font-mono text-[11px] ${
+                        probeResults["gemini_decision"].ok
+                          ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
+                          : "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                      }`}
+                    >
+                      {probeResults["gemini_decision"].ok ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      ) : (
+                        <XCircle className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span>
+                        {probeResults["gemini_decision"].message} (
+                        {probeResults["gemini_decision"].latencyMs}ms)
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+                    <label className="block">
+                      <span className="font-mono text-[10px] uppercase text-zinc-400">
+                        Base URL
+                      </span>
+                      <input
+                        type="text"
+                        value={geminiEvaluator.baseUrl}
+                        onChange={(e) =>
+                          updateEvaluatorField("gemini_decision", "baseUrl", e.target.value)
+                        }
+                        className="mt-1 w-full rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="font-mono text-[10px] uppercase text-zinc-400">
+                        Model (gemini-decision-2 / 1)
+                      </span>
+                      <input
+                        type="text"
+                        list="gemini-decision-models"
+                        value={geminiEvaluator.model}
+                        onChange={(e) =>
+                          updateEvaluatorField("gemini_decision", "model", e.target.value)
+                        }
+                        className="mt-1 w-full rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                      />
+                      <datalist id="gemini-decision-models">
+                        <option value="gemini-decision-2" />
+                        <option value="gemini-decision-1" />
+                      </datalist>
+                    </label>
+                    <label className="block">
+                      <span className="font-mono text-[10px] uppercase text-zinc-400">
+                        Fallback LLM Profile
+                      </span>
+                      <select
+                        value={geminiEvaluator.fallbackProfile}
+                        onChange={(e) =>
+                          updateEvaluatorField(
+                            "gemini_decision",
+                            "fallbackProfile",
+                            e.target.value
+                          )
+                        }
+                        className="mt-1 w-full rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                      >
+                        <option value="">(None — use Offline Safe Fallback)</option>
+                        {Object.keys(rpDraft.profiles)
+                          .sort()
+                          .map((pid) => (
+                            <option key={pid} value={pid}>
+                              {pid} ({rpDraft.profiles[pid]?.executor}
+                              {rpDraft.profiles[pid]?.model
+                                ? `/${rpDraft.profiles[pid]?.model}`
+                                : ""}
+                              )
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="mt-2 flex flex-wrap items-center gap-4 text-[11px] text-zinc-300">
+                    <label className="flex items-center gap-1.5 font-mono">
+                      <span>Timeout (ms):</span>
+                      <input
+                        type="number"
+                        value={geminiEvaluator.timeoutMs}
+                        onChange={(e) =>
+                          updateEvaluatorField(
+                            "gemini_decision",
+                            "timeoutMs",
+                            Number(e.target.value) || 10000
+                          )
+                        }
+                        className="w-24 rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 font-mono text-xs text-zinc-100"
+                      />
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={geminiEvaluator.allowLongContext262k}
+                        onChange={(e) =>
+                          updateEvaluatorField(
+                            "gemini_decision",
+                            "allowLongContext262k",
+                            e.target.checked
+                          )
+                        }
+                      />
+                      <span>Allow 262k native context window</span>
+                    </label>
+                  </div>
+                </div>
+
+                {/* TypeSafe Jev Card */}
+                <div className="rounded-md border border-zinc-800 bg-zinc-950/70 p-3">
+                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="rounded border border-violet-500/40 bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-violet-300">
+                          jev
+                        </span>
+                        <span className="text-xs font-semibold text-zinc-100">
+                          TypeSafe Jev (System 1)
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[10.5px] text-zinc-400">
+                        noul / choice / score · ~$0.042 / 1M input · 0 output tokens (uses
+                        TYPESAFE_JEV_API_KEY)
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={probeBusy === "jev"}
+                      onClick={() => void handleTest("jev")}
+                      className="inline-flex items-center gap-1.5 rounded border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 font-mono text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25 disabled:opacity-50"
+                    >
+                      {probeBusy === "jev" ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Zap className="h-3 w-3" />
+                      )}
+                      <span>Test Jev</span>
+                    </button>
+                  </div>
+
+                  {probeResults["jev"] && (
+                    <div
+                      className={`mb-2.5 flex items-center gap-2 rounded border px-2.5 py-1.5 font-mono text-[11px] ${
+                        probeResults["jev"].ok
+                          ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
+                          : "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                      }`}
+                    >
+                      {probeResults["jev"].ok ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      ) : (
+                        <XCircle className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span>
+                        {probeResults["jev"].message} ({probeResults["jev"].latencyMs}ms)
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+                    <label className="block">
+                      <span className="font-mono text-[10px] uppercase text-zinc-400">
+                        Base URL
+                      </span>
+                      <input
+                        type="text"
+                        value={jevEvaluator.baseUrl}
+                        onChange={(e) => updateEvaluatorField("jev", "baseUrl", e.target.value)}
+                        className="mt-1 w-full rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="font-mono text-[10px] uppercase text-zinc-400">Model</span>
+                      <input
+                        type="text"
+                        value={jevEvaluator.model}
+                        onChange={(e) => updateEvaluatorField("jev", "model", e.target.value)}
+                        className="mt-1 w-full rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="font-mono text-[10px] uppercase text-zinc-400">
+                        Fallback LLM Profile
+                      </span>
+                      <select
+                        value={jevEvaluator.fallbackProfile}
+                        onChange={(e) =>
+                          updateEvaluatorField("jev", "fallbackProfile", e.target.value)
+                        }
+                        className="mt-1 w-full rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                      >
+                        <option value="">(None — use Offline Safe Fallback)</option>
+                        {Object.keys(rpDraft.profiles)
+                          .sort()
+                          .map((pid) => (
+                            <option key={pid} value={pid}>
+                              {pid} ({rpDraft.profiles[pid]?.executor}
+                              {rpDraft.profiles[pid]?.model
+                                ? `/${rpDraft.profiles[pid]?.model}`
+                                : ""}
+                              )
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="mt-2 flex flex-wrap items-center gap-4 text-[11px] text-zinc-300">
+                    <label className="flex items-center gap-1.5 font-mono">
+                      <span>Timeout (ms):</span>
+                      <input
+                        type="number"
+                        value={jevEvaluator.timeoutMs}
+                        onChange={(e) =>
+                          updateEvaluatorField(
+                            "jev",
+                            "timeoutMs",
+                            Number(e.target.value) || 8000
+                          )
+                        }
+                        className="w-24 rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 font-mono text-xs text-zinc-100"
+                      />
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={jevEvaluator.allowLongContext262k}
+                        onChange={(e) =>
+                          updateEvaluatorField(
+                            "jev",
+                            "allowLongContext262k",
+                            e.target.checked
+                          )
+                        }
+                      />
+                      <span>Allow 262k Danger-Zone Long Context header</span>
+                    </label>
+                  </div>
                 </div>
               </div>
 
@@ -775,7 +1005,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   ) : (
                     <Save className="h-3.5 w-3.5" />
                   )}
-                  <span>Save Keys &amp; Jev Config</span>
+                  <span>Save Keys &amp; System 1 Config</span>
                 </button>
               </div>
             </div>

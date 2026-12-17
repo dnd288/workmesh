@@ -1,8 +1,11 @@
 # Workmesh Runtime Profiles & Evaluators
 # Tách vai trò nghiệp vụ khỏi cấu hình CLI harness / API cụ thể.
 
+default_evaluator: "auto"
+
 evaluators:
   jev:
+    kind: "jev"
     base_url: "https://api.typesafe.ai/v1"
     model: "jev-latest"
     api_key_env: "TYPESAFE_JEV_API_KEY"
@@ -10,6 +13,16 @@ evaluators:
     max_state_tokens: 64000
     max_question_tokens: 32000
     allow_long_context_262k: false
+    fallback_profile: "deepseek_flash"
+  gemini_decision:
+    kind: "gemini_decision"
+    base_url: "https://generativelanguage.googleapis.com/v1beta"
+    model: "gemini-decision-2"
+    api_key_env: "GEMINI_API_KEY"
+    timeout_ms: 10000
+    max_state_tokens: 64000
+    max_question_tokens: 32000
+    allow_long_context_262k: true
     fallback_profile: "deepseek_flash"
 
 permission_presets:

@@ -381,3 +381,26 @@ func (c *ChainedEvaluator) Evaluate(ctx context.Context, req EvalRequest) (EvalR
 	}
 	return EvalResponse{}, fmt.Errorf("all evaluators failed: %s", strings.Join(errs, "; "))
 }
+
+// FilterEvaluator returns an EvaluatorProvider excluding any sub-provider matching excludeName.
+func FilterEvaluator(p EvaluatorProvider, excludeName string) EvaluatorProvider {
+	if p == nil || excludeName == "" {
+		return p
+	}
+	if ch, ok := p.(*ChainedEvaluator); ok {
+		var kept []EvaluatorProvider
+		for _, sub := range ch.providers {
+			if sub != nil && sub.Name() != excludeName {
+				kept = append(kept, sub)
+			}
+		}
+		if len(kept) == 0 {
+			return nil
+		}
+		return NewChainedEvaluator(kept...)
+	}
+	if p.Name() == excludeName {
+		return nil
+	}
+	return p
+}

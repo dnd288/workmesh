@@ -35,6 +35,7 @@ type JevClient struct {
 	Timeout           time.Duration
 	MaxStateTokens    int
 	MaxQuestionTokens int
+	AllowLongContext  bool
 	HTTPClient        *http.Client
 }
 
@@ -67,7 +68,12 @@ func NewJevClientFromConfig(evCfg config.EvaluatorConfig, apiKey string) *JevCli
 		timeout = time.Duration(evCfg.TimeoutMs) * time.Millisecond
 	}
 	client := NewJevClient(evCfg.BaseURL, apiKey, evCfg.Model, timeout)
-	if evCfg.MaxStateTokens > 0 && evCfg.MaxStateTokens <= DefaultMaxStateTokens {
+	client.AllowLongContext = evCfg.AllowLongContext262
+	maxStateCap := DefaultMaxStateTokens
+	if evCfg.AllowLongContext262 {
+		maxStateCap = LongContextMaxStateTokens
+	}
+	if evCfg.MaxStateTokens > 0 && evCfg.MaxStateTokens <= maxStateCap {
 		client.MaxStateTokens = evCfg.MaxStateTokens
 	}
 	if evCfg.MaxQuestionTokens > 0 && evCfg.MaxQuestionTokens <= DefaultMaxQuestionTokens {
@@ -111,7 +117,10 @@ func (c *JevClient) Evaluate(ctx context.Context, req EvalRequest) (EvalResponse
 	}
 
 	start := time.Now()
-	stateBudget, questionBudget := resolveTokenBudgets(req, c.MaxStateTokens, c.MaxQuestionTokens)
+	allowLong := req.AllowLongContext || c.AllowLongContext
+	effReq := req
+	effReq.AllowLongContext = allowLong
+	stateBudget, questionBudget := resolveTokenBudgets(effReq, c.MaxStateTokens, c.MaxQuestionTokens)
 	trimmedState, stateTokensEst := TrimStateHeadTail(req.State, stateBudget)
 	stateHash := domain.SHA256Hex(trimmedState)
 
@@ -175,7 +184,7 @@ func (c *JevClient) Evaluate(ctx context.Context, req EvalRequest) (EvalResponse
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+c.APIKey)
-	if req.AllowLongContext {
+	if allowLong {
 		httpReq.Header.Set(JevLongContextHeader, "true")
 	}
 
@@ -245,7 +254,7 @@ func (c *JevClient) Evaluate(ctx context.Context, req EvalRequest) (EvalResponse
 		Model:           respModel,
 		StateHash:       stateHash,
 		StateTokensEst:  stateTokensEst,
-		LongContextUsed: req.AllowLongContext,
+		LongContextUsed: allowLong,
 		QuestionsJSON:   mustMarshalJSON(req.Questions, "[]"),
 		AnswersJSON:     mustMarshalJSON(answers, "{}"),
 		Answers:         answers,

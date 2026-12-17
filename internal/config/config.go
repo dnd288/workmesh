@@ -32,6 +32,7 @@ type Config struct {
 	MeworkURL          string
 	MeworkSecret       string
 	JevAPIKey          string
+	GeminiAPIKey       string
 	DeepSeekAPIKey     string
 	OpenAIAPIKey       string
 	AnthropicAPIKey    string
@@ -47,12 +48,14 @@ type Config struct {
 }
 
 type RuntimeProfilesConfig struct {
+	DefaultEvaluator  string                      `yaml:"default_evaluator,omitempty" json:"defaultEvaluator,omitempty"`
 	Evaluators        map[string]EvaluatorConfig  `yaml:"evaluators" json:"evaluators"`
 	PermissionPresets map[string]PermissionPreset `yaml:"permission_presets" json:"permissionPresets"`
 	Profiles          map[string]ProfileConfig    `yaml:"profiles" json:"profiles"`
 }
 
 type EvaluatorConfig struct {
+	Kind                string `yaml:"kind,omitempty" json:"kind,omitempty"`
 	BaseURL             string `yaml:"base_url" json:"baseUrl"`
 	Model               string `yaml:"model" json:"model"`
 	APIKeyEnv           string `yaml:"api_key_env" json:"apiKeyEnv"`
@@ -166,6 +169,7 @@ func (c *Config) RefreshFromEnv() {
 	c.MeworkURL = envOr("WORKMESH_MEWORK_URL", "")
 	c.MeworkSecret = envOr("MEWORK_WEBHOOK_SECRET", envOr("WORKMESH_HMAC_SECRET", "workmesh-dev-hmac-secret"))
 	c.JevAPIKey = envOr("TYPESAFE_JEV_API_KEY", "")
+	c.GeminiAPIKey = envOr("GEMINI_API_KEY", envOr("GOOGLE_API_KEY", ""))
 	c.DeepSeekAPIKey = envOr("DEEPSEEK_API_KEY", "")
 	c.OpenAIAPIKey = envOr("OPENAI_API_KEY", "")
 	c.AnthropicAPIKey = envOr("ANTHROPIC_API_KEY", "")
@@ -248,7 +252,16 @@ func ValidateRuntimeProfiles(rp RuntimeProfilesConfig, skillsDir string) error {
 	if len(rp.Profiles) == 0 {
 		return fmt.Errorf("runtime-profiles.yaml: profiles cannot be empty")
 	}
+	defaultEval := strings.TrimSpace(rp.DefaultEvaluator)
+	if defaultEval != "" && !strings.EqualFold(defaultEval, "auto") {
+		if _, ok := rp.Evaluators[defaultEval]; !ok {
+			return fmt.Errorf("default_evaluator references missing evaluator %q", defaultEval)
+		}
+	}
 	for name, ev := range rp.Evaluators {
+		if k := strings.ToLower(strings.TrimSpace(ev.Kind)); k != "" && k != "jev" && k != "gemini_decision" {
+			return fmt.Errorf("evaluator %q has invalid kind %q (must be jev or gemini_decision)", name, ev.Kind)
+		}
 		if ev.FallbackProfile != "" {
 			if _, ok := rp.Profiles[ev.FallbackProfile]; !ok {
 				return fmt.Errorf("evaluator %q references missing fallback_profile %q", name, ev.FallbackProfile)
@@ -381,6 +394,7 @@ func (c *Config) BuildHealthReport(dbWritable bool) HealthReport {
 
 	envFlags := map[string]bool{
 		"TYPESAFE_JEV_API_KEY":  strings.TrimSpace(c.JevAPIKey) != "",
+		"GEMINI_API_KEY":        strings.TrimSpace(c.GeminiAPIKey) != "",
 		"DEEPSEEK_API_KEY":      strings.TrimSpace(c.DeepSeekAPIKey) != "",
 		"OPENAI_API_KEY":        strings.TrimSpace(c.OpenAIAPIKey) != "",
 		"ANTHROPIC_API_KEY":     strings.TrimSpace(c.AnthropicAPIKey) != "",

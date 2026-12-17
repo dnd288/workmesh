@@ -95,8 +95,8 @@ stages:
 
           - id: triage_test_fail
             kind: decision_gate
-            title: Jev Test Failure Triage
-            provider: jev
+            title: System 1 Test Failure Triage
+            provider: system1
             state_from: ["gate_dotnet_test.stderr", "gate_dotnet_test.stdout_tail", "git.diff_stat", "artifacts.openspec_design"]
             questions:
               - id: root_cause
@@ -136,9 +136,9 @@ stages:
 
   - id: pre_merge_confidence
     kind: decision_gate
-    title: Jev Pre-Merge Canon Gate
+    title: System 1 Pre-Merge Canon Gate
     depends_on: [design_to_balance_loop]
-    provider: jev
+    provider: system1
     state_from: ["artifacts.openspec_design", "git.diff_summary", "evidence.repo_canon"]
     questions:
       - id: matches_canon

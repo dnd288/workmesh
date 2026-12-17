@@ -37,6 +37,7 @@ type EngineOpts struct {
 	CommandGate       *gate.CommandGateRunner
 	Evaluator         gate.EvaluatorProvider
 	FallbackEvaluator gate.EvaluatorProvider
+	NamedEvaluators   map[string]gate.EvaluatorProvider
 	Telemetry         *telemetry.Client
 	Extractor         *executor.OutputExtractor
 	OnEvent           func(domain.SSEEvent)
@@ -62,6 +63,7 @@ type Engine struct {
 	cmdGate           *gate.CommandGateRunner
 	evaluator         gate.EvaluatorProvider
 	fallbackEvaluator gate.EvaluatorProvider
+	namedEvaluators   map[string]gate.EvaluatorProvider
 	otlp              *telemetry.Client
 	extractor         *executor.OutputExtractor
 	onEvent           func(domain.SSEEvent)
@@ -103,12 +105,7 @@ func NewEngine(opts EngineOpts) *Engine {
 	if extractor == nil {
 		var repairProf *config.ProfileConfig
 		if opts.Config != nil {
-			if ev, ok := opts.Config.RuntimeProfiles.Evaluators["jev"]; ok && ev.FallbackProfile != "" {
-				if p, exists := opts.Config.RuntimeProfiles.Profiles[ev.FallbackProfile]; exists {
-					cp := p
-					repairProf = &cp
-				}
-			}
+			repairProf = pickRepairProfile(opts.Config)
 		}
 		extractor = executor.NewOutputExtractor(opts.Store, repairProf)
 	}
@@ -116,6 +113,11 @@ func NewEngine(opts EngineOpts) *Engine {
 	pbs := make(map[string]playbook.Playbook, len(opts.Playbooks))
 	for k, v := range opts.Playbooks {
 		pbs[k] = v
+	}
+
+	named := make(map[string]gate.EvaluatorProvider, len(opts.NamedEvaluators))
+	for k, v := range opts.NamedEvaluators {
+		named[k] = v
 	}
 
 	return &Engine{
@@ -127,6 +129,7 @@ func NewEngine(opts EngineOpts) *Engine {
 		cmdGate:           cmdGate,
 		evaluator:         opts.Evaluator,
 		fallbackEvaluator: opts.FallbackEvaluator,
+		namedEvaluators:   named,
 		otlp:              opts.Telemetry,
 		extractor:         extractor,
 		onEvent:           opts.OnEvent,
@@ -159,6 +162,8 @@ func (e *Engine) UpdateRuntime(cfg *config.Config, playbooks map[string]playbook
 	defer e.cfgMu.Unlock()
 	if cfg != nil {
 		e.cfg = cfg
+		_, _, named := gate.BuildEvaluatorRegistry(cfg)
+		e.namedEvaluators = named
 	}
 	if playbooks != nil {
 		pbs := make(map[string]playbook.Playbook, len(playbooks))
@@ -1010,7 +1015,12 @@ func (e *Engine) executeCommandGateStage(ctx context.Context, st *execState, sta
 
 func (e *Engine) executeDecisionGateStage(ctx context.Context, st *execState, stage playbook.Stage) (flowSignal, error) {
 	outer, inner := st.loopIndices()
-	jevActor, _ := e.ensureSystemActor(ctx, "jev", "TypeSafe Jev (System 1)")
+	provider, fallback := e.resolveEvaluatorsForStage(stage.Provider)
+	actorSlug, actorName := "system1", "System 1 Decision Gate"
+	if provider != nil {
+		actorSlug, actorName = systemActorMeta(provider.Name())
+	}
+	gateActor, _ := e.ensureSystemActor(ctx, actorSlug, actorName)
 
 	se := domain.StageExecution{
 		ID:             domain.NewID("stx"),
@@ -1020,7 +1030,7 @@ func (e *Engine) executeDecisionGateStage(ctx context.Context, st *execState, st
 		StageKind:      "decision_gate",
 		OuterLoopIndex: outer,
 		InnerLoopIndex: inner,
-		ActorID:        jevActor.ID,
+		ActorID:        gateActor.ID,
 		Status:         domain.StageRunning,
 		StartedAt:      domain.NowRFC3339(),
 	}
@@ -1048,7 +1058,6 @@ func (e *Engine) executeDecisionGateStage(ctx context.Context, st *execState, st
 	}
 
 	stateText := e.buildDecisionState(ctx, st, freshRoom, stage)
-	provider, fallback := e.resolveEvaluators()
 	if provider == nil {
 		_ = e.store.FinishStageExecution(context.Background(), se.ID, domain.StageFailed, "", nil, nil)
 		e.emitStageFinished(freshRoom.ID, se.ID, stage.ID, domain.StageFailed)
@@ -1126,11 +1135,18 @@ func (e *Engine) executeDecisionGateStage(ctx context.Context, st *execState, st
 	st.gateCtx[stage.ID+".answers"] = evalResp.AnswersJSON
 	st.mu.Unlock()
 
+	msgActor := gateActor
+	if respSlug, respName := systemActorMeta(evalResp.Provider); respSlug != actorSlug {
+		if alt, aerr := e.ensureSystemActor(ctx, respSlug, respName); aerr == nil && alt.ID != "" {
+			msgActor = alt
+		}
+	}
+
 	msg := domain.RoomMessage{
 		RoomID:      freshRoom.ID,
 		RunID:       st.run.ID,
 		StageExecID: se.ID,
-		ActorID:     jevActor.ID,
+		ActorID:     msgActor.ID,
 		AuthorBadge: fmt.Sprintf("%s · %.0f%% conf", evalResp.Provider, evalResp.MinConfidence*100),
 		SummaryMD:   feedback,
 		CreatedVia:  "runtime",
@@ -2289,47 +2305,90 @@ func (e *Engine) buildDecisionState(ctx context.Context, st *execState, room dom
 	return strings.Join(sections, "\n\n")
 }
 
+func pickRepairProfile(cfg *config.Config) *config.ProfileConfig {
+	if cfg == nil {
+		return nil
+	}
+	evMap := cfg.RuntimeProfiles.Evaluators
+	order := make([]string, 0, len(evMap)+3)
+	if def := strings.TrimSpace(cfg.RuntimeProfiles.DefaultEvaluator); def != "" && !strings.EqualFold(def, "auto") {
+		order = append(order, def)
+	}
+	order = append(order, "jev", "gemini_decision")
+	var extra []string
+	for k := range evMap {
+		if k != "jev" && k != "gemini_decision" && k != cfg.RuntimeProfiles.DefaultEvaluator {
+			extra = append(extra, k)
+		}
+	}
+	sort.Strings(extra)
+	order = append(order, extra...)
+	for _, id := range order {
+		if ev, ok := evMap[id]; ok && ev.FallbackProfile != "" {
+			if p, exists := cfg.RuntimeProfiles.Profiles[ev.FallbackProfile]; exists {
+				cp := p
+				return &cp
+			}
+		}
+	}
+	return nil
+}
+
+func systemActorMeta(providerName string) (string, string) {
+	switch strings.ToLower(strings.TrimSpace(providerName)) {
+	case "gemini_decision":
+		return "gemini_decision", "Gemini Decision (System 1)"
+	case "jev":
+		return "jev", "TypeSafe Jev (System 1)"
+	case "fallback_llm":
+		return "system1_llm", "System 1 LLM Fallback"
+	case "offline_fallback":
+		return "system1_offline", "System 1 Offline Fallback"
+	default:
+		return "system1", "System 1 Decision Gate"
+	}
+}
+
 func (e *Engine) resolveEvaluators() (gate.EvaluatorProvider, gate.EvaluatorProvider) {
+	return e.resolveEvaluatorsForStage("")
+}
+
+func (e *Engine) resolveEvaluatorsForStage(stageProvider string) (gate.EvaluatorProvider, gate.EvaluatorProvider) {
 	e.cfgMu.RLock()
 	primary := e.evaluator
 	fallback := e.fallbackEvaluator
 	cfg := e.cfg
+	named := e.namedEvaluators
 	e.cfgMu.RUnlock()
 
 	if primary == nil && cfg != nil {
-		if evCfg, ok := cfg.RuntimeProfiles.Evaluators["jev"]; ok && strings.TrimSpace(cfg.JevAPIKey) != "" {
-			primary = gate.NewJevClientFromConfig(evCfg, cfg.JevAPIKey)
+		p, fb, n := gate.BuildEvaluatorRegistry(cfg)
+		primary = p
+		if fallback == nil {
+			fallback = fb
 		}
-		if fallback == nil && evCfgHasFallback(cfg) {
-			evCfg := cfg.RuntimeProfiles.Evaluators["jev"]
-			prof := cfg.RuntimeProfiles.Profiles[evCfg.FallbackProfile]
-			apiKey := os.Getenv(prof.APIKeyEnv)
-			if apiKey == "" && prof.APIKeyEnv == "DEEPSEEK_API_KEY" {
-				apiKey = cfg.DeepSeekAPIKey
+		if len(named) == 0 {
+			named = n
+		}
+	}
+
+	sp := strings.ToLower(strings.TrimSpace(stageProvider))
+	if sp != "" && sp != "auto" && sp != "system1" {
+		if specific, ok := named[sp]; ok && specific != nil {
+			var alts []gate.EvaluatorProvider
+			if primary != nil && primary.Name() != specific.Name() {
+				alts = append(alts, primary)
 			}
-			if apiKey != "" {
-				fb := gate.NewFallbackLLMEvaluatorFromProfile(prof, apiKey)
-				if primary == nil {
-					primary = fb
-				} else {
-					fallback = fb
-				}
+			if cleanedFb := gate.FilterEvaluator(fallback, specific.Name()); cleanedFb != nil {
+				alts = append(alts, cleanedFb)
 			}
+			if len(alts) > 0 {
+				return specific, gate.NewChainedEvaluator(alts...)
+			}
+			return specific, nil
 		}
 	}
 	return primary, fallback
-}
-
-func evCfgHasFallback(cfg *config.Config) bool {
-	if cfg == nil {
-		return false
-	}
-	evCfg, ok := cfg.RuntimeProfiles.Evaluators["jev"]
-	if !ok || evCfg.FallbackProfile == "" {
-		return false
-	}
-	_, ok = cfg.RuntimeProfiles.Profiles[evCfg.FallbackProfile]
-	return ok
 }
 
 func (e *Engine) ensureRoleActor(ctx context.Context, pb playbook.Playbook, roleID string) (domain.Actor, playbook.Role, error) {

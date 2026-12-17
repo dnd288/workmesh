@@ -301,6 +301,7 @@ export interface HealthReport {
 }
 
 export interface EvaluatorConfig {
+  kind?: "jev" | "gemini_decision" | string;
   baseUrl: string;
   model: string;
   apiKeyEnv: string;
@@ -335,6 +336,7 @@ export interface ProfileConfig {
 }
 
 export interface RuntimeProfilesResponse {
+  defaultEvaluator?: string;
   evaluators: Record<string, EvaluatorConfig>;
   permissionPresets: Record<string, PermissionPreset>;
   profiles: Record<string, ProfileConfig>;

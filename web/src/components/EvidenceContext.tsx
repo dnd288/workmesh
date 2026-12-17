@@ -581,7 +581,7 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
           <div className="flex items-center gap-1.5">
             <Gauge className="h-3.5 w-3.5 text-violet-400" />
             <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-200">
-              System 1 · Jev Decision Gate Inspector
+              System 1 · Decision Gate Inspector
             </h3>
             <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
               {decisionGateLogs.length}
@@ -619,7 +619,9 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span
                         className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
-                          log.provider === "jev"
+                          log.provider === "gemini_decision"
+                            ? "border-sky-500/40 bg-sky-500/15 text-sky-300"
+                            : log.provider === "jev"
                             ? "border-violet-500/40 bg-violet-500/15 text-violet-300"
                             : "border-amber-500/40 bg-amber-500/15 text-amber-300"
                         }`}

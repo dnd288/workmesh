@@ -429,16 +429,32 @@ export function App() {
     [health]
   );
 
-  const configuredKeysCount = useMemo(() => {
+    const configuredKeysCount = useMemo(() => {
     if (!health?.envFlags) return 0;
     return [
       "TYPESAFE_JEV_API_KEY",
+      "GEMINI_API_KEY",
       "DEEPSEEK_API_KEY",
       "OPENAI_API_KEY",
       "ANTHROPIC_API_KEY",
       "OPENROUTER_API_KEY",
       "CUSTOM_OPENAI_API_KEY",
     ].filter((k) => health.envFlags[k]).length;
+  }, [health]);
+
+  const system1Status = useMemo(() => {
+    const hasGemini = !!health?.envFlags?.GEMINI_API_KEY;
+    const hasJev = !!health?.envFlags?.TYPESAFE_JEV_API_KEY;
+    if (hasGemini && hasJev) {
+      return { ready: true, label: "Gemini Decision + Jev READY" };
+    }
+    if (hasGemini) {
+      return { ready: true, label: "Gemini Decision READY" };
+    }
+    if (hasJev) {
+      return { ready: true, label: "TypeSafe Jev READY" };
+    }
+    return { ready: false, label: "UNSET (Fallback / Offline Gate)" };
   }, [health]);
 
   const openSettings = (tab: "keys" | "profiles" | "roles" | "integrations" = "keys") => {
@@ -701,8 +717,9 @@ export function App() {
                       </h2>
                     </div>
                     <p className="mt-1 max-w-xl text-xs text-zinc-400">
-                      Configure LLM provider keys, TypeSafe Jev System 1 routing, and runtime
-                      profiles below—or launch a playbook immediately with your local CLI tools.
+                      Configure LLM provider keys, System 1 engines (Gemini Decision &amp; TypeSafe Jev),
+                      and runtime profiles below—or launch a playbook immediately with your local
+                      CLI tools.
                     </p>
                   </div>
                   <button
@@ -727,18 +744,14 @@ export function App() {
                   </div>
                   <div className="rounded-md border border-zinc-800 bg-zinc-950/80 px-3 py-2">
                     <div className="font-mono text-[10px] uppercase text-zinc-500">
-                      System 1 Decision Gate (Jev)
+                      System 1 Decision Gate
                     </div>
                     <div
                       className={`mt-0.5 font-mono text-xs font-bold ${
-                        health?.envFlags?.TYPESAFE_JEV_API_KEY
-                          ? "text-emerald-300"
-                          : "text-amber-300"
+                        system1Status.ready ? "text-emerald-300" : "text-amber-300"
                       }`}
                     >
-                      {health?.envFlags?.TYPESAFE_JEV_API_KEY
-                        ? "TYPESAFE_JEV_API_KEY SET"
-                        : "UNSET (Offline Safe Fallback)"}
+                      {system1Status.label}
                     </div>
                   </div>
                   <div className="rounded-md border border-zinc-800 bg-zinc-950/80 px-3 py-2">
@@ -943,7 +956,7 @@ export function App() {
                     },
                     {
                       id: "evidence",
-                      label: "Evidence & Jev",
+                      label: "Evidence & Gate",
                       count:
                         roomDetail.evidence.length +
                         roomDetail.decisionGateLogs.length,
