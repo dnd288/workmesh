@@ -15,3 +15,6 @@ workmesh.exe
 # Frontend
 web/node_modules/
 web/dist/
+
+# Temporary Archify build artifacts (final SVGs live in docs/assets/)
+.archify/

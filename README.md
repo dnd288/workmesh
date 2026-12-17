@@ -33,28 +33,11 @@ Instead of forcing developers into another heavy browser-based Kanban/YAML edito
 
 ## Architecture Overview
 
-```mermaid
-flowchart LR
-    Harnesses["Coding Harnesses (agy, claude, opencode, omp, codex, cursor)"]
-    Mcp["Workmesh MCP Server (/mcp HTTP & stdio)"]
-    Control["Single Go Binary (:3090 HTTP/SSE)"]
-    Dag["3-Tier DAG Engine (System 0 / 1 / 2)"]
-    Sqlite["SQLite WAL State & DebateLedger"]
-    Exec["Host-Ready Runners (CLI Accounts + APIs)"]
-    UI["Embedded React 19 UI (Display, Diff & HITL)"]
-    Targets["Targets (Git Worktrees, GitHub, CRM, .docx/.pdf)"]
+![Workmesh System Architecture](./docs/assets/workmesh-architecture.svg)
 
-    Harnesses -->|"Chat: workmesh-builder / brainstorm / run"| Mcp
-    Mcp --> Control
-    Control --> Dag
-    Dag --> Sqlite
-    Dag -->|"SOUL.md + MEMORY.md + Skills"| Exec
-    Exec -->|"`workmesh step` scoped RPC"| Control
-    Control -->|"SSE Live Stream"| UI
-    UI -->|"Approve & Execute Action"| Targets
-```
+*Coding harnesses connect via Workmesh MCP (`/mcp` or stdio) to author workflows and launch War-Rooms; the single Go binary orchestrates the 3-Tier DAG (`System 0/1/2`) over SQLite WAL and streams live updates to the embedded React 19 UI (`:3090`), gating all merges and external syncs behind explicit `APPROVE_SYNC`.*
 
-See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the deep architectural breakdown, SQLite tables, 3-Tier DAG internals, and Tailscale multi-node workers.
+See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the deep architectural breakdown, SQLite tables, 3-Tier DAG execution diagram, and Tailscale multi-node workers.
 
 ---
 

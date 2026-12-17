@@ -2,6 +2,10 @@
 
 This document explains how **Workmesh** is structured internally, how its 3-Tier DAG engine orchestrates CLI and API runners, how workspace isolation and agent memory work, and how the control plane exposes REST, SSE, and MCP from a single Go binary.
 
+![Workmesh System Architecture](./assets/workmesh-architecture.svg)
+
+*High-level control plane topology: CLI harnesses author workflows over MCP; the single Go binary orchestrates runners, SQLite WAL state, live SSE streaming to the React 19 display UI, and approval-gated side-effects.*
+
 ---
 
 ## 1. Repository & Package Layout
@@ -41,25 +45,9 @@ workmesh/
 
 Workmesh avoids burning expensive frontier reasoning tokens on deterministic pass/fail checks or routine routing:
 
-```mermaid
-flowchart TD
-    Stage["Stage Scheduled by DAG Engine"]
-    Gate0{"System 0: command_gate"}
-    Gate1{"System 1: decision_gate"}
-    Spec2["System 2: CLI / API Agent"]
-    Outer["Outer Loop (Re-design / Retry)"]
-    Inner["Inner Loop (Code / Fix)"]
-    Next["Advance to Next Stage or HITL"]
+![Workmesh 3-Tier DAG Execution](./assets/workmesh-3tier-dag.svg)
 
-    Stage --> Gate0
-    Gate0 -->|"Exit 0 (0 tokens)"| Next
-    Gate0 -->|"Non-zero"| Gate1
-    Gate1 -->|"code_bug (confidence >= threshold)"| Inner
-    Gate1 -->|"spec_flaw (confidence >= threshold)"| Outer
-    Gate1 -->|"Low confidence or unknown error"| Hitl["Pause: WAITING_HITL"]
-    Stage --> Spec2
-    Spec2 -->|"Writes Artifact / DebateFindings"| Next
-```
+*3-Tier DAG execution flow across System 2 (multi-agent runs & cross-model review loops), System 0 (0-token command gates), System 1 (fast probabilistic failure triage), and the final HITL approval gate.*
 
 ### Tier Breakdown
 
