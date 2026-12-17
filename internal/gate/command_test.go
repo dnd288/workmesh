@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -140,5 +141,35 @@ func TestAssertJSONFile(t *testing.T) {
 
 	if _, _, err := AssertJSONFile(filepath.Join(dir, "missing.json"), "a == 1"); err == nil {
 		t.Fatalf("expected error for missing file")
+	}
+}
+
+func TestCommandGateRunStreaming(t *testing.T) {
+	runner := NewCommandGateRunner()
+	var mu sync.Mutex
+	var lines []string
+	res := runner.RunStreaming(
+		context.Background(),
+		`echo "step one"; echo "warn two" >&2; echo "step three"`,
+		t.TempDir(),
+		5*time.Second,
+		nil,
+		func(stream, line string) {
+			mu.Lock()
+			lines = append(lines, stream+":"+line)
+			mu.Unlock()
+		},
+	)
+	if res.ExitCode != 0 {
+		t.Fatalf("expected exit 0, got %d (stderr=%q)", res.ExitCode, res.Stderr)
+	}
+	joined := strings.Join(lines, "\n")
+	for _, want := range []string{"stdout:step one", "stderr:warn two", "stdout:step three"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected %q in streamed lines, got:\n%s", want, joined)
+		}
+	}
+	if !strings.Contains(res.Stdout, "step one") || !strings.Contains(res.Stderr, "warn two") {
+		t.Fatalf("expected final Stdout/Stderr populated, got out=%q err=%q", res.Stdout, res.Stderr)
 	}
 }

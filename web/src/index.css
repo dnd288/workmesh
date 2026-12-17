@@ -2,81 +2,82 @@
 @import "./tokens.css";
 
 @theme {
-  /* Mission Control Neutral & Surface Scale */
-  --color-zinc-950: #0B1120;
-  --color-zinc-900: #111827;
-  --color-zinc-800: #1E3A5F;
-  --color-zinc-700: #2B4C7E;
-  --color-zinc-600: #3A567F;
-  --color-zinc-500: #4A6080;
-  --color-zinc-400: #8BA3C7;
-  --color-zinc-300: #B8CBE3;
-  --color-zinc-200: #D6E3F8;
-  --color-zinc-100: #E8F0FE;
-  --color-zinc-50: #F4F8FF;
+  /* Vercel Geist Dark Pure-Achromatic Neutral Scale */
+  --color-zinc-950: #050505;
+  --color-zinc-900: #0a0a0a;
+  --color-zinc-800: #1f1f1f;
+  --color-zinc-700: #2e2e2e;
+  --color-zinc-600: #444444;
+  --color-zinc-500: #666666;
+  --color-zinc-400: #a1a1a1;
+  --color-zinc-300: #c8c8c8;
+  --color-zinc-200: #dedede;
+  --color-zinc-100: #ededed;
+  --color-zinc-50: #ffffff;
 
-  /* Mission Control Telemetry & Semantic Colors */
-  --color-sky-200: #99EEFF;
-  --color-sky-300: #33DFFF;
-  --color-sky-400: #00D4FF;
-  --color-sky-500: #00D4FF;
-  --color-sky-950: #0A2538;
+  /* Vercel Restrained Semantic Colors */
+  --color-sky-200: #a6d0ff;
+  --color-sky-300: #6cb0ff;
+  --color-sky-400: #3291ff;
+  --color-sky-500: #3291ff;
+  --color-sky-950: #0b1c33;
 
-  --color-cyan-200: #99EEFF;
-  --color-cyan-300: #33DFFF;
-  --color-cyan-400: #00D4FF;
-  --color-cyan-500: #00D4FF;
+  --color-cyan-200: #a6d0ff;
+  --color-cyan-300: #6cb0ff;
+  --color-cyan-400: #3291ff;
+  --color-cyan-500: #3291ff;
 
-  --color-amber-100: #FFF0B8;
-  --color-amber-200: #FFE082;
-  --color-amber-300: #FFB800;
-  --color-amber-400: #FFB800;
-  --color-amber-500: #FF9F43;
-  --color-amber-950: #2A1D08;
+  --color-amber-100: #fde5b4;
+  --color-amber-200: #fbd080;
+  --color-amber-300: #f5a623;
+  --color-amber-400: #f5a623;
+  --color-amber-500: #f5a623;
+  --color-amber-950: #241906;
 
-  --color-emerald-200: #8BF0B9;
-  --color-emerald-300: #26DE81;
-  --color-emerald-400: #26DE81;
-  --color-emerald-500: #26DE81;
-  --color-emerald-950: #07291A;
+  --color-emerald-200: #9be0a8;
+  --color-emerald-300: #6ac279;
+  --color-emerald-400: #46a758;
+  --color-emerald-500: #46a758;
+  --color-emerald-950: #0a200e;
 
-  --color-rose-200: #FF9CA5;
-  --color-rose-300: #FF6B78;
-  --color-rose-400: #FF4757;
-  --color-rose-500: #FF4757;
-  --color-rose-950: #2D0B12;
+  --color-rose-200: #f7a7aa;
+  --color-rose-300: #f07579;
+  --color-rose-400: #e5484d;
+  --color-rose-500: #e5484d;
+  --color-rose-950: #270b0d;
 
-  --color-indigo-200: #99EEFF;
-  --color-indigo-300: #33DFFF;
-  --color-indigo-400: #00D4FF;
-  --color-indigo-500: #00D4FF;
-  --color-indigo-950: #0A2538;
+  --color-indigo-200: #a6d0ff;
+  --color-indigo-300: #6cb0ff;
+  --color-indigo-400: #3291ff;
+  --color-indigo-500: #3291ff;
+  --color-indigo-950: #0b1c33;
 
-  --color-teal-200: #FFE082;
-  --color-teal-300: #FFB800;
-  --color-teal-400: #FFB800;
-  --color-teal-500: #FFB800;
-  --color-teal-950: #1F1807;
+  --color-teal-200: #fbd080;
+  --color-teal-300: #f5a623;
+  --color-teal-400: #f5a623;
+  --color-teal-500: #f5a623;
+  --color-teal-950: #1f1706;
 
-  --color-orange-200: #FFD09B;
-  --color-orange-300: #FF9F43;
-  --color-orange-400: #FF9F43;
-  --color-orange-500: #FF9F43;
+  --color-orange-200: #fbd080;
+  --color-orange-300: #f5a623;
+  --color-orange-400: #f5a623;
+  --color-orange-500: #f5a623;
 
-  --color-yellow-200: #FFF0B8;
-  --color-yellow-300: #FFB800;
-  --color-yellow-400: #FFB800;
-  --color-yellow-500: #FFB800;
+  --color-yellow-200: #fde5b4;
+  --color-yellow-300: #f5a623;
+  --color-yellow-400: #f5a623;
+  --color-yellow-500: #f5a623;
 
-  --color-violet-200: #99EEFF;
-  --color-violet-300: #33DFFF;
-  --color-violet-400: #00D4FF;
-  --color-violet-500: #00D4FF;
+  --color-violet-200: #a6d0ff;
+  --color-violet-300: #6cb0ff;
+  --color-violet-400: #3291ff;
+  --color-violet-500: #3291ff;
 
-  /* Sharp functional radii <= 4px per Mission Control */
-  --radius-md: 4px;
-  --radius-lg: 4px;
-  --radius-xl: 4px;
+  /* Comfortable structural radii */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
 }
 
 @layer base {
@@ -85,6 +86,14 @@
     font-family: var(--font-sans);
     background-color: var(--bg-default);
     color: var(--fg-primary);
+    font-feature-settings: "liga" 1, "calt" 1;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    font-feature-settings: "liga" 1, "calt" 1;
   }
 
   code,
@@ -93,6 +102,7 @@
   samp,
   .font-mono {
     font-family: var(--font-mono);
+    letter-spacing: var(--tracking-mono);
   }
 
   :focus-visible {
@@ -102,7 +112,7 @@
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: var(--border-strong) var(--bg-inset);
+    scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
   }
 
   *::-webkit-scrollbar {
@@ -111,16 +121,16 @@
   }
 
   *::-webkit-scrollbar-track {
-    background: var(--bg-inset);
+    background: transparent;
   }
 
   *::-webkit-scrollbar-thumb {
-    background-color: var(--border-default);
-    border-radius: var(--radius-xs);
+    background-color: rgba(255, 255, 255, 0.14);
+    border-radius: 3px;
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    background-color: var(--border-strong);
+    background-color: rgba(255, 255, 255, 0.24);
   }
 }
 
@@ -142,13 +152,13 @@
 }
 
 .wm-sse-pulse {
-  animation: wm-sse-pulse 2s ease-in-out infinite;
+  animation: wm-sse-pulse 2.2s ease-in-out infinite;
 }
 
 .wm-activity-bar {
-  height: 3px;
-  background: var(--bg-inset);
-  border-radius: var(--radius-xs);
+  height: 2px;
+  background: var(--border-subtle);
+  border-radius: var(--radius-pill);
   overflow: hidden;
   position: relative;
 }
@@ -165,9 +175,8 @@
 .wm-activity-fill {
   height: 100%;
   width: 44%;
-  background: var(--data-secondary);
-  box-shadow: 0 0 8px var(--data-secondary);
-  animation: wm-activity-sweep 1.8s var(--ease-in-out) infinite;
+  background: var(--status-running);
+  animation: wm-activity-sweep 1.8s cubic-bezier(0.77, 0, 0.175, 1) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

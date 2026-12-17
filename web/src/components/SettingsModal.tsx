@@ -349,18 +349,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#03060F]/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-[4px] border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-[var(--shadow-modal)]">
+      <div className="flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-[var(--shadow-modal)]">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[var(--border-default)] bg-[var(--bg-elevated)] px-4 py-3">
+        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <Layers className="h-4 w-4 text-[#00D4FF]" />
+            <Layers className="h-4 w-4 text-[var(--fg-secondary)]" />
             <div>
-              <h2 className="text-sm font-bold text-[var(--fg-primary)]">
+              <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--fg-primary)]">
                 Workmesh Playbooks &amp; Harness Registry
               </h2>
               <p className="text-[11px] text-[var(--fg-secondary)]">
@@ -372,7 +372,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] p-1.5 text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+            className="rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-inset)] p-1.5 text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
             aria-label="Close Settings modal"
           >
             <X className="h-4 w-4" />
@@ -380,7 +380,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* 3 Clean Tabs */}
-        <div className="flex border-b border-zinc-800 bg-zinc-900/40 px-4">
+        <div className="flex border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4">
           {(
             [
               { id: "playbooks", label: "Playbooks & Team", icon: Workflow },
@@ -395,10 +395,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-xs font-semibold transition-colors ${
+                className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-xs font-medium transition-colors ${
                   active
-                    ? "border-sky-400 text-sky-200"
-                    : "border-transparent text-zinc-400 hover:text-zinc-200"
+                    ? "border-white text-[var(--fg-primary)]"
+                    : "border-transparent text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -659,7 +659,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       type="button"
                       onClick={() => void handleSyncHostRunners()}
                       disabled={syncing}
-                      className="inline-flex items-center gap-1.5 rounded border border-emerald-500/50 bg-emerald-500/15 px-3 py-1.5 font-mono text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-[6px] bg-white px-3 py-1.5 text-[11.5px] font-medium text-black transition-colors hover:bg-[#E5E5E5] disabled:opacity-50"
                     >
                       {syncing ? (
                         <Loader2 className="h-3 w-3 animate-spin" />
@@ -859,7 +859,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   type="button"
                   disabled={savingKeys}
                   onClick={() => void handleSaveKeys()}
-                  className="inline-flex items-center gap-1.5 rounded border border-sky-500/50 bg-sky-500/20 px-3.5 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/30 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-[6px] bg-white px-3.5 py-1.5 text-xs font-medium text-black transition-colors hover:bg-[#E5E5E5] disabled:opacity-50"
                 >
                   {savingKeys ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />

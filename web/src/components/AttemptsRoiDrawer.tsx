@@ -130,7 +130,7 @@ export const AttemptsRoiDrawer: React.FC<AttemptsRoiDrawerProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="wm-tabular text-[11px] font-semibold text-[#FFB800]">
+            <span className="wm-tabular text-[11px] font-semibold text-[var(--fg-primary)]">
               Room Spend: {formatUsd(totalRoomCost)}
             </span>
             {selectedStageExecId && (
@@ -173,7 +173,7 @@ export const AttemptsRoiDrawer: React.FC<AttemptsRoiDrawerProps> = ({
                       )}
                     </div>
                     {hasFallback && (
-                      <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#FF9F43]/40 bg-[#FF9F43]/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#FF9F43]">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[#F5A623]/28 bg-[#F5A623]/10 px-2 py-0.5 font-mono text-[10px] font-medium text-[#F5A623]">
                         <AlertTriangle className="h-2.5 w-2.5" />
                         <span>
                           {items.map((a) => a.executorType || a.profileId).join(" -> ")}
@@ -428,10 +428,10 @@ export const AttemptsRoiDrawer: React.FC<AttemptsRoiDrawerProps> = ({
                           </span>
                           <span className="ml-1 text-zinc-500">({row.frictionRejectedCount})</span>
                         </td>
-                        <td className="px-2 py-1.5 text-right wm-tabular text-[#FFB800]">
+                        <td className="px-2 py-1.5 text-right wm-tabular text-[var(--fg-secondary)]">
                           {formatUsd(row.reviewerCostUsd)}
                         </td>
-                        <td className="px-2 py-1.5 text-right wm-tabular font-bold text-[#26DE81]">
+                        <td className="px-2 py-1.5 text-right wm-tabular font-semibold text-[#46A758]">
                           {row.acceptedCriticalPerUsd.toFixed(1)}
                         </td>
                       </tr>

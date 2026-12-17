@@ -118,7 +118,10 @@ export const ArtifactDiff: React.FC<ArtifactDiffProps> = ({
   const [selectedVersion, setSelectedVersion] = useState<number>(0);
   const [fromVer, setFromVer] = useState<number>(1);
   const [mode, setMode] = useState<DiffViewMode>("preview");
-  const [showUnified, setShowUnified] = useState(false);
+  const [previewRaw, setPreviewRaw] = useState(false);
+  const [showUnified, setShowUnified] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth < 768 : false
+  );
 
   const [diffData, setDiffData] = useState<DiffResponse | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
@@ -228,14 +231,14 @@ export const ArtifactDiff: React.FC<ArtifactDiffProps> = ({
   return (
     <div className="flex h-full flex-col">
       {/* Toolbar */}
-      <div className="space-y-2 border-b border-zinc-800 bg-zinc-900/40 p-2.5">
+      <div className="space-y-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             {artifactKeys.length > 0 ? (
               <select
                 value={selectedKey}
                 onChange={(e) => setSelectedKey(e.target.value)}
-                className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                className="rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-2.5 py-1 font-mono text-xs text-[var(--fg-primary)] focus:border-[var(--border-strong)] focus:outline-none"
               >
                 {artifactKeys.map((k) => (
                   <option key={k} value={k}>
@@ -244,21 +247,21 @@ export const ArtifactDiff: React.FC<ArtifactDiffProps> = ({
                 ))}
               </select>
             ) : (
-              <span className="font-mono text-xs text-zinc-500">No artifacts yet</span>
+              <span className="font-mono text-xs text-[var(--fg-tertiary)]">No artifacts yet</span>
             )}
 
             {/* Version pills v1..vN */}
             {versionsForKey.length > 0 && (
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 {versionsForKey.map((v) => (
                   <button
                     key={v.id}
                     type="button"
                     onClick={() => setSelectedVersion(v.version)}
-                    className={`rounded border px-1.5 py-0.5 font-mono text-[10.5px] font-semibold transition-colors ${
+                    className={`rounded-[5px] border px-2 py-0.5 font-mono text-[10.5px] font-medium transition-colors ${
                       selectedVersion === v.version
-                        ? "border-sky-500/60 bg-sky-500/20 text-sky-200"
-                        : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200"
+                        ? "border-[var(--border-strong)] bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
                     }`}
                     title={v.changeNote || `Version ${v.version}`}
                   >
@@ -274,13 +277,13 @@ export const ArtifactDiff: React.FC<ArtifactDiffProps> = ({
               type="button"
               onClick={() => void handleCopy()}
               disabled={!activeArtifact && !diffData}
-              className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] font-medium text-zinc-200 hover:border-zinc-500 disabled:opacity-40"
-              title="Copy artifact / diff (works on HTTP Tailscale via execCommand fallback)"
+              className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-2 py-1 text-[11px] font-medium text-[var(--fg-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-40"
+              title="Copy artifact / diff"
             >
               {copied ? (
                 <>
-                  <Check className="h-3 w-3 text-emerald-400" />
-                  <span className="text-emerald-300">Copied!</span>
+                  <Check className="h-3 w-3 text-[#46A758]" />
+                  <span className="text-[#46A758]">Copied!</span>
                 </>
               ) : (
                 <>
@@ -291,18 +294,18 @@ export const ArtifactDiff: React.FC<ArtifactDiffProps> = ({
             </button>
 
             {selectedKey && (
-              <div className="flex items-center overflow-hidden rounded border border-zinc-700 bg-zinc-950">
+              <div className="flex items-center overflow-hidden rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-inset)]">
                 {(["docx", "pdf", "md"] as const).map((fmt, i) => (
                   <a
                     key={fmt}
                     href={api.artifactExportUrl(roomId, selectedKey, fmt)}
                     download
-                    className={`inline-flex items-center gap-1 px-2 py-1 font-mono text-[10.5px] text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white ${
-                      i > 0 ? "border-l border-zinc-800" : ""
+                    className={`inline-flex items-center gap-1 px-2 py-1 font-mono text-[10.5px] text-[var(--fg-secondary)] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--fg-primary)] ${
+                      i > 0 ? "border-l border-[var(--border-subtle)]" : ""
                     }`}
                     title={`Export ${selectedKey} as .${fmt}`}
                   >
-                    <Download className="h-2.5 w-2.5 text-sky-400" />
+                    <Download className="h-2.5 w-2.5 text-[var(--fg-secondary)]" />
                     <span>.{fmt}</span>
                   </a>
                 ))}
@@ -313,13 +316,13 @@ export const ArtifactDiff: React.FC<ArtifactDiffProps> = ({
 
         {/* Mode Switcher */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex rounded border border-zinc-800 bg-zinc-950 p-0.5">
+          <div className="inline-flex max-w-full overflow-x-auto rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-inset)] p-0.5">
             {(
               [
                 { id: "preview", label: "Preview", icon: Eye },
                 { id: "version", label: "Version Diff", icon: Columns2 },
-                { id: "evidence", label: "Raw Evidence ↔ Enriched", icon: FileCode2 },
-                { id: "git", label: "Git Worktree Diff", icon: GitCompare },
+                { id: "evidence", label: "Evidence ↔ Enriched", icon: FileCode2 },
+                { id: "git", label: "Git Diff", icon: GitCompare },
               ] as const
             ).map((m) => {
               const Icon = m.icon;
@@ -329,10 +332,10 @@ export const ArtifactDiff: React.FC<ArtifactDiffProps> = ({
                   key={m.id}
                   type="button"
                   onClick={() => setMode(m.id)}
-                  className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-[5px] px-2 py-1 text-[11px] font-medium transition-colors ${
                     active
-                      ? "bg-sky-500/20 text-sky-200"
-                      : "text-zinc-400 hover:text-zinc-200"
+                      ? "bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
+                      : "text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
                   }`}
                 >
                   <Icon className="h-3 w-3" />
@@ -343,12 +346,12 @@ export const ArtifactDiff: React.FC<ArtifactDiffProps> = ({
           </div>
 
           {mode === "version" && versionsForKey.length > 0 && (
-            <div className="flex items-center gap-1.5 font-mono text-[11px] text-zinc-400">
+            <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--fg-secondary)]">
               <span>Compare</span>
               <select
                 value={fromVer}
                 onChange={(e) => setFromVer(Number(e.target.value))}
-                className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-zinc-200"
+                className="rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-1.5 py-0.5 text-[var(--fg-primary)]"
               >
                 {versionsForKey.map((v) => (
                   <option key={v.id} value={v.version}>
@@ -357,19 +360,19 @@ export const ArtifactDiff: React.FC<ArtifactDiffProps> = ({
                 ))}
               </select>
               <span>→</span>
-              <span className="font-semibold text-sky-300">v{selectedVersion}</span>
+              <span className="font-semibold text-[#3291FF]">v{selectedVersion}</span>
             </div>
           )}
 
           {mode !== "preview" && diffData && (
             <div className="flex items-center gap-2 font-mono text-[10.5px]">
-              <span className="text-emerald-400">+{diffData.addedLines}</span>
-              <span className="text-rose-400">-{diffData.removedLines}</span>
+              <span className="text-[#46A758]">+{diffData.addedLines}</span>
+              <span className="text-[#E5484D]">-{diffData.removedLines}</span>
               {diffData.unifiedPatch && (
                 <button
                   type="button"
                   onClick={() => setShowUnified((s) => !s)}
-                  className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-zinc-300 hover:bg-zinc-800"
+                  className="rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-1.5 py-0.5 text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
                 >
                   {showUnified ? "Side-by-Side" : "Unified"}
                 </button>
@@ -377,7 +380,7 @@ export const ArtifactDiff: React.FC<ArtifactDiffProps> = ({
               <button
                 type="button"
                 onClick={() => void fetchDiff(mode)}
-                className="rounded border border-zinc-700 bg-zinc-950 p-1 text-zinc-400 hover:text-zinc-100"
+                className="rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-inset)] p-1 text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
                 title="Refresh diff"
               >
                 <RefreshCw className={`h-3 w-3 ${diffLoading ? "animate-spin" : ""}`} />
@@ -388,13 +391,13 @@ export const ArtifactDiff: React.FC<ArtifactDiffProps> = ({
       </div>
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto p-3">
+      <div className="flex-1 overflow-y-auto p-3.5 sm:p-4">
         {mode === "preview" ? (
           !activeArtifact ? (
             <div className="flex h-48 flex-col items-center justify-center text-center">
-              <FileCode2 className="mb-2 h-7 w-7 text-zinc-700" />
-              <p className="text-xs font-medium text-zinc-400">No artifact produced yet</p>
-              <p className="mt-1 text-[11px] text-zinc-500">
+              <FileCode2 className="mb-2 h-7 w-7 text-[var(--fg-tertiary)]" />
+              <p className="text-xs font-medium text-[var(--fg-secondary)]">No artifact produced yet</p>
+              <p className="mt-1 text-[11px] text-[var(--fg-tertiary)]">
                 {isWorktreeMode
                   ? "Artifacts or Git Worktree Diff will appear once stages run."
                   : "Produced proposals, CVs, and interview kits appear here with versioning."}
@@ -402,66 +405,100 @@ export const ArtifactDiff: React.FC<ArtifactDiffProps> = ({
             </div>
           ) : (
             <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-zinc-800 bg-zinc-900/50 px-3 py-2 text-[11px]">
-                <div>
-                  <span className="font-semibold text-zinc-100">{activeArtifact.title}</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-3 py-2 text-[11px]">
+                <div className="min-w-0">
+                  <span className="font-semibold text-[var(--fg-primary)]">{activeArtifact.title}</span>
                   {activeArtifact.changeNote && (
-                    <span className="ml-2 text-zinc-400">— {activeArtifact.changeNote}</span>
+                    <span className="ml-2 text-[var(--fg-secondary)]">— {activeArtifact.changeNote}</span>
                   )}
                 </div>
-                <div className="flex items-center gap-2 font-mono text-[10px] text-zinc-400">
+                <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-[var(--fg-secondary)]">
                   {activeArtifact.baseEvKey && (
-                    <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 text-cyan-300">
+                    <span className="rounded-[5px] border border-[#3291FF]/28 bg-[#3291FF]/10 px-1.5 py-0.5 text-[#3291FF]">
                       base: {activeArtifact.baseEvKey}
                     </span>
                   )}
                   {activeArtifact.gitSha && (
-                    <span className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-emerald-300">
+                    <span className="rounded-[5px] border border-[#46A758]/28 bg-[#46A758]/10 px-1.5 py-0.5 text-[#46A758]">
                       {activeArtifact.gitSha.slice(0, 8)}
                     </span>
                   )}
                   <span>{formatTimeShort(activeArtifact.createdAt)}</span>
+                  <div
+                    className="inline-flex rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-0.5 font-mono text-[9.5px]"
+                    role="group"
+                    aria-label="Artifact Markdown view mode"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setPreviewRaw(false)}
+                      className={`rounded-[4px] px-1.5 py-0.5 transition-colors ${
+                        !previewRaw
+                          ? "bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
+                          : "text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                      }`}
+                    >
+                      Rendered
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewRaw(true)}
+                      className={`rounded-[4px] px-1.5 py-0.5 transition-colors ${
+                        previewRaw
+                          ? "bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
+                          : "text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                      }`}
+                    >
+                      Raw MD
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              <div className="rounded-md border border-zinc-800 bg-zinc-900/35 p-3.5">
-                <RichText
-                  content={activeArtifact.contentMd}
-                  onCitationClick={onCitationClick}
-                />
-              </div>
+              {previewRaw ? (
+                <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-default)] p-4 font-mono text-[11.5px] leading-relaxed text-[var(--fg-primary)]">
+                  {activeArtifact.contentMd}
+                </pre>
+              ) : (
+                <div className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-default)] p-4 sm:p-5">
+                  <RichText
+                    content={activeArtifact.contentMd}
+                    onCitationClick={onCitationClick}
+                  />
+                </div>
+              )}
             </div>
           )
         ) : diffLoading ? (
-          <div className="flex h-48 items-center justify-center text-xs text-zinc-400">
+          <div className="flex h-48 items-center justify-center text-xs text-[var(--fg-secondary)]">
             <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Computing diff...
           </div>
         ) : diffError ? (
-          <div className="rounded border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-300">
+          <div className="rounded-[8px] border border-[#E5484D]/35 bg-[#E5484D]/10 p-3 text-xs text-[#F59497]">
             {diffError}
           </div>
         ) : !diffData ? (
-          <div className="flex h-48 items-center justify-center text-xs text-zinc-500">
+          <div className="flex h-48 items-center justify-center text-xs text-[var(--fg-tertiary)]">
             No diff data available for this selection.
           </div>
         ) : showUnified && diffData.unifiedPatch ? (
-          <pre className="overflow-x-auto rounded-md border border-zinc-800 bg-zinc-950 p-3 font-mono text-[11.5px] leading-5 text-zinc-200">
+          <pre className="overflow-x-auto rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-default)] p-3 font-mono text-[11.5px] leading-5 text-[var(--fg-primary)]">
             {diffData.unifiedPatch}
           </pre>
         ) : (
-          <div className="overflow-hidden rounded-md border border-zinc-800 bg-zinc-950">
+          <div className="overflow-hidden rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-default)]">
             {/* Side-by-Side Column Headers */}
-            <div className="grid grid-cols-2 border-b border-zinc-800 bg-zinc-900/80 font-mono text-[11px] font-semibold">
-              <div className="truncate border-r border-zinc-800 px-3 py-1.5 text-rose-300">
+            <div className="grid grid-cols-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-[11px] font-semibold">
+              <div className="truncate border-r border-[var(--border-subtle)] px-3 py-1.5 text-[#F59497]">
                 {diffData.oldLabel || "Previous / Baseline"}
               </div>
-              <div className="truncate px-3 py-1.5 text-emerald-300">
+              <div className="truncate px-3 py-1.5 text-[#7DD394]">
                 {diffData.newLabel || "Current / Enriched"}
               </div>
             </div>
 
             {renderedRows.length === 0 ? (
-              <div className="p-4 text-center text-xs text-zinc-500">
+              <div className="p-4 text-center text-xs text-[var(--fg-tertiary)]">
                 No differences detected between {diffData.oldLabel} and {diffData.newLabel}.
               </div>
             ) : (
@@ -471,7 +508,7 @@ export const ArtifactDiff: React.FC<ArtifactDiffProps> = ({
                   return (
                     <div
                       key={idx}
-                      className="grid min-w-[620px] grid-cols-2 border-b border-zinc-900/80 last:border-b-0"
+                      className="grid min-w-[620px] grid-cols-2 border-b border-[var(--border-subtle)] last:border-b-0"
                     >
                       <div
                         className={`flex border-r border-[var(--border-subtle)] ${colors.left}`}

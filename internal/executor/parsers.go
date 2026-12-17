@@ -28,6 +28,7 @@ type StreamParser struct {
 	deltas         strings.Builder
 	turnDelta      strings.Builder
 	agyTextBuf     strings.Builder
+	agyInitLogged  bool
 	messages       []string
 	finalResult    string
 	structuredJSON string
@@ -52,21 +53,29 @@ func NewStreamParser(execType string) *StreamParser {
 
 // FeedLine parses a single line from stdout and returns any incremental text delta for streaming.
 func (p *StreamParser) FeedLine(rawLine string) string {
+	delta, _ := p.FeedLineWithLog(rawLine)
+	return delta
+}
+
+// FeedLineWithLog parses a single line from stdout and returns both pure text delta and enriched live terminal stdout.
+func (p *StreamParser) FeedLineWithLog(rawLine string) (string, string) {
 	p.rawLines = append(p.rawLines, rawLine)
 	trimmed := strings.TrimSpace(rawLine)
 	if trimmed == "" {
-		return ""
+		return "", ""
 	}
 
 	if !strings.HasPrefix(trimmed, "{") {
 		p.plainLines = append(p.plainLines, rawLine)
-		return rawLine + "\n"
+		line := rawLine + "\n"
+		return line, line
 	}
 
 	var ev map[string]any
 	if err := json.Unmarshal([]byte(trimmed), &ev); err != nil {
 		p.plainLines = append(p.plainLines, rawLine)
-		return rawLine + "\n"
+		line := rawLine + "\n"
+		return line, line
 	}
 
 	evType := asStr(ev["type"])
@@ -75,12 +84,12 @@ func (p *StreamParser) FeedLine(rawLine string) string {
 
 	// 1. Muse JSONL envelope (payload_type)
 	if payloadType != "" {
-		return p.handleMuseEvent(payloadType, ev)
+		return p.handleMuseEventWithLog(payloadType, ev)
 	}
 
 	// 2. AGY stream-json (event-keyed or step_update)
 	if evEvent == "init" || evEvent == "step_update" || ev["step_update"] != nil || (evEvent == "result" && isMap(ev["result"])) {
-		return p.handleAgyEvent(evEvent, evType, ev)
+		return p.handleAgyEventWithLog(evEvent, evType, ev)
 	}
 
 	switch evType {
@@ -89,25 +98,37 @@ func (p *StreamParser) FeedLine(rawLine string) string {
 		if m := asStr(ev["model"]); m != "" {
 			p.modelName = m
 		}
-		return ""
+		return "", ""
 
 	case "stream_event":
 		inner := asMap(ev["event"])
-		if asStr(inner["type"]) == "content_block_delta" {
+		innerType := asStr(inner["type"])
+		if innerType == "content_block_delta" {
 			delta := asMap(inner["delta"])
 			if txt := asStr(delta["text"]); txt != "" {
 				p.deltas.WriteString(txt)
 				p.turnDelta.WriteString(txt)
-				return txt
+				return txt, txt
+			}
+			if thinking := asStr(delta["thinking"]); thinking != "" {
+				return "", thinking
+			}
+		} else if innerType == "content_block_start" {
+			cb := asMap(inner["content_block"])
+			if asStr(cb["type"]) == "tool_use" {
+				if name := asStr(cb["name"]); name != "" {
+					return "", "\n▸ [tool] " + name + "\n"
+				}
 			}
 		}
-		return ""
+		return "", ""
 
 	case "assistant":
-		return p.handleClaudeAssistant(ev)
+		return p.handleClaudeAssistantWithLog(ev)
 
 	case "result":
-		return p.handleResultEvent(ev)
+		delta, log := p.handleResultEventWithLog(ev)
+		return delta, log
 
 	// OpenCode JSON stream
 	case "text":
@@ -119,24 +140,30 @@ func (p *StreamParser) FeedLine(rawLine string) string {
 		if txt != "" {
 			p.messages = append(p.messages, txt)
 			p.deltas.WriteString(txt)
-			return txt
+			return txt, txt
 		}
-		return ""
+		return "", ""
 
 	case "message.part.updated":
 		props := asMap(ev["properties"])
 		if d := asStr(props["delta"]); d != "" {
 			p.deltas.WriteString(d)
 			p.turnDelta.WriteString(d)
-			return d
+			return d, d
 		}
 		if part := asMap(props["part"]); part != nil {
+			pType := asStr(part["type"])
+			if pType == "tool" {
+				if log := formatOpenCodeToolPart(part); log != "" {
+					return "", log
+				}
+			}
 			if txt := asStr(part["text"]); txt != "" && p.turnDelta.Len() == 0 {
 				p.messages = append(p.messages, txt)
-				return txt
+				return txt, txt
 			}
 		}
-		return ""
+		return "", ""
 
 	case "step_finish":
 		if part := asMap(ev["part"]); part != nil {
@@ -153,27 +180,35 @@ func (p *StreamParser) FeedLine(rawLine string) string {
 				p.costUSD += cost
 			}
 		}
-		return ""
+		return "", ""
 
 	// Codex exec --json
 	case "response.output_text.delta":
 		if d := asStr(ev["delta"]); d != "" {
 			p.deltas.WriteString(d)
 			p.turnDelta.WriteString(d)
-			return d
+			return d, d
 		}
-		return ""
+		return "", ""
 
 	case "item.updated":
 		if d := asStr(ev["delta"]); d != "" {
 			p.deltas.WriteString(d)
 			p.turnDelta.WriteString(d)
-			return d
+			return d, d
 		}
-		return ""
+		return "", ""
+
+	case "item.started":
+		if item := asMap(ev["item"]); item != nil {
+			if log := formatCodexItemStart(item); log != "" {
+				return "", log
+			}
+		}
+		return "", ""
 
 	case "item.completed":
-		return p.handleCodexItemCompleted(ev)
+		return p.handleCodexItemCompletedWithLog(ev)
 
 	case "turn.completed":
 		if usage := asMap(ev["usage"]); usage != nil {
@@ -181,7 +216,7 @@ func (p *StreamParser) FeedLine(rawLine string) string {
 			p.inputTokens += in
 			p.outputTokens += out
 		}
-		return ""
+		return "", ""
 
 	case "turn.failed":
 		if errObj := asMap(ev["error"]); errObj != nil {
@@ -192,7 +227,10 @@ func (p *StreamParser) FeedLine(rawLine string) string {
 		if p.errMsg == "" {
 			p.errMsg = asStr(ev["message"])
 		}
-		return ""
+		if p.errMsg != "" {
+			return "", "\n[error] " + p.errMsg + "\n"
+		}
+		return "", ""
 
 	// Pi & OMP JSON mode
 	case "message_update":
@@ -201,16 +239,35 @@ func (p *StreamParser) FeedLine(rawLine string) string {
 			aType := asStr(ame["type"])
 			if aType == "text_delta" || asStr(ame["delta"]) != "" {
 				if d := asStr(ame["delta"]); d != "" {
+					if aType == "thinking_delta" {
+						return "", d
+					}
 					p.deltas.WriteString(d)
 					p.turnDelta.WriteString(d)
-					return d
+					return d, d
 				}
 			}
 		}
-		return ""
+		return "", ""
 
 	case "message_end":
-		return p.handlePiMessageEnd(ev)
+		d := p.handlePiMessageEnd(ev)
+		return d, d
+
+	case "tool_execution_start":
+		toolName := firstNonEmptyStr(asStr(ev["toolName"]), asStr(ev["name"]), "tool")
+		preview := compactAnyPreview(ev["args"], ev["input"])
+		if preview != "" {
+			return "", fmt.Sprintf("\n▸ [%s] %s\n", toolName, preview)
+		}
+		return "", fmt.Sprintf("\n▸ [%s]\n", toolName)
+
+	case "tool_execution_update":
+		snippet := firstNonEmptyStr(asStr(ev["delta"]), asStr(ev["output"]), extractContentText(ev["partialResult"]))
+		if snippet != "" {
+			return "", snippet
+		}
+		return "", ""
 
 	case "tool_execution_end":
 		toolName := asStr(ev["toolName"])
@@ -221,7 +278,13 @@ func (p *StreamParser) FeedLine(rawLine string) string {
 				p.structuredJSON = raw
 			}
 		}
-		return ""
+		if toolName != "" {
+			if isErr, ok := ev["isError"].(bool); ok && isErr {
+				return "", fmt.Sprintf("\n[error] [%s] failed\n", toolName)
+			}
+			return "", fmt.Sprintf("\n✓ [%s] done\n", toolName)
+		}
+		return "", ""
 
 	case "agent_end":
 		if len(p.messages) == 0 {
@@ -236,33 +299,36 @@ func (p *StreamParser) FeedLine(rawLine string) string {
 				}
 			}
 		}
-		return ""
+		return "", ""
 
 	case "error":
 		p.errMsg = extractErrorString(ev)
-		return ""
+		if p.errMsg != "" {
+			return "", "\n[error] " + p.errMsg + "\n"
+		}
+		return "", ""
 	}
 
 	// Generic JSON fallback for unrecognized line shapes
 	if d := asStr(ev["delta"]); d != "" {
 		p.deltas.WriteString(d)
-		return d
+		return d, d
 	}
 	if txt := asStr(ev["text"]); txt != "" {
 		p.messages = append(p.messages, txt)
-		return txt
+		return txt, txt
 	}
-	return ""
+	return "", ""
 }
 
-func (p *StreamParser) handleMuseEvent(payloadType string, ev map[string]any) string {
+func (p *StreamParser) handleMuseEventWithLog(payloadType string, ev map[string]any) (string, string) {
 	payload := asMap(ev["payload"])
 	switch payloadType {
 	case "run.output.delta":
 		if txt := asStr(payload["text"]); txt != "" {
 			p.deltas.WriteString(txt)
 			p.turnDelta.WriteString(txt)
-			return txt
+			return txt, txt
 		}
 	case "run.usage":
 		if models, ok := payload["models"].([]any); ok {
@@ -286,34 +352,50 @@ func (p *StreamParser) handleMuseEvent(payloadType string, ev map[string]any) st
 		if txt := asStr(payload["text"]); txt != "" {
 			p.finalResult = txt
 			if p.deltas.Len() == 0 {
-				return txt
+				return txt, txt
 			}
 		}
 	case "run.terminal.failed", "run.lifecycle.failed":
-		msg := asStr(payload["error"])
-		if msg == "" {
-			msg = asStr(payload["reason"])
-		}
-		if msg == "" {
-			msg = asStr(payload["text"])
-		}
+		msg := firstNonEmptyStr(asStr(payload["error"]), asStr(payload["reason"]), asStr(payload["text"]))
 		if msg != "" {
 			p.errMsg = msg
+			return "", "\n[error] " + msg + "\n"
+		}
+	default:
+		if strings.Contains(payloadType, "tool") || strings.Contains(payloadType, "step") {
+			cmd := firstNonEmptyStr(asStr(payload["command"]), asStr(payload["cmd"]))
+			if cmd != "" {
+				return "", "\n$ " + cmd + "\n"
+			}
+			summary := firstNonEmptyStr(asStr(payload["tool"]), asStr(payload["name"]), asStr(payload["text"]), compactAnyPreview(payload["args"], payload["input"]))
+			if summary != "" {
+				return "", fmt.Sprintf("\n▸ [%s] %s\n", payloadType, summary)
+			}
+			return "", fmt.Sprintf("\n▸ [%s]\n", payloadType)
 		}
 	}
-	return ""
+	return "", ""
 }
 
-func (p *StreamParser) handleAgyEvent(evEvent, evType string, ev map[string]any) string {
+func (p *StreamParser) handleAgyEventWithLog(evEvent, evType string, ev map[string]any) (string, string) {
 	key := evEvent
 	if key == "" {
 		key = evType
 	}
 	switch key {
+	case "init":
+		if !p.agyInitLogged {
+			p.agyInitLogged = true
+			if model := asStr(ev["model"]); model != "" {
+				return "", fmt.Sprintf("[agy] session started (%s)\n", model)
+			}
+			return "", "[agy] session started\n"
+		}
+		return "", ""
 	case "step_update":
 		step := asMap(ev["step_update"])
 		if step == nil {
-			return ""
+			return "", ""
 		}
 		stepType := asStr(step["step_type"])
 		state := asStr(step["state"])
@@ -332,8 +414,25 @@ func (p *StreamParser) handleAgyEvent(evEvent, evType string, ev map[string]any)
 					p.agyTextBuf.Reset()
 				}
 			}
-			return delta
+			return delta, delta
 		}
+
+		// Non-response agy steps (commands, tool calls, thinking, status)
+		if cmd := firstNonEmptyStr(asStr(step["command"]), asStr(step["cmd"])); cmd != "" {
+			return "", "\n$ " + cmd + "\n"
+		}
+		if txt := firstNonEmptyStr(asStr(step["text_delta"]), asStr(step["thinking"])); txt != "" {
+			return "", txt
+		}
+		toolName := firstNonEmptyStr(asStr(step["tool_name"]), asStr(step["name"]), stepType)
+		preview := compactAnyPreview(step["args"], step["input"], step["summary"], step["path"])
+		if preview != "" {
+			return "", fmt.Sprintf("\n▸ [%s] %s\n", toolName, preview)
+		}
+		if toolName != "" && state != "" {
+			return "", fmt.Sprintf("\n▸ [%s] %s\n", toolName, state)
+		}
+		return "", ""
 	case "result":
 		if resMap := asMap(ev["result"]); resMap != nil {
 			if resp := strings.TrimSpace(asStr(resMap["response"])); resp != "" {
@@ -349,24 +448,19 @@ func (p *StreamParser) handleAgyEvent(evEvent, evType string, ev map[string]any)
 			}
 			status := asStr(resMap["status"])
 			if status != "" && status != "SUCCESS" && status != "DONE" {
-				msg := asStr(resMap["error"])
-				if msg == "" {
-					msg = p.finalResult
-				}
-				if msg == "" {
-					msg = fmt.Sprintf("agy reported status %s", status)
-				}
+				msg := firstNonEmptyStr(asStr(resMap["error"]), p.finalResult, fmt.Sprintf("agy reported status %s", status))
 				p.errMsg = msg
+				return "", "\n[error] " + msg + "\n"
 			}
 		}
 	}
-	return ""
+	return "", ""
 }
 
-func (p *StreamParser) handleClaudeAssistant(ev map[string]any) string {
+func (p *StreamParser) handleClaudeAssistantWithLog(ev map[string]any) (string, string) {
 	msg := asMap(ev["message"])
 	if msg == nil {
-		return ""
+		return "", ""
 	}
 	if m := asStr(msg["model"]); m != "" {
 		p.modelName = m
@@ -377,21 +471,41 @@ func (p *StreamParser) handleClaudeAssistant(ev map[string]any) string {
 		p.outputTokens += out
 	}
 
+	var toolLogs []string
+	if blocks, ok := msg["content"].([]any); ok {
+		for _, raw := range blocks {
+			b := asMap(raw)
+			if asStr(b["type"]) == "tool_use" {
+				name := firstNonEmptyStr(asStr(b["name"]), "tool")
+				preview := compactAnyPreview(b["input"])
+				if preview != "" {
+					toolLogs = append(toolLogs, fmt.Sprintf("\n▸ [%s] %s\n", name, preview))
+				} else {
+					toolLogs = append(toolLogs, fmt.Sprintf("\n▸ [%s]\n", name))
+				}
+			}
+		}
+	}
+
 	txt := extractContentText(msg["content"])
-	if txt == "" {
-		return ""
+	hadTurnDelta := p.turnDelta.Len() > 0
+	if txt != "" {
+		p.messages = append(p.messages, txt)
+		if hadTurnDelta {
+			p.turnDelta.Reset()
+		}
 	}
-	p.messages = append(p.messages, txt)
-	if p.turnDelta.Len() > 0 {
-		p.turnDelta.Reset()
-		return ""
+	delta := ""
+	if txt != "" && !hadTurnDelta {
+		delta = txt
 	}
-	return txt
+	liveLog := strings.Join(toolLogs, "") + delta
+	return delta, liveLog
 }
 
-func (p *StreamParser) handleResultEvent(ev map[string]any) string {
+func (p *StreamParser) handleResultEventWithLog(ev map[string]any) (string, string) {
 	if resMap := asMap(ev["result"]); resMap != nil {
-		return p.handleAgyEvent("result", "result", ev)
+		return p.handleAgyEventWithLog("result", "result", ev)
 	}
 	if resStr := asStr(ev["result"]); resStr != "" {
 		p.finalResult = resStr
@@ -417,32 +531,121 @@ func (p *StreamParser) handleResultEvent(ev map[string]any) string {
 			msg = "agent reported error in result event"
 		}
 		p.errMsg = msg
+		return "", "\n[error] " + msg + "\n"
 	}
-	return ""
+	return "", ""
 }
 
-func (p *StreamParser) handleCodexItemCompleted(ev map[string]any) string {
+func (p *StreamParser) handleCodexItemCompletedWithLog(ev map[string]any) (string, string) {
 	item := asMap(ev["item"])
 	if item == nil {
-		return ""
+		return "", ""
 	}
 	iType := asStr(item["type"])
+	if iType == "command_execution" {
+		out := strings.TrimSpace(asStr(item["aggregated_output"]))
+		if out != "" {
+			return "", out + "\n"
+		}
+		return "", ""
+	}
 	if iType != "agent_message" && iType != "message" && iType != "assistant_message" {
-		return ""
+		return "", ""
 	}
 	txt := asStr(item["text"])
 	if txt == "" {
 		txt = extractContentText(item["content"])
 	}
 	if txt == "" {
-		return ""
+		return "", ""
 	}
 	p.messages = append(p.messages, txt)
 	if p.turnDelta.Len() > 0 {
 		p.turnDelta.Reset()
-		return ""
+		return "", ""
 	}
-	return txt
+	return txt, txt
+}
+
+func formatCodexItemStart(item map[string]any) string {
+	iType := asStr(item["type"])
+	if iType == "command_execution" {
+		if cmd := asStr(item["command"]); cmd != "" {
+			return "\n$ " + cmd + "\n"
+		}
+	}
+	if iType == "tool_call" || iType == "mcp_tool_call" {
+		name := firstNonEmptyStr(asStr(item["name"]), asStr(item["tool"]), iType)
+		preview := compactAnyPreview(item["arguments"], item["input"])
+		if preview != "" {
+			return fmt.Sprintf("\n▸ [%s] %s\n", name, preview)
+		}
+		return fmt.Sprintf("\n▸ [%s]\n", name)
+	}
+	return ""
+}
+
+func formatOpenCodeToolPart(part map[string]any) string {
+	tool := firstNonEmptyStr(asStr(part["tool"]), asStr(part["name"]), "tool")
+	state := asMap(part["state"])
+	status := asStr(state["status"])
+	input := asMap(state["input"])
+	if cmd := firstNonEmptyStr(asStr(input["command"]), asStr(input["cmd"])); cmd != "" && (status == "running" || status == "") {
+		return "\n$ " + cmd + "\n"
+	}
+	if status == "completed" {
+		if out := strings.TrimSpace(asStr(state["output"])); out != "" {
+			if len(out) > 280 {
+				out = out[:280] + "…"
+			}
+			return fmt.Sprintf("\n✓ [%s] %s\n", tool, out)
+		}
+		return fmt.Sprintf("\n✓ [%s] done\n", tool)
+	}
+	if preview := compactAnyPreview(input); preview != "" {
+		return fmt.Sprintf("\n▸ [%s] %s\n", tool, preview)
+	}
+	return ""
+}
+
+func compactAnyPreview(vals ...any) string {
+	for _, v := range vals {
+		if v == nil {
+			continue
+		}
+		switch t := v.(type) {
+		case string:
+			s := strings.TrimSpace(t)
+			if s != "" {
+				return truncateOneLine(s, 140)
+			}
+		case map[string]any:
+			if cmd := firstNonEmptyStr(asStr(t["command"]), asStr(t["cmd"]), asStr(t["path"]), asStr(t["file_path"]), asStr(t["query"])); cmd != "" {
+				return truncateOneLine(cmd, 140)
+			}
+			if b, err := json.Marshal(t); err == nil && len(b) > 2 {
+				return truncateOneLine(string(b), 140)
+			}
+		}
+	}
+	return ""
+}
+
+func truncateOneLine(s string, max int) string {
+	one := strings.Join(strings.Fields(s), " ")
+	if len(one) <= max {
+		return one
+	}
+	return one[:max-1] + "…"
+}
+
+func firstNonEmptyStr(vals ...string) string {
+	for _, v := range vals {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }
 
 func (p *StreamParser) handlePiMessageEnd(ev map[string]any) string {

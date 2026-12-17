@@ -522,6 +522,8 @@ export interface CreateRoomPayload {
   repoPath?: string;
   baseBranch?: string;
   mezonChannelId?: string;
+  description?: string;
+  briefEvKey?: string;
   prompt?: string;
   docPaths?: string[];
   batchItems?: BatchIntakeItem[];

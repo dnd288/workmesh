@@ -1428,3 +1428,126 @@ func TestSupervisorStepEndpointsAndLiveSteer(t *testing.T) {
 	}
 }
 
+func TestCreateRoomSeparatedTitleAndMarkdownDescription(t *testing.T) {
+	env := newTestEnv(t)
+
+	mdDesc := "## Scope\n\n- Zero downtime migration\n- Verify rollback\n\n| Check | Gate |\n| --- | --- |\n| Unit tests | SYS 0 |"
+	resp, raw := doJSONReq(t, http.MethodPost, env.httpSrv.URL+"/api/rooms", map[string]any{
+		"playbookId":      "project-deal-proposal",
+		"title":           "Separated Task Title",
+		"description":     mdDesc,
+		"externalRefType": "manual",
+		"briefEvKey":      "ev:custom_brief",
+		"autoStart":       false,
+	}, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create room failed: %d %s", resp.StatusCode, string(raw))
+	}
+	var created struct {
+		Room domain.Room `json:"room"`
+	}
+	_ = json.Unmarshal(raw, &created)
+	if created.Room.Title != "Separated Task Title" {
+		t.Fatalf("expected room title Separated Task Title, got %q", created.Room.Title)
+	}
+	if got := created.Room.ContextMeta["description"]; got != mdDesc {
+		t.Fatalf("expected contextMeta.description to match markdown description, got %v", got)
+	}
+	if got := created.Room.ContextMeta["prompt"]; got != mdDesc {
+		t.Fatalf("expected contextMeta.prompt to stay populated for compatibility, got %v", got)
+	}
+
+	dResp, dRaw := doJSONReq(t, http.MethodGet, env.httpSrv.URL+"/api/rooms/"+created.Room.ID, nil, nil)
+	if dResp.StatusCode != http.StatusOK {
+		t.Fatalf("get room detail failed: %d %s", dResp.StatusCode, string(dRaw))
+	}
+	var detail domain.RoomDetail
+	_ = json.Unmarshal(dRaw, &detail)
+	if len(detail.Evidence) != 1 {
+		t.Fatalf("expected 1 evidence item for manual brief, got %d (%+v)", len(detail.Evidence), detail.Evidence)
+	}
+	if detail.Evidence[0].EvKey != "ev:custom_brief" || detail.Evidence[0].ContentText != mdDesc {
+		t.Fatalf("unexpected evidence item: %+v", detail.Evidence[0])
+	}
+	if len(detail.Messages) != 1 {
+		t.Fatalf("expected 1 opening human chat message, got %d (%+v)", len(detail.Messages), detail.Messages)
+	}
+	if detail.Messages[0].MessageKind != domain.MsgKindHuman || detail.Messages[0].CreatedVia != "intake_chat" || detail.Messages[0].SummaryMD != mdDesc {
+		t.Fatalf("unexpected opening human chat message: %+v", detail.Messages[0])
+	}
+}
+
+func TestSSEHubLiveStdoutReplayOnReconnect(t *testing.T) {
+	env := newTestEnv(t)
+	room := domain.Room{
+		ID:            "rm_sse_replay",
+		PlaybookID:    "project-deal-proposal",
+		Title:         "Replay Room",
+		Status:        domain.RoomRunning,
+		WorkspaceMode: domain.WorkspaceScratchRO,
+	}
+	if err := env.store.CreateRoom(context.Background(), &room); err != nil {
+		t.Fatal(err)
+	}
+
+	// Publish in-flight stdout BEFORE client connects
+	env.hub.Publish(domain.SSEEvent{
+		Type:   "agent.delta",
+		RoomID: room.ID,
+		Payload: map[string]any{
+			"delta":       "$ go test ./...\n",
+			"stageExecId": "se_1",
+			"actorSlug":   "cmd",
+			"profileId":   "system0",
+		},
+	})
+	env.hub.Publish(domain.SSEEvent{
+		Type:   "agent.delta",
+		RoomID: room.ID,
+		Payload: map[string]any{
+			"delta":       "ok workmesh/internal/gate\n",
+			"stageExecId": "se_1",
+			"actorSlug":   "cmd",
+			"profileId":   "system0",
+		},
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, env.httpSrv.URL+"/api/rooms/"+room.ID+"/stream", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	reader := bufio.NewReader(resp.Body)
+	var collected strings.Builder
+	var sawDeltaEvent, sawGateOutput bool
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !(sawDeltaEvent && sawGateOutput) {
+		ln, readErr := reader.ReadString('\n')
+		if readErr != nil {
+			t.Fatalf("read replayed SSE line failed: %v (collected=%q)", readErr, collected.String())
+		}
+		collected.WriteString(ln)
+		if strings.HasPrefix(ln, "event: agent.delta") {
+			sawDeltaEvent = true
+		}
+		if strings.Contains(ln, "ok workmesh/internal/gate") && strings.Contains(ln, "$ go test ./...") {
+			sawGateOutput = true
+		}
+	}
+	if !sawDeltaEvent || !sawGateOutput {
+		t.Fatalf("expected replayed stdout on late SSE join, got:\n%s", collected.String())
+	}
+
+	// Clearing after run.completed stops replay for subsequent connects
+	env.hub.Publish(domain.SSEEvent{Type: "run.completed", RoomID: room.ID, Payload: map[string]any{"status": "COMPLETED"}})
+	_, replayAfterDone, unsub := env.hub.SubscribeWithReplay(room.ID)
+	defer unsub()
+	if len(replayAfterDone) != 0 {
+		t.Fatalf("expected empty replay after run.completed, got %d items", len(replayAfterDone))
+	}
+}
+

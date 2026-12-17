@@ -335,6 +335,15 @@ func (c *CLIExecutor) Execute(ctx context.Context, req ExecutionRequest, onDelta
 	parser := NewStreamParser(c.execType)
 	var stderrBuf bytes.Buffer
 	var ioWG sync.WaitGroup
+	var deltaMu sync.Mutex
+	emitDelta := func(s string) {
+		if s == "" || onDelta == nil {
+			return
+		}
+		deltaMu.Lock()
+		onDelta(s)
+		deltaMu.Unlock()
+	}
 	ioWG.Add(2)
 
 	go func() {
@@ -342,16 +351,25 @@ func (c *CLIExecutor) Execute(ctx context.Context, req ExecutionRequest, onDelta
 		scanner := bufio.NewScanner(stdoutPipe)
 		scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 		for scanner.Scan() {
-			delta := parser.FeedLine(scanner.Text())
-			if delta != "" && onDelta != nil {
-				onDelta(delta)
+			delta, liveLog := parser.FeedLineWithLog(scanner.Text())
+			chunk := liveLog
+			if chunk == "" {
+				chunk = delta
 			}
+			emitDelta(chunk)
 		}
 	}()
 
 	go func() {
 		defer ioWG.Done()
-		_, _ = stderrBuf.ReadFrom(stderrPipe)
+		scanner := bufio.NewScanner(stderrPipe)
+		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		for scanner.Scan() {
+			line := scanner.Text()
+			stderrBuf.WriteString(line)
+			stderrBuf.WriteByte('\n')
+			emitDelta("[stderr] " + line + "\n")
+		}
 	}()
 
 	waitCh := make(chan error, 1)

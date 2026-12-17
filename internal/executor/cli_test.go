@@ -1300,3 +1300,52 @@ func TestWorkspaceMaterializesSharedContextAndRawInputs(t *testing.T) {
 		t.Fatalf("expected inputs/raw/stage_discover.md on disk: %v", err)
 	}
 }
+
+func TestCLIExecutorStreamsToolEventsAndStderr(t *testing.T) {
+	tmp := t.TempDir()
+	fakeOmp := filepath.Join(tmp, "fake-omp")
+	script := `#!/bin/sh
+echo '{"type":"tool_execution_start","toolName":"bash","args":{"command":"go test ./..."}}'
+echo 'stderr diagnostic line' >&2
+echo '{"type":"tool_execution_end","toolName":"bash","isError":false}'
+echo '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"All green"}}'
+echo '{"type":"message_end","message":{"role":"assistant","model":"omp-sonnet","content":[{"type":"text","text":"All green"}]}}'
+`
+	if err := os.WriteFile(fakeOmp, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var chunks []string
+	cli := NewCLIExecutor("omp", "")
+	res, err := cli.Execute(context.Background(), ExecutionRequest{
+		AttemptID: "att_live_stdout",
+		ProfileID: "omp_coder",
+		WorkDir:   tmp,
+		Prompt:    "run test",
+		Profile: config.ProfileConfig{
+			Executor:   "omp",
+			Binary:     fakeOmp,
+			TimeoutSec: 15,
+		},
+	}, func(delta string) {
+		mu.Lock()
+		chunks = append(chunks, delta)
+		mu.Unlock()
+	})
+	if err != nil {
+		t.Fatalf("Execute failed: %v (stderr=%s)", err, res.Stderr)
+	}
+	if res.RawOutput != "All green" {
+		t.Fatalf("expected clean RawOutput 'All green', got %q", res.RawOutput)
+	}
+	if !strings.Contains(res.Stderr, "stderr diagnostic line") {
+		t.Fatalf("expected stderr capture, got %q", res.Stderr)
+	}
+	joined := strings.Join(chunks, "")
+	for _, want := range []string{"[bash]", "go test ./...", "[stderr] stderr diagnostic line", "done", "All green"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected %q in live stream chunks, got:\n%s", want, joined)
+		}
+	}
+}

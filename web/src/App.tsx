@@ -8,9 +8,12 @@ import {
   Database,
   GitBranch,
   KeyRound,
-  Layers,
   LayoutGrid,
   Loader2,
+  Maximize2,
+  Menu,
+  MessageSquare,
+  Minimize2,
   PanelRightClose,
   PanelRightOpen,
   Plus,
@@ -27,8 +30,9 @@ import { AttemptsRoiDrawer } from "./components/AttemptsRoiDrawer";
 import { DagStrip } from "./components/DagStrip";
 import { DebateMatrix } from "./components/DebateMatrix";
 import { EvidenceContext } from "./components/EvidenceContext";
+import { NewChatCanvas, type IntakeLaunchRequest, type IntakeTab } from "./components/NewChatCanvas";
 import { RoomFeed } from "./components/RoomFeed";
-import { IntakeModal, RoomTree, type IntakeLaunchRequest, type IntakeTab } from "./components/RoomTree";
+import { RoomTree } from "./components/RoomTree";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import { api, openRoomStream } from "./lib/api";
 import { copyToClipboard } from "./lib/clipboard";
@@ -50,6 +54,11 @@ import type {
 
 type DrawerTab = "debate" | "diff" | "evidence" | "attempts";
 
+const computeDefaultInspectorWidth = () => {
+  if (typeof window === "undefined") return 560;
+  return Math.max(520, Math.min(680, Math.round(window.innerWidth * 0.48)));
+};
+
 export function App() {
   const [health, setHealth] = useState<HealthReport | null>(null);
   const [runtimeProfiles, setRuntimeProfiles] = useState<RuntimeProfilesResponse | null>(null);
@@ -68,21 +77,38 @@ export function App() {
 
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [selectedStageExecId, setSelectedStageExecId] = useState<string | null>(null);
-  const [drawerTab, setDrawerTab] = useState<DrawerTab>("debate");
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>("diff");
   const [highlightedEvKey, setHighlightedEvKey] = useState<string | null>(null);
 
   const [sseStatus, setSseStatus] = useState<"idle" | "connecting" | "open" | "error">("idle");
   const [streamingDeltas, setStreamingDeltas] = useState<Record<string, StreamingDeltaEntry>>({});
 
-  const [activeView, setActiveView] = useState<"war-room" | "launchpad">("war-room");
+  const [activeView, setActiveView] = useState<"new-chat" | "war-room" | "launchpad">(() => {
+    const sp = new URLSearchParams(window.location.search);
+    return sp.get("room")?.trim() ? "war-room" : "new-chat";
+  });
   const [railCollapsed, setRailCollapsed] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState<boolean>(() =>
-    typeof window !== "undefined" ? window.innerWidth >= 1360 : true
+  const [mobileRailOpen, setMobileRailOpen] = useState(false);
+  const [mobileRoomTab, setMobileRoomTab] = useState<"chat" | DrawerTab>("chat");
+  const [isDesktopXl, setIsDesktopXl] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1280 : true
   );
+  const [inspectorOpen, setInspectorOpen] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1280 : true
+  );
+  const [inspectorWidth, setInspectorWidth] = useState<number>(() => {
+    if (typeof window === "undefined") return 560;
+    const raw = window.localStorage.getItem("wm.inspectorWidth");
+    const parsed = raw ? Number(raw) : NaN;
+    if (!Number.isNaN(parsed) && parsed >= 360 && parsed <= 1100) {
+      return parsed;
+    }
+    return computeDefaultInspectorWidth();
+  });
+  const [isResizingInspector, setIsResizingInspector] = useState(false);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("playbooks");
-  const [intakeOpen, setIntakeOpen] = useState(false);
   const [launchIntake, setLaunchIntake] = useState<IntakeLaunchRequest | null>(null);
   const [hitlExpanded, setHitlExpanded] = useState(false);
   const [copiedPath, setCopiedPath] = useState(false);
@@ -147,7 +173,7 @@ export function App() {
 
   useEffect(() => {
     void loadBootstrap();
-    void loadRooms(true);
+    void loadRooms(false);
   }, [loadBootstrap, loadRooms]);
 
   useEffect(() => {
@@ -161,6 +187,14 @@ export function App() {
   }, [selectedRoomId]);
 
   useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1280px)");
+    const sync = () => setIsDesktopXl(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  useEffect(() => {
     if (!selectedRoomId) {
       setRoomDetail(null);
       setSseStatus("idle");
@@ -172,6 +206,7 @@ export function App() {
     setStreamingDeltas({});
     setHitlBanner(null);
     setHitlExpanded(false);
+    setMobileRoomTab("chat");
     void loadRoomDetail(selectedRoomId);
   }, [selectedRoomId, loadRoomDetail]);
 
@@ -184,11 +219,11 @@ export function App() {
       }
       if (e.key === "Escape") {
         setToolsMenuOpen(false);
-        setIntakeOpen(false);
+        setMobileRailOpen(false);
         return;
       }
-      if (settingsOpen || intakeOpen) return;
-      if (e.key === "[" && activeView === "war-room") {
+      if (settingsOpen) return;
+      if (e.key === "[" && activeView !== "launchpad") {
         e.preventDefault();
         setRailCollapsed((c) => !c);
       } else if (e.key === "]" && activeView === "war-room" && selectedRoomId) {
@@ -198,7 +233,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeView, selectedRoomId, settingsOpen, intakeOpen]);
+  }, [activeView, selectedRoomId, settingsOpen]);
 
   const scheduleDetailRefresh = useCallback(
     (roomId: string, alsoRefreshRooms = false) => {
@@ -244,6 +279,7 @@ export function App() {
             typeof data.stageExecId === "string" ? data.stageExecId : undefined;
           const attemptId =
             typeof data.attemptId === "string" ? data.attemptId : undefined;
+          const isReplay = data.replay === true;
 
           setStreamingDeltas((prev) => {
             const existing = prev[key];
@@ -256,7 +292,7 @@ export function App() {
                 actorSlug,
                 profileId,
                 modelName,
-                text: (existing?.text ?? "") + delta,
+                text: isReplay ? delta : (existing?.text ?? "") + delta,
                 updatedAt: Date.now(),
               },
             };
@@ -362,6 +398,7 @@ export function App() {
   const handleCitationClick = (evKey: string) => {
     setHighlightedEvKey(evKey);
     setDrawerTab("evidence");
+    setMobileRoomTab("evidence");
     setInspectorOpen(true);
   };
 
@@ -373,16 +410,60 @@ export function App() {
     }
     if (stage?.kind === "decision_gate" || exec?.stageKind === "decision_gate") {
       setDrawerTab("evidence");
+      setMobileRoomTab("evidence");
     } else if (exec) {
       setDrawerTab("attempts");
+      setMobileRoomTab("attempts");
     }
     setInspectorOpen(true);
+  };
+
+  const startInspectorResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDesktopXl) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = inspectorWidth;
+    let latestWidth = startWidth;
+    setIsResizingInspector(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const maxW = Math.max(460, window.innerWidth - 340);
+      const next = Math.max(360, Math.min(maxW, Math.round(startWidth + (startX - ev.clientX))));
+      latestWidth = next;
+      setInspectorWidth(next);
+    };
+
+    const onUp = () => {
+      setIsResizingInspector(false);
+      window.localStorage.setItem("wm.inspectorWidth", String(latestWidth));
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const isWideInspector =
+    typeof window !== "undefined"
+      ? inspectorWidth >= Math.round(window.innerWidth * 0.56)
+      : inspectorWidth >= 720;
+
+  const toggleInspectorWide = () => {
+    const maxW = Math.max(520, window.innerWidth - 340);
+    const next = isWideInspector
+      ? computeDefaultInspectorWidth()
+      : Math.max(560, Math.min(maxW, Math.round(window.innerWidth * 0.66)));
+    setInspectorWidth(next);
+    window.localStorage.setItem("wm.inspectorWidth", String(next));
   };
 
   const handleRoomCreated = (res: CreateRoomResponse) => {
     void loadRooms(false);
     const targetId = res.childRooms?.[0]?.id ?? res.room.id;
     setSelectedRoomId(targetId);
+    setMobileRoomTab("chat");
+    setMobileRailOpen(false);
     setActiveView("war-room");
   };
 
@@ -564,12 +645,13 @@ export function App() {
     if (pb.workspaceMode === "git_worktree") tab = "local_repo";
     else if (pb.evidenceProfile?.includes("crm")) tab = "crm_deal";
     setLaunchIntake({ nonce: Date.now(), playbookId: pb.id, tab });
-    setIntakeOpen(true);
+    setActiveView("new-chat");
   };
 
   const openNewRoomModal = () => {
-    setLaunchIntake(null);
-    setIntakeOpen(true);
+    setLaunchIntake({ nonce: Date.now() });
+    setMobileRailOpen(false);
+    setActiveView("new-chat");
   };
 
   const isHitlAttention =
@@ -583,62 +665,84 @@ export function App() {
     !!roomDetail &&
     (roomDetail.room.status === "APPROVED" || roomDetail.room.status === "MERGED");
 
-  const showLaunchpad = activeView === "launchpad" || !selectedRoomId;
+  const showLaunchpad = activeView === "launchpad";
+  const showNewChat =
+    activeView === "new-chat" || (activeView === "war-room" && !selectedRoomId);
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-default)] text-[var(--fg-primary)]">
-      {/* Compact Mission Top Bar (46px) */}
-      <header className="relative z-40 flex h-[46px] shrink-0 items-center justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--bg-inset)] px-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex shrink-0 items-center gap-2 border-r border-[var(--border-subtle)] pr-2.5">
-            <span className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] border border-[#00D4FF]/35 bg-[#00D4FF]/12 text-[#00D4FF]">
-              <Layers className="h-3.5 w-3.5" />
-            </span>
-            <span className="font-mono text-[13px] font-bold tracking-[0.08em] text-[var(--fg-primary)]">
-              WORKMESH
-            </span>
-            <span className="hidden font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--fg-tertiary)] md:inline">
-              MISSION CONTROL
+    <div
+      className={`flex h-dvh w-screen flex-col overflow-hidden bg-[var(--bg-default)] text-[var(--fg-primary)] ${
+        isResizingInspector ? "cursor-col-resize select-none" : ""
+      }`}
+    >
+      {/* Compact Vercel Geist Dark Top Bar (48px) */}
+      <header className="relative z-40 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 sm:gap-3 sm:px-4">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
+          <button
+            type="button"
+            onClick={() => setMobileRailOpen((o) => !o)}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-inset)] text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)] md:hidden"
+            aria-label="Open Rooms Menu"
+            aria-expanded={mobileRailOpen}
+          >
+            <Menu className="h-4 w-4" />
+          </button>
+
+          <div className="flex shrink-0 items-center gap-2 border-r border-[var(--border-subtle)] pr-2 sm:pr-3">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="2" y="2" width="20" height="20" rx="5" stroke="#EDEDED" strokeWidth="1.5" />
+              <path
+                d="M7.5 16L12 7L16.5 16"
+                stroke="#FFFFFF"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <circle cx="12" cy="14.2" r="1.5" fill="#3291FF" />
+            </svg>
+            <span className="hidden text-[13.5px] font-semibold tracking-[-0.02em] text-[var(--fg-primary)] min-[400px]:inline">
+              Workmesh
             </span>
           </div>
 
           {/* SSE Status Pill */}
           <span
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border px-2 py-0.5 font-mono text-[10px] font-semibold tracking-[0.05em] ${
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium ${
               sseStatus === "open"
-                ? "border-[#26DE81]/34 bg-[#26DE81]/12 text-[#26DE81]"
+                ? "border-[#46A758]/28 bg-[#46A758]/12 text-[#46A758]"
                 : sseStatus === "connecting"
-                ? "border-[#00D4FF]/35 bg-[#00D4FF]/12 text-[#00D4FF]"
+                ? "border-[#3291FF]/28 bg-[#3291FF]/12 text-[#3291FF]"
                 : sseStatus === "error"
-                ? "border-[#FF9F43]/38 bg-[#FF9F43]/12 text-[#FF9F43]"
-                : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-tertiary)]"
+                ? "border-[#F5A623]/28 bg-[#F5A623]/12 text-[#F5A623]"
+                : "border-[var(--border-default)] bg-[var(--bg-elevated)] text-[var(--fg-secondary)]"
             }`}
+            title={`SSE: ${sseStatus}`}
           >
             <span
               className={`h-1.5 w-1.5 rounded-full ${
                 sseStatus === "open"
-                  ? "wm-sse-pulse bg-[#26DE81] shadow-[0_0_8px_#26DE81]"
+                  ? "wm-sse-pulse bg-[#46A758]"
                   : sseStatus === "connecting"
-                  ? "animate-pulse bg-[#00D4FF]"
+                  ? "animate-pulse bg-[#3291FF]"
                   : sseStatus === "error"
-                  ? "bg-[#FF9F43]"
-                  : "bg-[#4A6080]"
+                  ? "bg-[#F5A623]"
+                  : "bg-[#666666]"
               }`}
             />
-            <span>
+            <span className="hidden sm:inline">
               {sseStatus === "open"
-                ? "SSE LIVE"
+                ? "Live"
                 : sseStatus === "connecting"
-                ? "SSE SYNC"
+                ? "Sync"
                 : sseStatus === "error"
-                ? "SSE RETRY"
-                : "STANDBY"}
+                ? "Retry"
+                : "Standby"}
             </span>
           </span>
 
           {/* Workspace View Switcher */}
           <nav
-            className="inline-flex items-center gap-0.5 rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-0.5"
+            className="inline-flex items-center gap-0.5 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-inset)] p-0.5"
             role="tablist"
             aria-label="Primary workspace view"
           >
@@ -646,25 +750,25 @@ export function App() {
               type="button"
               role="tab"
               aria-selected={!showLaunchpad}
-              onClick={() => setActiveView("war-room")}
-              className={`inline-flex h-[26px] items-center gap-1.5 rounded-[2px] border px-2.5 text-[12px] font-semibold transition-colors ${
+              onClick={() => setActiveView(selectedRoomId ? "war-room" : "new-chat")}
+              className={`inline-flex h-[26px] items-center gap-1.5 rounded-[5px] px-2 text-[12px] font-medium transition-colors sm:px-2.5 ${
                 !showLaunchpad
-                  ? "border-[var(--border-strong)] bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
-                  : "border-transparent text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                  ? "bg-[var(--bg-surface-active)] text-[var(--fg-primary)] shadow-[0_0_0_1px_var(--border-subtle)]"
+                  : "text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
               }`}
             >
-              <Terminal className="h-3 w-3" />
-              <span>War-Room</span>
+              <MessageSquare className="h-3 w-3" />
+              <span>Chat</span>
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={showLaunchpad}
               onClick={() => setActiveView("launchpad")}
-              className={`inline-flex h-[26px] items-center gap-1.5 rounded-[2px] border px-2.5 text-[12px] font-semibold transition-colors ${
+              className={`inline-flex h-[26px] items-center gap-1.5 rounded-[5px] px-2 text-[12px] font-medium transition-colors sm:px-2.5 ${
                 showLaunchpad
-                  ? "border-[var(--border-strong)] bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
-                  : "border-transparent text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                  ? "bg-[var(--bg-surface-active)] text-[var(--fg-primary)] shadow-[0_0_0_1px_var(--border-subtle)]"
+                  : "text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
               }`}
             >
               <LayoutGrid className="h-3 w-3" />
@@ -673,61 +777,52 @@ export function App() {
           </nav>
         </div>
 
-        {/* Right Telemetry Pills & Global Actions */}
-        <div className="flex shrink-0 items-center gap-2">
+        {/* Right Readiness & Global Actions */}
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {health?.tailscaleIp && (
-            <span className="hidden rounded-[2px] border border-[#00D4FF]/30 bg-[#00D4FF]/10 px-2 py-0.5 wm-tabular text-[10px] text-[#00D4FF] xl:inline-flex">
+            <span className="hidden rounded-full border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-0.5 wm-tabular text-[11px] text-[var(--fg-secondary)] xl:inline-flex">
               ts: {health.tailscaleIp}
             </span>
           )}
 
           <span
-            className={`hidden items-center gap-1 rounded-[2px] border px-2 py-0.5 font-mono text-[10px] lg:inline-flex ${
-              health?.dbWritable
-                ? "border-[#26DE81]/30 bg-[#26DE81]/10 text-[#26DE81]"
-                : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]"
-            }`}
+            className="hidden items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-0.5 font-mono text-[11px] text-[var(--fg-secondary)] lg:inline-flex"
+            title={health?.dbWritable ? "SQLite WAL writable" : "DB read-only or unavailable"}
           >
-            <Database className="h-3 w-3" />
-            <span>{health?.dbWritable ? "SQLite WAL" : "DB check"}</span>
+            <Database
+              className={`h-3 w-3 ${
+                health?.dbWritable ? "text-[#46A758]" : "text-[var(--fg-tertiary)]"
+              }`}
+            />
+            <span>{health?.dbWritable ? "WAL" : "DB"}</span>
           </span>
 
           <button
             type="button"
             onClick={() => setToolsMenuOpen((o) => !o)}
-            className="hidden items-center gap-1.5 rounded-[2px] border border-[#26DE81]/34 bg-[#26DE81]/10 px-2 py-0.5 wm-tabular text-[10px] font-semibold text-[#26DE81] hover:bg-[#26DE81]/18 md:inline-flex"
-            title="Inspect CLI harnesses"
-          >
-            <span className="h-1.5 w-1.5 rounded-full bg-[#26DE81]" />
-            <span>{readyCLICount > 0 ? `${readyCLICount} CLIs READY` : "CLI SETUP"}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setToolsMenuOpen((o) => !o)}
-            className={`hidden items-center gap-1.5 rounded-[2px] border px-2 py-0.5 font-mono text-[10px] font-semibold lg:inline-flex ${
-              system1Status.ready
-                ? "border-[#00D4FF]/35 bg-[#00D4FF]/10 text-[#00D4FF] hover:bg-[#00D4FF]/18"
-                : "border-[#FF9F43]/35 bg-[#FF9F43]/10 text-[#FF9F43] hover:bg-[#FF9F43]/18"
-            }`}
+            className="hidden items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)] md:inline-flex"
             title={system1Status.label}
           >
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                system1Status.ready ? "bg-[#00D4FF]" : "bg-[#FF9F43]"
+                readyCLICount > 0 ? "bg-[#46A758]" : "bg-[#F5A623]"
               }`}
             />
-            <span>{system1Status.ready ? "SYS-1 READY" : "SYS-1 FALLBACK"}</span>
+            <span>
+              {readyCLICount > 0 ? `${readyCLICount} CLIs` : "CLI setup"} ·{" "}
+              {system1Status.ready ? "SYS-1 Ready" : "SYS-1 Fallback"}
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => openSettings("playbooks")}
-            className="inline-flex h-7 items-center gap-1.5 rounded-[2px] border border-[#00D4FF]/35 bg-[#00D4FF]/10 px-2.5 font-mono text-[11px] font-semibold text-[#00D4FF] transition-colors hover:bg-[#00D4FF]/20"
+            className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-[12px] font-medium text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)] sm:px-2.5"
+            title="Playbooks & Harness"
           >
-            <Sliders className="h-3 w-3" />
-            <span>Playbooks &amp; Harness</span>
-            <span className="rounded-[2px] bg-[var(--bg-inset)] px-1 py-0.2 wm-tabular text-[9.5px] text-[var(--fg-secondary)]">
+            <Sliders className="h-3 w-3 text-[var(--fg-secondary)]" />
+            <span className="hidden sm:inline">Playbooks &amp; Harness</span>
+            <span className="rounded-full bg-[var(--bg-inset)] px-1.5 py-0.2 wm-tabular text-[10px] text-[var(--fg-secondary)]">
               {readyCLICount > 0 || configuredKeysCount > 0
                 ? configuredKeysCount > 0
                   ? `${readyCLICount}r · ${configuredKeysCount}k`
@@ -739,11 +834,12 @@ export function App() {
           <button
             type="button"
             onClick={() => setToolsMenuOpen((o) => !o)}
-            className="inline-flex h-7 items-center gap-1.5 rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 font-mono text-[11px] text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]"
+            className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 text-[12px] font-medium text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)] sm:px-2.5"
             aria-expanded={toolsMenuOpen}
+            title="System Health, Tools & Runners"
           >
-            <Wrench className="h-3 w-3 text-[#FFB800]" />
-            <span className="wm-tabular">
+            <Wrench className="h-3 w-3 text-[var(--fg-secondary)]" />
+            <span className="hidden wm-tabular sm:inline">
               Health {health ? `${availableToolsCount}/${health.tools.length}` : "..."}
             </span>
             <ChevronDown className="h-3 w-3 text-[var(--fg-secondary)]" />
@@ -752,23 +848,23 @@ export function App() {
 
         {/* Tools & Runtime Profiles Popover */}
         {toolsMenuOpen && (
-          <div className="absolute right-3 top-12 z-50 w-[420px] max-w-[95vw] rounded-[4px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 shadow-[var(--shadow-popover)]">
-            <div className="mb-2 flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
-              <span className="font-mono text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--fg-primary)]">
+          <div className="absolute right-4 top-14 z-50 w-[420px] max-w-[95vw] rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3.5 shadow-[var(--shadow-popover)]">
+            <div className="mb-2.5 flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
+              <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--fg-primary)]">
                 System Health, Tools &amp; Runners
               </span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => void loadBootstrap()}
-                  className="font-mono text-[10.5px] text-[#00D4FF] hover:underline"
+                  className="font-mono text-[11px] text-[#3291FF] hover:underline"
                 >
                   Refresh
                 </button>
                 <button
                   type="button"
                   onClick={() => setToolsMenuOpen(false)}
-                  className="rounded-[2px] p-0.5 text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                  className="rounded-[4px] p-0.5 text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
                   aria-label="Close System Health"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -779,30 +875,30 @@ export function App() {
             {health && (
               <div className="space-y-3">
                 <div>
-                  <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--fg-secondary)]">
+                  <div className="mb-1.5 font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--fg-secondary)]">
                     CLI Harnesses &amp; Binaries
                   </div>
-                  <div className="grid grid-cols-2 gap-1">
+                  <div className="grid grid-cols-2 gap-1.5">
                     {health.tools.map((t) => (
                       <div
                         key={t.name}
-                        className="flex items-center justify-between rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-1 font-mono text-[10.5px]"
+                        className="flex items-center justify-between rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-1.5 font-mono text-[11px]"
                         title={t.path || t.note || ""}
                       >
                         <span className="flex items-center gap-1.5 truncate text-[var(--fg-primary)]">
                           {t.available ? (
-                            <CheckCircle2 className="h-3 w-3 shrink-0 text-[#26DE81]" />
+                            <CheckCircle2 className="h-3 w-3 shrink-0 text-[#46A758]" />
                           ) : (
                             <XCircle
                               className={`h-3 w-3 shrink-0 ${
-                                t.required ? "text-[#FF4757]" : "text-[var(--fg-tertiary)]"
+                                t.required ? "text-[#E5484D]" : "text-[var(--fg-tertiary)]"
                               }`}
                             />
                           )}
                           <span className="truncate">{t.name}</span>
                         </span>
-                        <span className="text-[9.5px] text-[var(--fg-tertiary)]">
-                          {t.available ? "ready" : t.required ? "missing!" : "opt"}
+                        <span className="text-[10px] text-[var(--fg-tertiary)]">
+                          {t.available ? "ready" : t.required ? "missing" : "opt"}
                         </span>
                       </div>
                     ))}
@@ -811,16 +907,16 @@ export function App() {
 
                 {health.envFlags && Object.keys(health.envFlags).length > 0 && (
                   <div>
-                    <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--fg-secondary)]">
+                    <div className="mb-1.5 font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--fg-secondary)]">
                       Environment Keys
                     </div>
-                    <div className="flex flex-wrap gap-1">
+                    <div className="flex flex-wrap gap-1.5">
                       {Object.entries(health.envFlags).map(([k, ok]) => (
                         <span
                           key={k}
-                          className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9.5px] ${
+                          className={`rounded-full border px-2 py-0.5 font-mono text-[10px] ${
                             ok
-                              ? "border-[#26DE81]/34 bg-[#26DE81]/10 text-[#26DE81]"
+                              ? "border-[#46A758]/28 bg-[#46A758]/10 text-[#46A758]"
                               : "border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--fg-tertiary)]"
                           }`}
                         >
@@ -833,14 +929,14 @@ export function App() {
 
                 {runtimeProfiles && (
                   <div>
-                    <div className="mb-1 flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--fg-secondary)]">
+                    <div className="mb-1.5 flex items-center justify-between font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--fg-secondary)]">
                       <span>
                         Runners &amp; Harnesses ({Object.keys(runtimeProfiles.profiles).length})
                       </span>
                       <button
                         type="button"
                         onClick={() => openSettings("harness")}
-                        className="text-[#00D4FF] hover:underline"
+                        className="text-[#3291FF] hover:underline"
                       >
                         Harness Setup &amp; Sync →
                       </button>
@@ -849,17 +945,17 @@ export function App() {
                       {Object.entries(runtimeProfiles.profiles).map(([id, prof]) => (
                         <div
                           key={id}
-                          className="flex items-center justify-between rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-1 font-mono text-[10px]"
+                          className="flex items-center justify-between rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-1.5 font-mono text-[10.5px]"
                         >
                           <div className="truncate">
-                            <span className="font-bold text-[#00D4FF]">{id}</span>
+                            <span className="font-medium text-[var(--fg-primary)]">{id}</span>
                             <span className="ml-1.5 text-[var(--fg-secondary)]">
                               [{prof.executor}
                               {prof.model ? `/${prof.model}` : ""}]
                             </span>
                           </div>
                           {prof.fallback && prof.fallback.length > 0 && (
-                            <span className="shrink-0 text-[#FFB800]">
+                            <span className="shrink-0 text-[#F5A623]">
                               → {prof.fallback.join(" → ")}
                             </span>
                           )}
@@ -876,38 +972,68 @@ export function App() {
 
       {/* Main Workspace Container */}
       <main className="relative flex min-h-0 flex-1 overflow-hidden">
-        {/* Column 1: Collapsible Left Room Rail */}
-        <RoomTree
-          rooms={rooms}
-          selectedRoomId={selectedRoomId}
-          loading={roomsLoading}
-          collapsed={railCollapsed}
-          onToggleCollapse={() => setRailCollapsed((c) => !c)}
-          onOpenNewRoom={openNewRoomModal}
-          onSelectRoom={(id) => {
-            setSelectedRoomId(id);
-            setActiveView("war-room");
-          }}
-          onRefresh={() => void loadRooms(false)}
-        />
+        {/* Column 1: Desktop Collapsible Left Room Rail */}
+        <div className="hidden h-full md:flex">
+          <RoomTree
+            rooms={rooms}
+            selectedRoomId={activeView === "war-room" ? selectedRoomId : null}
+            loading={roomsLoading}
+            collapsed={railCollapsed}
+            onToggleCollapse={() => setRailCollapsed((c) => !c)}
+            onOpenNewRoom={openNewRoomModal}
+            onSelectRoom={(id) => {
+              setSelectedRoomId(id);
+              setActiveView("war-room");
+            }}
+            onRefresh={() => void loadRooms(false)}
+          />
+        </div>
 
-        {/* Mission Launchpad OR Active War-Room Stage */}
+        {/* Mobile Left Room Drawer (< md) */}
+        {mobileRailOpen && (
+          <div className="fixed inset-0 top-12 z-50 flex md:hidden">
+            <div
+              onClick={() => setMobileRailOpen(false)}
+              className="fixed inset-0 top-12 bg-black/75"
+              aria-hidden="true"
+            />
+            <div className="relative z-10 flex h-full w-[86vw] max-w-[320px] shadow-2xl">
+              <RoomTree
+                rooms={rooms}
+                selectedRoomId={activeView === "war-room" ? selectedRoomId : null}
+                loading={roomsLoading}
+                collapsed={false}
+                onToggleCollapse={() => setMobileRailOpen(false)}
+                onOpenNewRoom={openNewRoomModal}
+                onSelectRoom={(id) => {
+                  setSelectedRoomId(id);
+                  setMobileRoomTab("chat");
+                  setMobileRailOpen(false);
+                  setActiveView("war-room");
+                }}
+                onRefresh={() => void loadRooms(false)}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Launchpad, New Chat Canvas OR Active War-Room Stage */}
         {showLaunchpad ? (
-          <div className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg-default)] p-6">
+          <div className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg-default)] p-4 sm:p-6">
             <div className="mx-auto w-full max-w-[1180px] space-y-6">
               {/* Launchpad Header */}
-              <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-default)] pb-4">
+              <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
                 <div>
-                  <div className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[#00D4FF]">
-                    WORKMESH MISSION LAUNCHPAD
+                  <div className="font-mono text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--fg-secondary)]">
+                    Launchpad
                   </div>
-                  <h1 className="mt-1 text-2xl font-semibold tracking-[-0.01em] text-[var(--fg-primary)]">
-                    Multi-Agent DAG Operations Workbench
+                  <h1 className="mt-1 text-[22px] font-semibold tracking-[-0.02em] text-[var(--fg-primary)]">
+                    Multi-Agent DAG War-Room
                   </h1>
                   <p className="mt-1 max-w-2xl text-[13px] text-[var(--fg-secondary)]">
-                    Plug skills and <span className="font-mono text-[#FFB800]">workmesh-builder</span>{" "}
-                    into your coding harness to author Playbooks via chat, or launch an isolated
-                    War-Room below.
+                    Plug skills and{" "}
+                    <span className="font-mono text-[var(--fg-primary)]">workmesh-builder</span> into
+                    your coding harness to author Playbooks via chat, or launch an isolated War-Room.
                   </p>
                 </div>
 
@@ -916,69 +1042,73 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => setActiveView("war-room")}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--fg-primary)] hover:border-[#00D4FF]/50"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]"
                     >
-                      <Terminal className="h-3.5 w-3.5 text-[#00D4FF]" />
+                      <Terminal className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
                       <span>Return to War-Room</span>
                     </button>
                   )}
                   <button
                     type="button"
+                    onClick={() => openSettings("harness")}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]"
+                  >
+                    <KeyRound className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
+                    <span>Harness Setup &amp; Sync</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={openNewRoomModal}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-[2px] border border-[#00D4FF]/50 bg-[#00D4FF]/15 px-3 text-xs font-semibold text-[#00D4FF] hover:bg-[#00D4FF]/25"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-white px-3.5 text-xs font-medium text-black transition-colors hover:bg-[#E5E5E5]"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>New War-Room</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => openSettings("harness")}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-[2px] border border-[#FFB800]/45 bg-[#FFB800]/12 px-3 text-xs font-semibold text-[#FFB800] hover:bg-[#FFB800]/20"
-                  >
-                    <KeyRound className="h-3.5 w-3.5" />
-                    <span>Harness Setup &amp; Sync</span>
-                  </button>
                 </div>
               </div>
 
-              {/* 3 Mission Control KPI Telemetry Tiles */}
+              {/* 3 Clean KPI Tiles */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div className="rounded-[4px] border border-[var(--border-default)] border-t-2 border-t-[#FFB800] bg-[var(--bg-surface)] p-4">
-                  <div className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
+                <div className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-4">
+                  <div className="text-[12px] font-medium text-[var(--fg-secondary)]">
                     Local Harnesses &amp; Tools
                   </div>
-                  <div className="mt-1.5 wm-tabular text-2xl font-bold leading-none text-[#FFB800]">
+                  <div className="mt-1.5 wm-tabular text-[24px] font-semibold leading-none tracking-[-0.02em] text-[var(--fg-primary)]">
                     {health ? `${availableToolsCount}/${health.tools.length}` : "..."}
                   </div>
-                  <div className="mt-1.5 font-mono text-[11px] text-[var(--fg-tertiary)]">
+                  <div className="mt-2 font-mono text-[11px] text-[var(--fg-tertiary)]">
                     {readyCLICount} host-authenticated agent CLIs detected
                   </div>
                 </div>
 
-                <div className="rounded-[4px] border border-[var(--border-default)] border-t-2 border-t-[#00D4FF] bg-[var(--bg-surface)] p-4">
-                  <div className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
+                <div className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-4">
+                  <div className="text-[12px] font-medium text-[var(--fg-secondary)]">
                     System 1 Decision Gate
                   </div>
-                  <div className="mt-1.5 wm-tabular text-lg font-bold leading-tight text-[#00D4FF]">
+                  <div className="mt-1.5 wm-tabular text-[17px] font-semibold leading-tight text-[var(--fg-primary)]">
                     {system1Status.label}
                   </div>
-                  <div className="mt-1.5 font-mono text-[11px] text-[var(--fg-tertiary)]">
+                  <div className="mt-2 font-mono text-[11px] text-[var(--fg-tertiary)]">
                     Pre-escalation evaluator · threshold &gt;= 0.85
                   </div>
                 </div>
 
-                <div className="rounded-[4px] border border-[var(--border-default)] border-t-2 border-t-[#26DE81] bg-[var(--bg-surface)] p-4">
-                  <div className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
+                <div className="rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-4">
+                  <div className="text-[12px] font-medium text-[var(--fg-secondary)]">
                     Agent Auth Mode
                   </div>
-                  <div className="mt-1.5 wm-tabular text-lg font-bold leading-tight text-[#26DE81]">
+                  <div
+                    className={`mt-1.5 wm-tabular text-[17px] font-semibold leading-tight ${
+                      readyCLICount > 0 ? "text-[#46A758]" : "text-[var(--fg-primary)]"
+                    }`}
+                  >
                     {readyCLICount > 0 && configuredKeysCount === 0
                       ? "CLI Accounts Ready (0 keys)"
                       : readyCLICount > 0
                       ? `${readyCLICount} CLIs + ${configuredKeysCount} key(s)`
                       : `${configuredKeysCount} API key(s)`}
                   </div>
-                  <div className="mt-1.5 font-mono text-[11px] text-[var(--fg-tertiary)]">
+                  <div className="mt-2 font-mono text-[11px] text-[var(--fg-tertiary)]">
                     Zero repeated API tokens for local runners
                   </div>
                 </div>
@@ -1005,19 +1135,19 @@ export function App() {
                 ].map((item) => (
                   <div
                     key={item.key}
-                    className="flex flex-col justify-between gap-2 rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-3"
+                    className="flex flex-col justify-between gap-2 rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-3.5"
                   >
-                    <span className="font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-[var(--fg-secondary)]">
+                    <span className="text-[11.5px] font-medium text-[var(--fg-secondary)]">
                       {item.label}
                     </span>
                     <button
                       type="button"
                       onClick={() => void handleCopyHomeCmd(item.key, item.cmd)}
-                      className="flex items-center justify-between gap-2 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-1.5 font-mono text-[11px] text-[#00D4FF] hover:border-[var(--border-strong)]"
+                      className="flex items-center justify-between gap-2 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)]"
                     >
                       <span className="truncate">{item.cmd}</span>
                       {copiedHomeCmd === item.key ? (
-                        <Check className="h-3.5 w-3.5 shrink-0 text-[#26DE81]" />
+                        <Check className="h-3.5 w-3.5 shrink-0 text-[#46A758]" />
                       ) : (
                         <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--fg-tertiary)]" />
                       )}
@@ -1029,36 +1159,36 @@ export function App() {
               {/* Playbook Quick-Launch Grid */}
               <div>
                 <div className="mb-3 flex items-center justify-between">
-                  <h2 className="font-mono text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
+                  <h2 className="text-[13px] font-medium text-[var(--fg-secondary)]">
                     Quick-Start Playbooks ({playbooks.length})
                   </h2>
                   <button
                     type="button"
                     onClick={() => openSettings("playbooks")}
-                    className="font-mono text-[11px] text-[#00D4FF] hover:underline"
+                    className="text-[12px] text-[#3291FF] hover:underline"
                   >
                     Inspect Team, SOUL &amp; Skills →
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
                   {playbooks.map((pb) => (
                     <button
                       key={pb.id}
                       type="button"
                       onClick={() => launchQuickPlaybook(pb)}
-                      className="flex flex-col justify-between gap-3 rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-4 text-left transition-colors hover:border-[#00D4FF]/60 hover:bg-[var(--bg-surface-hover)]"
+                      className="flex flex-col justify-between gap-3 rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-4 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-elevated)]"
                     >
                       <div>
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-[11px] font-bold text-[#00D4FF]">
+                          <span className="font-mono text-[11.5px] font-medium text-[var(--fg-secondary)]">
                             {pb.id}
                           </span>
-                          <span className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--fg-secondary)]">
+                          <span className="rounded-full border border-[var(--border-default)] bg-[var(--bg-inset)] px-2 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
                             {pb.workspaceMode}
                           </span>
                         </div>
-                        <div className="mt-1.5 text-sm font-semibold text-[var(--fg-primary)]">
+                        <div className="mt-1.5 text-[15px] font-semibold tracking-[-0.01em] text-[var(--fg-primary)]">
                           {pb.name}
                         </div>
                         <div className="mt-2.5 flex flex-wrap gap-1.5">
@@ -1067,14 +1197,14 @@ export function App() {
                             return (
                               <span
                                 key={rid}
-                                className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]"
+                                className="rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--fg-secondary)]"
                                 title={
                                   (r.skills?.length ?? 0) > 0
                                     ? `Runner: ${r.profile}${effectiveModel} | Skills: ${r.skills!.join(", ")}`
                                     : `Runner: ${r.profile}${effectiveModel}`
                                 }
                               >
-                                {r.mention || `@${rid}`}→{r.profile}
+                                {r.mention || `@${rid}`} → {r.profile}
                                 {effectiveModel}
                                 {(r.skills?.length ?? 0) > 0 ? ` · ${r.skills!.length}s` : ""}
                               </span>
@@ -1082,12 +1212,12 @@ export function App() {
                           })}
                         </div>
                       </div>
-                      <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 font-mono text-[11px] font-semibold text-[#26DE81]">
+                      <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-[12px] font-medium text-[var(--fg-primary)]">
                         <span className="inline-flex items-center gap-1.5">
-                          <Plus className="h-3.5 w-3.5" />
+                          <Plus className="h-3.5 w-3.5 text-[var(--fg-secondary)]" />
                           <span>Launch Room</span>
                         </span>
-                        <span className="wm-tabular text-[10px] text-[var(--fg-secondary)]">
+                        <span className="wm-tabular text-[11px] text-[var(--fg-tertiary)]">
                           {pb.stages.length} stages
                         </span>
                       </div>
@@ -1097,99 +1227,247 @@ export function App() {
               </div>
             </div>
           </div>
+        ) : showNewChat ? (
+          <NewChatCanvas
+            key={launchIntake?.nonce ?? 0}
+            playbooks={playbooks}
+            initialPlaybookId={launchIntake?.playbookId}
+            initialTab={launchIntake?.tab}
+            onCreated={handleRoomCreated}
+            onOpenLaunchpad={() => setActiveView("launchpad")}
+          />
         ) : roomLoading && !roomDetail ? (
           <div className="flex flex-1 items-center justify-center bg-[var(--bg-default)] text-xs text-[var(--fg-secondary)]">
-            <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#00D4FF]" />
-            Loading war-room telemetry...
+            <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--fg-secondary)]" />
+            Loading war-room...
           </div>
         ) : roomError && !roomDetail ? (
           <div className="flex flex-1 flex-col items-center justify-center bg-[var(--bg-default)] p-6 text-center">
-            <AlertTriangle className="mb-2 h-7 w-7 text-[#FF4757]" />
-            <p className="text-xs text-[#FF9CA5]">{roomError}</p>
+            <AlertTriangle className="mb-2 h-7 w-7 text-[#E5484D]" />
+            <p className="text-xs text-[#F59497]">{roomError}</p>
             <button
               type="button"
-              onClick={() => void loadRoomDetail(selectedRoomId)}
-              className="mt-3 rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1 text-xs text-[var(--fg-primary)] hover:bg-[var(--bg-surface-hover)]"
+              onClick={() => selectedRoomId && void loadRoomDetail(selectedRoomId)}
+              className="mt-3 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--fg-primary)] hover:bg-[var(--bg-surface-hover)]"
             >
               Retry
             </button>
           </div>
         ) : roomDetail ? (
-          <>
-            {/* Column 2: Spacious Center Mission Stage */}
-            <div className="flex min-w-0 flex-1 flex-col bg-[var(--bg-default)]">
-              {/* Slim Room Header */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-5 py-3">
+          <div className="flex min-w-0 flex-1 flex-col overflow-hidden md:flex-row">
+            {/* Mobile Room Sub-Header & 5-Tab Bar (< md) */}
+            <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] md:hidden">
+              <div className="flex items-center justify-between gap-2 px-3 py-2">
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h1 className="truncate text-[18px] font-semibold leading-tight tracking-[-0.01em] text-[var(--fg-primary)]">
+                  <div className="flex items-center gap-1.5">
+                    <h1 className="truncate text-[14.5px] font-semibold text-[var(--fg-primary)]">
                       {roomDetail.room.title}
                     </h1>
                     <span
-                      className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] ${statusPillClass(
+                      className={`shrink-0 rounded-full border px-1.5 py-0.5 font-mono text-[9.5px] font-medium uppercase ${statusPillClass(
                         roomDetail.room.status
                       )}`}
                     >
                       {roomDetail.room.status}
                     </span>
-                    <span className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[10px] text-[#00D4FF]">
+                  </div>
+                  {(roomDetail.room.branchName ||
+                    roomDetail.room.worktreePath ||
+                    roomDetail.room.repoPath) && (
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-[10.5px] text-[var(--fg-secondary)]">
+                      {roomDetail.room.branchName && (
+                        <span className="inline-flex items-center gap-1 text-[#46A758]">
+                          <GitBranch className="h-3 w-3" />
+                          {roomDetail.room.branchName}
+                        </span>
+                      )}
+                      {(roomDetail.room.worktreePath || roomDetail.room.repoPath) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopyWorktree(
+                              roomDetail.room.worktreePath || roomDetail.room.repoPath || ""
+                            )
+                          }
+                          className="inline-flex max-w-[200px] items-center gap-1 truncate rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[10px]"
+                        >
+                          <span className="truncate">
+                            {roomDetail.room.worktreePath || roomDetail.room.repoPath}
+                          </span>
+                          {copiedPath ? (
+                            <Check className="h-2.5 w-2.5 shrink-0 text-[#46A758]" />
+                          ) : (
+                            <Copy className="h-2.5 w-2.5 shrink-0" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div
+                className="flex items-center gap-1 overflow-x-auto border-t border-[var(--border-subtle)] px-2 py-1"
+                role="tablist"
+                aria-label="Mobile room tabs"
+              >
+                {(
+                  [
+                    {
+                      id: "chat" as const,
+                      label: "Chat",
+                      count: roomDetail.messages.length,
+                      alert: false,
+                    },
+                    {
+                      id: "diff" as const,
+                      label: "Output",
+                      count: roomDetail.artifacts.length,
+                      alert: false,
+                    },
+                    {
+                      id: "evidence" as const,
+                      label: "Evidence",
+                      count:
+                        roomDetail.evidence.length + roomDetail.decisionGateLogs.length,
+                      alert: false,
+                    },
+                    {
+                      id: "debate" as const,
+                      label: "Debate",
+                      count: roomDetail.debateFindings.length,
+                      alert: openCriticalCount > 0,
+                    },
+                    {
+                      id: "attempts" as const,
+                      label: "Attempts",
+                      count: roomDetail.attempts.length,
+                      alert: hasFallbackAttempts,
+                    },
+                  ] as const
+                ).map((mt) => {
+                  const active = mobileRoomTab === mt.id;
+                  return (
+                    <button
+                      key={mt.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        setMobileRoomTab(mt.id);
+                        if (mt.id !== "chat") {
+                          setDrawerTab(mt.id);
+                        }
+                      }}
+                      className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-[6px] px-2.5 text-[11.5px] font-medium transition-colors ${
+                        active
+                          ? "bg-[var(--bg-surface-active)] text-[var(--fg-primary)] shadow-[0_0_0_1px_var(--border-subtle)]"
+                          : "text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                      }`}
+                    >
+                      <span>{mt.label}</span>
+                      <span className="rounded-full bg-[var(--bg-inset)] px-1.5 py-0.2 wm-tabular text-[10px] text-[var(--fg-secondary)]">
+                        {mt.count}
+                      </span>
+                      {mt.alert && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#F5A623]" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Column 2: Center Mission Stage */}
+            <div
+              className={`min-w-0 flex-1 flex-col bg-[var(--bg-default)] ${
+                mobileRoomTab !== "chat" ? "hidden md:flex" : "flex"
+              }`}
+            >
+              {/* Desktop/Tablet Slim Room Header */}
+              <div className="hidden flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-3 md:flex">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h1
+                      className="truncate text-[17px] font-semibold leading-tight tracking-[-0.02em] text-[var(--fg-primary)]"
+                      title={[
+                        roomDetail.room.title,
+                        `id: ${roomDetail.room.id}`,
+                        roomDetail.room.externalRefType
+                          ? `ref: ${roomDetail.room.externalRefType}${
+                              roomDetail.room.externalRefId
+                                ? ` (${roomDetail.room.externalRefId})`
+                                : ""
+                            }`
+                          : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    >
+                      {roomDetail.room.title}
+                    </h1>
+                    <span
+                      className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.02em] ${statusPillClass(
+                        roomDetail.room.status
+                      )}`}
+                    >
+                      {roomDetail.room.status}
+                    </span>
+                    <span className="rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--fg-secondary)]">
                       {roomDetail.room.playbookId}
                     </span>
-                    <span className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
+                    <span className="rounded-[5px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--fg-tertiary)]">
                       {roomDetail.room.workspaceMode}
                     </span>
                   </div>
 
-                  <div className="mt-1.5 flex flex-wrap items-center gap-2 wm-tabular text-[10.5px] text-[var(--fg-secondary)]">
-                    <span className="text-[var(--fg-tertiary)]">id: {roomDetail.room.id}</span>
-                    {roomDetail.room.externalRefType && (
-                      <span>
-                        ref: {roomDetail.room.externalRefType}
-                        {roomDetail.room.externalRefId ? ` (${roomDetail.room.externalRefId})` : ""}
-                      </span>
-                    )}
-                    {roomDetail.room.branchName && (
-                      <span className="inline-flex items-center gap-1 text-[#26DE81]">
-                        <GitBranch className="h-3 w-3" />
-                        {roomDetail.room.branchName}
-                      </span>
-                    )}
-                    {(roomDetail.room.worktreePath || roomDetail.room.repoPath) && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleCopyWorktree(
-                            roomDetail.room.worktreePath || roomDetail.room.repoPath || ""
-                          )
-                        }
-                        className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2 py-0.5 font-mono text-[10px] transition-colors ${
-                          copiedPath
-                            ? "border-[#26DE81]/40 bg-[#26DE81]/12 text-[#26DE81]"
-                            : "border-[var(--border-default)] bg-[var(--bg-inset)] text-[#00D4FF] hover:border-[var(--border-strong)]"
-                        }`}
-                        title="Copy workspace path"
-                      >
-                        <span className="max-w-[240px] truncate">
-                          {roomDetail.room.worktreePath || roomDetail.room.repoPath}
+                  {(roomDetail.room.branchName ||
+                    roomDetail.room.worktreePath ||
+                    roomDetail.room.repoPath) && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2.5 wm-tabular text-[11px] text-[var(--fg-secondary)]">
+                      {roomDetail.room.branchName && (
+                        <span className="inline-flex items-center gap-1 text-[#46A758]">
+                          <GitBranch className="h-3 w-3" />
+                          {roomDetail.room.branchName}
                         </span>
-                        {copiedPath ? (
-                          <Check className="h-2.5 w-2.5 shrink-0" />
-                        ) : (
-                          <Copy className="h-2.5 w-2.5 shrink-0" />
-                        )}
-                      </button>
-                    )}
-                  </div>
+                      )}
+                      {(roomDetail.room.worktreePath || roomDetail.room.repoPath) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopyWorktree(
+                              roomDetail.room.worktreePath || roomDetail.room.repoPath || ""
+                            )
+                          }
+                          className={`inline-flex items-center gap-1.5 rounded-[5px] border px-2 py-0.5 font-mono text-[10.5px] transition-colors ${
+                            copiedPath
+                              ? "border-[#46A758]/35 bg-[#46A758]/10 text-[#46A758]"
+                              : "border-[var(--border-default)] bg-[var(--bg-inset)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                          }`}
+                          title="Copy workspace path"
+                        >
+                          <span className="max-w-[240px] truncate">
+                            {roomDetail.room.worktreePath || roomDetail.room.repoPath}
+                          </span>
+                          {copiedPath ? (
+                            <Check className="h-2.5 w-2.5 shrink-0" />
+                          ) : (
+                            <Copy className="h-2.5 w-2.5 shrink-0" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Contextual Inspector Toggle Button */}
                 <button
                   type="button"
                   onClick={() => setInspectorOpen((o) => !o)}
-                  className={`inline-flex h-8 shrink-0 items-center gap-2 rounded-[2px] border px-2.5 font-mono text-[11px] font-semibold transition-colors ${
+                  className={`inline-flex h-8 shrink-0 items-center gap-2 rounded-[6px] border px-2.5 text-[12px] font-medium transition-colors ${
                     inspectorOpen
-                      ? "border-[#00D4FF] bg-[var(--bg-surface-active)] text-[#00D4FF]"
-                      : "border-[var(--border-default)] bg-[var(--bg-inset)] text-[var(--fg-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]"
+                      ? "border-[var(--border-strong)] bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
+                      : "border-[var(--border-default)] bg-[var(--bg-inset)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
                   }`}
                   title="Toggle Inspector Drawer (])"
                   aria-expanded={inspectorOpen}
@@ -1201,17 +1479,17 @@ export function App() {
                   )}
                   <span>Inspector</span>
                   {openCriticalCount > 0 && (
-                    <span className="rounded-[2px] border border-[#FF4757]/42 bg-[#FF4757]/15 px-1.5 py-0.2 wm-tabular text-[10px] font-bold text-[#FF4757]">
+                    <span className="rounded-full border border-[#E5484D]/35 bg-[#E5484D]/12 px-1.5 py-0.2 wm-tabular text-[10px] font-semibold text-[#E5484D]">
                       {openCriticalCount}
                     </span>
                   )}
-                  <kbd className="rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-1 text-[9.5px] text-[var(--fg-tertiary)]">
+                  <kbd className="rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-1 text-[9.5px] text-[var(--fg-tertiary)]">
                     ]
                   </kbd>
                 </button>
               </div>
 
-              {/* 3-Tier Live DAG Telemetry Strip */}
+              {/* 3-Tier Live DAG Strip */}
               <DagStrip
                 playbook={activePlaybook}
                 runs={roomDetail.runs}
@@ -1230,6 +1508,7 @@ export function App() {
                 room={roomDetail.room}
                 playbook={activePlaybook}
                 actors={roomDetail.actors}
+                evidence={roomDetail.evidence}
                 messages={roomDetail.messages}
                 executions={roomDetail.executions}
                 attempts={roomDetail.attempts}
@@ -1241,20 +1520,21 @@ export function App() {
                 onInspectExecution={(stageExecId) => {
                   setSelectedStageExecId(stageExecId);
                   setDrawerTab("attempts");
+                  setMobileRoomTab("attempts");
                   setInspectorOpen(true);
                 }}
                 composerPrefill={composerPrefill}
               />
 
               {/* Contextual HITL Command Dock */}
-              <div className="shrink-0 border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-5 py-2.5">
-                <div className="mx-auto w-full max-w-[768px]">
+              <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-5 sm:py-2.5 sm:pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+                <div className="mx-auto w-full max-w-[760px]">
                   {hitlBanner && (
                     <div
-                      className={`mb-2 flex items-center justify-between rounded-[2px] border px-2.5 py-1 text-xs ${
+                      className={`mb-2 flex items-center justify-between rounded-[6px] border px-3 py-1.5 text-xs ${
                         hitlBanner.kind === "ok"
-                          ? "border-[#26DE81]/40 bg-[#26DE81]/12 text-[#8BF0B9]"
-                          : "border-[#FF4757]/40 bg-[#FF4757]/12 text-[#FF9CA5]"
+                          ? "border-[#46A758]/35 bg-[#46A758]/10 text-[#7DD394]"
+                          : "border-[#E5484D]/35 bg-[#E5484D]/10 text-[#F59497]"
                       }`}
                     >
                       <span>{hitlBanner.text}</span>
@@ -1269,31 +1549,31 @@ export function App() {
                   )}
 
                   {isHitlAttention ? (
-                    <div className="space-y-2 rounded-[4px] border border-[#FF9F43]/38 border-l-[3px] border-l-[#FF9F43] bg-[var(--bg-elevated)] p-3">
+                    <div className="space-y-2.5 rounded-[8px] border border-[#F5A623]/30 bg-[var(--bg-elevated)] p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2.5">
                           <div className="flex items-center gap-1.5">
                             <ShieldCheck
                               className={`h-4 w-4 ${
                                 roomDetail.room.status === "WAITING_HITL"
-                                  ? "text-[#FF9F43]"
+                                  ? "text-[#F5A623]"
                                   : isRoomApproved
-                                  ? "text-[#26DE81]"
+                                  ? "text-[#46A758]"
                                   : "text-[var(--fg-secondary)]"
                               }`}
                             />
-                            <span className="font-mono text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--fg-primary)]">
+                            <span className="text-[12px] font-semibold text-[var(--fg-primary)]">
                               HITL Gate
                             </span>
                           </div>
 
                           {openCriticalCount > 0 ? (
-                            <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#FF4757]/42 bg-[#FF4757]/13 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#FF4757]">
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#E5484D]/30 bg-[#E5484D]/10 px-2 py-0.5 font-mono text-[10.5px] font-medium text-[#E5484D]">
                               <AlertTriangle className="h-3 w-3" />
                               {openCriticalCount} critical open
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#26DE81]/34 bg-[#26DE81]/12 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#26DE81]">
+                            <span className="inline-flex items-center gap-1 rounded-full border border-[#46A758]/30 bg-[#46A758]/10 px-2 py-0.5 font-mono text-[10.5px] font-medium text-[#46A758]">
                               <CheckCircle2 className="h-3 w-3" />0 critical open
                             </span>
                           )}
@@ -1303,9 +1583,9 @@ export function App() {
                           <button
                             type="button"
                             onClick={handleTargetedRevision}
-                            className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#00D4FF]/40 bg-[#00D4FF]/12 px-2.5 py-1 text-xs font-semibold text-[#00D4FF] transition-colors hover:bg-[#00D4FF]/20"
+                            className="inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-2.5 text-[11.5px] font-medium text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]"
                           >
-                            <Sparkles className="h-3.5 w-3.5" />
+                            <Sparkles className="h-3 w-3 text-[#3291FF]" />
                             <span>Targeted Revision</span>
                           </button>
                           {roomDetail.room.status !== "WAITING_HITL" &&
@@ -1313,7 +1593,7 @@ export function App() {
                               <button
                                 type="button"
                                 onClick={() => setHitlExpanded(false)}
-                                className="font-mono text-[10px] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                                className="font-mono text-[10.5px] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
                               >
                                 Collapse
                               </button>
@@ -1322,8 +1602,8 @@ export function App() {
                       </div>
 
                       {availableHitlActions.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-3 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-1.5">
-                          <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--fg-tertiary)]">
+                        <div className="flex flex-wrap items-center gap-3 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-1.5">
+                          <span className="font-mono text-[10.5px] uppercase tracking-[0.04em] text-[var(--fg-tertiary)]">
                             Actions:
                           </span>
                           {availableHitlActions.map((act) => {
@@ -1345,7 +1625,7 @@ export function App() {
                                       );
                                     }
                                   }}
-                                  className="accent-[#00D4FF]"
+                                  className="accent-white"
                                 />
                                 <span>{act}</span>
                               </label>
@@ -1360,13 +1640,13 @@ export function App() {
                           value={approveNote}
                           onChange={(e) => setApproveNote(e.target.value)}
                           placeholder="Approval / merge verification note..."
-                          className="h-8 min-w-[200px] flex-1 rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-2.5 text-xs text-[var(--fg-primary)] placeholder:text-[var(--fg-tertiary)] focus:border-[#26DE81] focus:outline-none"
+                          className="h-8 min-w-[200px] flex-1 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-3 text-xs text-[var(--fg-primary)] placeholder:text-[var(--fg-tertiary)] focus:border-[var(--border-strong)] focus:outline-none"
                         />
                         <button
                           type="button"
                           disabled={approving}
                           onClick={() => void handleApproveAndExecute()}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-[2px] border border-[#26DE81]/45 bg-[#26DE81]/18 px-3 text-xs font-bold text-[#26DE81] transition-colors hover:bg-[#26DE81]/28 disabled:opacity-50"
+                          className="inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-white px-3.5 text-xs font-medium text-black transition-colors hover:bg-[#E5E5E5] disabled:opacity-50"
                         >
                           {approving ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1378,8 +1658,8 @@ export function App() {
                       </div>
                     </div>
                   ) : isRoomApproved ? (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-[#26DE81]/34 border-l-[3px] border-l-[#26DE81] bg-[var(--bg-elevated)] px-3 py-1.5">
-                      <div className="flex items-center gap-2 font-mono text-[11px] text-[#26DE81]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[#46A758]/28 bg-[#46A758]/8 px-3 py-1.5">
+                      <div className="flex items-center gap-2 font-mono text-[11px] text-[#46A758]">
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         <span>HITL Gate Approved · {roomDetail.room.status}</span>
                       </div>
@@ -1387,9 +1667,9 @@ export function App() {
                         <button
                           type="button"
                           onClick={handleTargetedRevision}
-                          className="inline-flex items-center gap-1 rounded-[2px] border border-[#00D4FF]/35 bg-[#00D4FF]/10 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#00D4FF] hover:bg-[#00D4FF]/20"
+                          className="inline-flex items-center gap-1 rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-2 py-0.5 text-[11px] font-medium text-[var(--fg-primary)] hover:border-[var(--border-strong)]"
                         >
-                          <Sparkles className="h-3 w-3" />
+                          <Sparkles className="h-3 w-3 text-[#3291FF]" />
                           <span>Targeted Revision</span>
                         </button>
                         <button
@@ -1402,7 +1682,7 @@ export function App() {
                       </div>
                     </div>
                   ) : (
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
                       <div className="flex items-center gap-2 font-mono text-[var(--fg-secondary)]">
                         <ShieldCheck className="h-3.5 w-3.5 text-[var(--fg-tertiary)]" />
                         <span>HITL Gate · Standby</span>
@@ -1411,15 +1691,15 @@ export function App() {
                         <button
                           type="button"
                           onClick={handleTargetedRevision}
-                          className="inline-flex items-center gap-1 rounded-[2px] border border-[#00D4FF]/35 bg-[#00D4FF]/10 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#00D4FF] hover:bg-[#00D4FF]/20"
+                          className="inline-flex items-center gap-1 rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-2 py-0.5 text-[11px] font-medium text-[var(--fg-primary)] hover:border-[var(--border-strong)]"
                         >
-                          <Sparkles className="h-3 w-3" />
+                          <Sparkles className="h-3 w-3 text-[#3291FF]" />
                           <span>Targeted Revision</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => setHitlExpanded(true)}
-                          className="rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                          className="rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
                         >
                           Open HITL Controls
                         </button>
@@ -1430,173 +1710,211 @@ export function App() {
               </div>
             </div>
 
-            {/* Mobile/Narrow Scrim when Inspector Overlay is open */}
+            {/* Tablet Scrim when Inspector Overlay is open (md..xl) */}
             {inspectorOpen && (
               <div
                 onClick={() => setInspectorOpen(false)}
-                className="fixed inset-0 top-[46px] z-20 bg-[#03060F]/65 xl:hidden"
+                className="fixed inset-0 top-12 z-20 hidden bg-black/70 md:block xl:hidden"
                 aria-hidden="true"
               />
             )}
 
-            {/* Column 3: Contextual Right Inspector Drawer (420px) */}
-            {inspectorOpen && (
-              <aside
-                aria-label="Room Inspector"
-                className="fixed bottom-0 right-0 top-[46px] z-30 flex w-[420px] max-w-[92vw] shrink-0 flex-col border-l border-[var(--border-default)] bg-[var(--bg-surface)] xl:static xl:z-auto"
+            {/* Column 3: Resizable Review & Evidence Inspector (Inline on Mobile Tab, Overlay on Tablet, Side-by-Side Resizable on Desktop) */}
+            <aside
+              aria-label="Room Inspector"
+              style={isDesktopXl && inspectorOpen ? { width: `${inspectorWidth}px` } : undefined}
+              className={
+                mobileRoomTab !== "chat"
+                  ? inspectorOpen
+                    ? "relative flex min-h-0 flex-1 flex-col bg-[var(--bg-surface)] md:fixed md:bottom-0 md:right-0 md:top-12 md:z-30 md:w-[min(640px,90vw)] md:flex-none md:border-l md:border-[var(--border-subtle)] xl:static xl:z-auto xl:shrink-0"
+                    : "relative flex min-h-0 flex-1 flex-col bg-[var(--bg-surface)] md:hidden"
+                  : inspectorOpen
+                  ? "relative hidden md:fixed md:bottom-0 md:right-0 md:top-12 md:z-30 md:flex md:w-[min(640px,90vw)] md:flex-col md:border-l md:border-[var(--border-subtle)] md:bg-[var(--bg-surface)] xl:static xl:z-auto xl:shrink-0"
+                  : "hidden"
+              }
+            >
+              {/* Desktop Drag Splitter Handle (xl:) */}
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize Review Inspector"
+                onPointerDown={startInspectorResize}
+                onDoubleClick={() => {
+                  const next = computeDefaultInspectorWidth();
+                  setInspectorWidth(next);
+                  window.localStorage.setItem("wm.inspectorWidth", String(next));
+                }}
+                title="Drag to resize Inspector (double-click to reset)"
+                className="group absolute bottom-0 left-0 top-0 z-10 hidden w-1.5 -translate-x-1/2 cursor-col-resize items-center justify-center transition-colors hover:bg-[#3291FF]/45 xl:flex"
               >
-                <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
-                      INSPECTOR
+                <div className="h-10 w-0.5 rounded-full bg-[var(--border-default)] transition-colors group-hover:bg-[#3291FF]" />
+              </div>
+
+              <div className="hidden items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3.5 py-2.5 md:flex">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="text-[12px] font-medium text-[var(--fg-secondary)]">
+                    Review &amp; Evidence
+                  </span>
+                  {selectedStageExecId && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#3291FF]/28 bg-[#3291FF]/10 px-2 py-0.5 font-mono text-[10px] text-[#3291FF]">
+                      <span className="max-w-[140px] truncate">{selectedStageExecId}</span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedStageExecId(null)}
+                        className="hover:text-white"
+                        title="Clear stage filter"
+                      >
+                        ×
+                      </button>
                     </span>
-                    {selectedStageExecId && (
-                      <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#00D4FF]/35 bg-[#00D4FF]/12 px-1.5 py-0.5 font-mono text-[10px] text-[#00D4FF]">
-                        <span className="max-w-[140px] truncate">{selectedStageExecId}</span>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedStageExecId(null)}
-                          className="hover:text-white"
-                          title="Clear stage filter"
-                        >
-                          ×
-                        </button>
-                      </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={toggleInspectorWide}
+                    className="hidden h-6 items-center gap-1 rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-2 font-mono text-[10px] text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)] xl:inline-flex"
+                    title={isWideInspector ? "Switch to Split view" : "Expand Inspector wider"}
+                  >
+                    {isWideInspector ? (
+                      <>
+                        <Minimize2 className="h-3 w-3" />
+                        <span>Split</span>
+                      </>
+                    ) : (
+                      <>
+                        <Maximize2 className="h-3 w-3" />
+                        <span>Wide</span>
+                      </>
                     )}
-                  </div>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setInspectorOpen(false)}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-inset)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
                     title="Close Inspector (])"
                     aria-label="Close Inspector"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
+              </div>
 
-                <div className="grid grid-cols-4 border-b border-[var(--border-default)] bg-[var(--bg-elevated)]">
-                  {(
-                    [
-                      {
-                        id: "debate",
-                        label: "Debate",
-                        count: roomDetail.debateFindings.length,
-                        alert: openCriticalCount > 0,
-                      },
-                      {
-                        id: "diff",
-                        label: "Diff",
-                        count: roomDetail.artifacts.length,
-                        alert: false,
-                      },
-                      {
-                        id: "evidence",
-                        label: "Evidence",
-                        count:
-                          roomDetail.evidence.length +
-                          roomDetail.decisionGateLogs.length,
-                        alert: false,
-                      },
-                      {
-                        id: "attempts",
-                        label: "Attempts",
-                        count: roomDetail.attempts.length,
-                        alert: hasFallbackAttempts,
-                      },
-                    ] as const
-                  ).map((t) => {
-                    const active = drawerTab === t.id;
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => setDrawerTab(t.id)}
-                        className={`relative flex items-center justify-center gap-1.5 border-b-2 px-2 py-2.5 text-[11.5px] font-semibold transition-colors ${
-                          active
-                            ? "border-[#00D4FF] bg-[var(--bg-surface)] text-[#00D4FF]"
-                            : "border-transparent text-[var(--fg-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--fg-primary)]"
-                        }`}
-                      >
-                        <span className="truncate">{t.label}</span>
-                        <span className="rounded-[2px] bg-[var(--bg-inset)] px-1.5 py-0.5 wm-tabular text-[10px] text-[var(--fg-secondary)]">
-                          {t.count}
-                        </span>
-                        {t.alert && (
-                          <span className="h-1.5 w-1.5 rounded-full bg-[#FFB800]" />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
+              <div className="hidden grid-cols-4 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] md:grid">
+                {(
+                  [
+                    {
+                      id: "diff",
+                      label: "Output",
+                      count: roomDetail.artifacts.length,
+                      alert: false,
+                    },
+                    {
+                      id: "evidence",
+                      label: "Evidence",
+                      count:
+                        roomDetail.evidence.length +
+                        roomDetail.decisionGateLogs.length,
+                      alert: false,
+                    },
+                    {
+                      id: "debate",
+                      label: "Debate",
+                      count: roomDetail.debateFindings.length,
+                      alert: openCriticalCount > 0,
+                    },
+                    {
+                      id: "attempts",
+                      label: "Attempts",
+                      count: roomDetail.attempts.length,
+                      alert: hasFallbackAttempts,
+                    },
+                  ] as const
+                ).map((t) => {
+                  const active = drawerTab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        setDrawerTab(t.id);
+                        setMobileRoomTab(t.id);
+                      }}
+                      className={`relative flex items-center justify-center gap-1.5 border-b-2 px-2 py-2.5 text-[12px] font-medium transition-colors ${
+                        active
+                          ? "border-white text-[var(--fg-primary)]"
+                          : "border-transparent text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                      }`}
+                    >
+                      <span className="truncate">{t.label}</span>
+                      <span className="rounded-full bg-[var(--bg-inset)] px-1.5 py-0.2 wm-tabular text-[10px] text-[var(--fg-secondary)]">
+                        {t.count}
+                      </span>
+                      {t.alert && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#F5A623]" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
 
-                <div className="min-h-0 flex-1 overflow-hidden">
-                  {drawerTab === "debate" && (
-                    <DebateMatrix
-                      findings={roomDetail.debateFindings}
-                      hitlDecisions={roomDetail.hitlDecisions}
-                      onCitationClick={handleCitationClick}
-                      onDecision={handleDecision}
-                    />
-                  )}
-                  {drawerTab === "diff" && (
-                    <ArtifactDiff
-                      roomId={roomDetail.room.id}
-                      artifacts={roomDetail.artifacts}
-                      isWorktreeMode={roomDetail.room.workspaceMode === "git_worktree"}
-                      onCitationClick={handleCitationClick}
-                    />
-                  )}
-                  {drawerTab === "evidence" && (
-                    <EvidenceContext
-                      roomId={roomDetail.room.id}
-                      evidence={roomDetail.evidence}
-                      decisionGateLogs={roomDetail.decisionGateLogs}
-                      sharedContext={roomDetail.sharedContext ?? null}
-                      sharedContextHistory={roomDetail.sharedContextHistory ?? []}
-                      onAskPM={() => setComposerPrefill({ text: "@pm ", nonce: Date.now() })}
-                      highlightedEvKey={highlightedEvKey}
-                      selectedStageExecId={selectedStageExecId}
-                      onClearHighlight={() => setHighlightedEvKey(null)}
-                      onEvidenceAdded={() => void loadRoomDetail(roomDetail.room.id, true)}
-                    />
-                  )}
-                  {drawerTab === "attempts" && (
-                    <AttemptsRoiDrawer
-                      roomPlaybookId={roomDetail.room.playbookId}
-                      playbooks={playbooks}
-                      executions={roomDetail.executions}
-                      attempts={roomDetail.attempts}
-                      workers={workers}
-                      selectedStageExecId={selectedStageExecId}
-                      onClearStageFilter={() => setSelectedStageExecId(null)}
-                      onRefreshWorkers={() =>
-                        void api
-                          .getWorkers()
-                          .then((r) => setWorkers(r.workers ?? []))
-                          .catch(() => {})
-                      }
-                    />
-                  )}
-                </div>
-              </aside>
-            )}
-          </>
+              <div className="min-h-0 flex-1 overflow-hidden">
+                {drawerTab === "debate" && (
+                  <DebateMatrix
+                    findings={roomDetail.debateFindings}
+                    hitlDecisions={roomDetail.hitlDecisions}
+                    onCitationClick={handleCitationClick}
+                    onDecision={handleDecision}
+                  />
+                )}
+                {drawerTab === "diff" && (
+                  <ArtifactDiff
+                    roomId={roomDetail.room.id}
+                    artifacts={roomDetail.artifacts}
+                    isWorktreeMode={roomDetail.room.workspaceMode === "git_worktree"}
+                    onCitationClick={handleCitationClick}
+                  />
+                )}
+                {drawerTab === "evidence" && (
+                  <EvidenceContext
+                    roomId={roomDetail.room.id}
+                    evidence={roomDetail.evidence}
+                    decisionGateLogs={roomDetail.decisionGateLogs}
+                    sharedContext={roomDetail.sharedContext ?? null}
+                    sharedContextHistory={roomDetail.sharedContextHistory ?? []}
+                    onCitationClick={handleCitationClick}
+                    onAskPM={() => {
+                      setComposerPrefill({ text: "@pm ", nonce: Date.now() });
+                      setMobileRoomTab("chat");
+                    }}
+                    highlightedEvKey={highlightedEvKey}
+                    selectedStageExecId={selectedStageExecId}
+                    onClearHighlight={() => setHighlightedEvKey(null)}
+                    onEvidenceAdded={() => void loadRoomDetail(roomDetail.room.id, true)}
+                  />
+                )}
+                {drawerTab === "attempts" && (
+                  <AttemptsRoiDrawer
+                    roomPlaybookId={roomDetail.room.playbookId}
+                    playbooks={playbooks}
+                    executions={roomDetail.executions}
+                    attempts={roomDetail.attempts}
+                    workers={workers}
+                    selectedStageExecId={selectedStageExecId}
+                    onClearStageFilter={() => setSelectedStageExecId(null)}
+                    onRefreshWorkers={() =>
+                      void api
+                        .getWorkers()
+                        .then((r) => setWorkers(r.workers ?? []))
+                        .catch(() => {})
+                    }
+                  />
+                )}
+              </div>
+            </aside>
+          </div>
         ) : null}
       </main>
-
-      {intakeOpen && (
-        <IntakeModal
-          playbooks={playbooks}
-          initialPlaybookId={launchIntake?.playbookId}
-          initialTab={launchIntake?.tab}
-          onClose={() => setIntakeOpen(false)}
-          onCreated={(res) => {
-            setIntakeOpen(false);
-            handleRoomCreated(res);
-          }}
-        />
-      )}
 
       {settingsOpen && (
         <SettingsModal

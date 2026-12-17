@@ -41,32 +41,32 @@ function severityMeta(sev: string): {
       return {
         label: "HALLUCINATION",
         desc: "Claims, numbers, or skills fabricated beyond raw evidence",
-        headerCls: "border-[#FF4757]/42 bg-[#FF4757]/12 text-[#FF4757]",
-        topAccent: "border-t-[#FF4757]",
+        headerCls: "border-[#E5484D]/28 bg-[#E5484D]/10 text-[#E5484D]",
+        topAccent: "border-t-[#E5484D]",
         icon: AlertOctagon,
       };
     case "MUST_FIX":
       return {
         label: "MUST_FIX",
         desc: "Missing requirements, contradictions, or logic errors",
-        headerCls: "border-[#FF9F43]/38 bg-[#FF9F43]/12 text-[#FF9F43]",
-        topAccent: "border-t-[#FF9F43]",
+        headerCls: "border-[#F5A623]/28 bg-[#F5A623]/10 text-[#F5A623]",
+        topAccent: "border-t-[#F5A623]",
         icon: ShieldAlert,
       };
     case "RISK":
       return {
         label: "RISK",
         desc: "Hidden assumptions or [NEED_VERIFY] interview/balance flags",
-        headerCls: "border-[#FFB800]/36 bg-[#FFB800]/12 text-[#FFB800]",
-        topAccent: "border-t-[#FFB800]",
+        headerCls: "border-[#F5A623]/25 bg-[#F5A623]/8 text-[#FBD080]",
+        topAccent: "border-t-[#F5A623]",
         icon: AlertTriangle,
       };
     case "JUDGMENT_CALL":
       return {
         label: "JUDGMENT_CALL",
         desc: "Trade-off requiring Option A vs Option B human choice",
-        headerCls: "border-[#00D4FF]/35 bg-[#00D4FF]/12 text-[#00D4FF]",
-        topAccent: "border-t-[#00D4FF]",
+        headerCls: "border-[#3291FF]/28 bg-[#3291FF]/10 text-[#3291FF]",
+        topAccent: "border-t-[#3291FF]",
         icon: Scale,
       };
     default:
@@ -165,7 +165,7 @@ export const DebateMatrix: React.FC<DebateMatrixProps> = ({
   return (
     <div className="flex h-full flex-col">
       {/* Top KPI Strip */}
-      <div className="space-y-2 border-b border-[var(--border-default)] bg-[var(--bg-elevated)] p-2.5">
+      <div className="space-y-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
         <div className="grid grid-cols-4 gap-1.5">
           {SEVERITY_ORDER.map((sev) => {
             const meta = severityMeta(sev);
@@ -176,20 +176,20 @@ export const DebateMatrix: React.FC<DebateMatrixProps> = ({
                 key={sev}
                 type="button"
                 onClick={() => setSeverityFilter(active ? "ALL" : sev)}
-                className={`rounded-[2px] border border-t-2 px-2 py-1.5 text-left transition-colors ${meta.topAccent} ${
+                className={`rounded-[6px] border border-t-2 px-2 py-1.5 text-left transition-colors ${meta.topAccent} ${
                   active
-                    ? "border-[#00D4FF] bg-[var(--bg-surface-active)]"
+                    ? "border-[var(--border-strong)] bg-[var(--bg-surface-active)]"
                     : "border-[var(--border-default)] bg-[var(--bg-inset)] hover:border-[var(--border-strong)]"
                 }`}
               >
-                <div className="font-mono text-[9.5px] font-bold tracking-[0.04em] text-[var(--fg-secondary)]">
+                <div className="font-mono text-[9.5px] font-medium tracking-[0.02em] text-[var(--fg-secondary)]">
                   {sev === "HALLUCINATION"
                     ? "HALLUC."
                     : sev === "JUDGMENT_CALL"
                     ? "JUDGMENT"
                     : sev}
                 </div>
-                <div className="mt-0.5 wm-tabular text-sm font-bold text-[var(--fg-primary)]">
+                <div className="mt-0.5 wm-tabular text-sm font-semibold text-[var(--fg-primary)]">
                   {count}
                 </div>
               </button>
@@ -204,9 +204,9 @@ export const DebateMatrix: React.FC<DebateMatrixProps> = ({
                 key={st}
                 type="button"
                 onClick={() => setStatusFilter(st)}
-                className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
+                className={`rounded-[6px] border px-2 py-0.5 font-mono text-[10px] transition-colors ${
                   statusFilter === st
-                    ? "border-[#00D4FF] bg-[var(--bg-surface-active)] text-[#00D4FF]"
+                    ? "border-[var(--border-strong)] bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
                     : "border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
                 }`}
               >
@@ -214,13 +214,13 @@ export const DebateMatrix: React.FC<DebateMatrixProps> = ({
               </button>
             ))}
           </div>
-          <span className="wm-tabular text-[10px] text-[var(--fg-secondary)]">
+          <span className="wm-tabular text-[10.5px] text-[var(--fg-secondary)]">
             {counts.openCount} open / {findings.length} total
           </span>
         </div>
 
         {error && (
-          <div className="rounded border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-300">
+          <div className="rounded-[6px] border border-[#E5484D]/35 bg-[#E5484D]/10 px-2.5 py-1.5 text-xs text-[#F59497]">
             {error}
           </div>
         )}
@@ -263,22 +263,22 @@ export const DebateMatrix: React.FC<DebateMatrixProps> = ({
                   return (
                     <div
                       key={f.id}
-                      className="rounded-md border border-zinc-800 bg-zinc-900/60 p-3 space-y-2"
+                      className="space-y-2 rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-inset)] p-3"
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <div className="text-xs font-semibold text-zinc-100">{f.title}</div>
                           <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-zinc-400">
-                            <span className="text-sky-300">
+                            <span className="text-[#3291FF]">
                               @{f.raisedByRole}
                               {f.raisedByModel ? ` (${f.raisedByModel})` : ""}
                             </span>
                             <span>→</span>
-                            <span className="text-amber-300">
+                            <span className="text-[#F5A623]">
                               @{f.targetRole}
                               {f.targetModel ? ` (${f.targetModel})` : ""}
                             </span>
-                            <span className="rounded bg-zinc-950 px-1 py-0.5 text-zinc-300">
+                            <span className="rounded-[5px] bg-[var(--bg-surface)] px-1.5 py-0.5 text-zinc-300">
                               {f.artifactKey} v{f.artifactVersion}
                               {f.resolvedInVer ? ` → v${f.resolvedInVer}` : ""}
                             </span>
@@ -287,7 +287,7 @@ export const DebateMatrix: React.FC<DebateMatrixProps> = ({
 
                         <div className="flex shrink-0 flex-wrap items-center gap-1">
                           <span
-                            className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${statusPillClass(
+                            className={`rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-medium ${statusPillClass(
                               f.status
                             )}`}
                           >
@@ -295,7 +295,7 @@ export const DebateMatrix: React.FC<DebateMatrixProps> = ({
                           </span>
                           {f.humanVerdict && (
                             <span
-                              className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${statusPillClass(
+                              className={`rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-medium ${statusPillClass(
                                 f.humanVerdict
                               )}`}
                             >
@@ -318,7 +318,7 @@ export const DebateMatrix: React.FC<DebateMatrixProps> = ({
                               key={i}
                               type="button"
                               onClick={() => onCitationClick(ek)}
-                              className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300 hover:border-cyan-400 hover:bg-cyan-500/20"
+                              className="inline-flex items-center gap-1 rounded-[5px] border border-[#3291FF]/28 bg-[#3291FF]/10 px-1.5 py-0.5 font-mono text-[10px] text-[#3291FF] hover:border-[#3291FF]/55 hover:bg-[#3291FF]/18"
                             >
                               <FileSearch className="h-2.5 w-2.5" />
                               <span>[{formatEvTag(ek)}]</span>
@@ -328,9 +328,15 @@ export const DebateMatrix: React.FC<DebateMatrixProps> = ({
                       )}
 
                       {f.resolutionNote && (
-                        <div className="rounded border border-zinc-800 bg-zinc-950/70 px-2 py-1 text-[11px] text-zinc-300">
-                          <span className="font-semibold text-zinc-400">Note: </span>
-                          {f.resolutionNote}
+                        <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] text-[var(--fg-primary)]">
+                          <div className="mb-0.5 font-mono text-[9.5px] uppercase tracking-[0.04em] text-[var(--fg-tertiary)]">
+                            Resolution Note
+                          </div>
+                          <RichText
+                            content={f.resolutionNote}
+                            onCitationClick={onCitationClick}
+                            compact
+                          />
                         </div>
                       )}
 
@@ -347,14 +353,14 @@ export const DebateMatrix: React.FC<DebateMatrixProps> = ({
                                 chosenOption: "A",
                               })
                             }
-                            className={`flex items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-left text-[11px] transition-colors ${
+                            className={`flex items-center justify-between gap-2 rounded-[6px] border px-2.5 py-1.5 text-left text-[11px] transition-colors ${
                               pickedOption === "A"
-                                ? "border-violet-400 bg-violet-500/25 text-violet-100"
-                                : "border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-violet-500/50 hover:bg-violet-500/10"
+                                ? "border-[var(--border-strong)] bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
+                                : "border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
                             }`}
                           >
                             <span className="min-w-0 truncate">
-                              <strong className="font-mono text-violet-300">Option A: </strong>
+                              <strong className="font-mono text-[#3291FF]">Option A: </strong>
                               {f.optionALabel || "Approve Option A"}
                             </span>
                             {busyKey === `${f.id}-optA` && (
@@ -372,14 +378,14 @@ export const DebateMatrix: React.FC<DebateMatrixProps> = ({
                                 chosenOption: "B",
                               })
                             }
-                            className={`flex items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-left text-[11px] transition-colors ${
+                            className={`flex items-center justify-between gap-2 rounded-[6px] border px-2.5 py-1.5 text-left text-[11px] transition-colors ${
                               pickedOption === "B"
-                                ? "border-violet-400 bg-violet-500/25 text-violet-100"
-                                : "border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-violet-500/50 hover:bg-violet-500/10"
+                                ? "border-[var(--border-strong)] bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
+                                : "border-[var(--border-default)] bg-[var(--bg-surface)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
                             }`}
                           >
                             <span className="min-w-0 truncate">
-                              <strong className="font-mono text-violet-300">Option B: </strong>
+                              <strong className="font-mono text-[#3291FF]">Option B: </strong>
                               {f.optionBLabel || "Approve Option B"}
                             </span>
                             {busyKey === `${f.id}-optB` && (

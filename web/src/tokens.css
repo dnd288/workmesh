@@ -1,86 +1,109 @@
-/* Workmesh Mission Control — Semantic & Design Tokens
- * Strict adherence to Mission Control Design System (DESIGN.md + tokens.css schema).
- * Structured for 1:1 porting into React 19 + Tailwind v4 (@theme inline compatible).
+/* Workmesh — Vercel Dashboard (Geist Dark Mode) Design Tokens
+ * Pure achromatic dark surfaces (#000000 / #0A0A0A / #111111 / #050505),
+ * whisper-thin neutral borders, Geist + Geist Mono typography, soft 6px/8px
+ * radii with 9999px status pills, inverted white primary CTAs, and
+ * restrained semantic state signals.
  */
 
 :root {
-  /* ==========================================================================
-     1. Mission Control Core Palette (DESIGN.md)
-     ========================================================================== */
-  --bg-default: #0B1120;
-  --bg-surface: #111827;
-  --bg-surface-hover: #1A2535;
-  --bg-surface-active: #1E3A5F;
-  --bg-elevated: #141E30;
-  --bg-inset: #080D18;
-
-  --border-default: #1E3A5F;
-  --border-subtle: #162035;
-  --border-strong: #2B4C7E;
-
-  --data-primary: #FFB800;         /* Primary telemetry amber */
-  --data-secondary: #00D4FF;       /* Active / live cyan */
-  --data-success: #26DE81;         /* Nominal green */
-  --data-alert-warning: #FF9F43;   /* Warning / HITL amber */
-  --data-alert-critical: #FF4757;  /* Critical alert red */
-
-  --fg-primary: #E8F0FE;           /* High-contrast primary copy */
-  --fg-secondary: #8BA3C7;         /* Labels & descriptors */
-  --fg-tertiary: #4A6080;          /* Non-critical timestamps & grid metadata */
+  color-scheme: dark;
 
   /* ==========================================================================
-     2. Design System 2.0 Schema Aliases
+     1. Pure Achromatic Dark Surfaces (Zero blue/navy tint)
      ========================================================================== */
+  --bg-default: #000000;
+  --bg-surface: #0a0a0a;
+  --bg-elevated: #111111;
+  --bg-surface-hover: #1a1a1a;
+  --bg-surface-active: #1f1f1f;
+  --bg-inset: #050505;
+
+  /* ==========================================================================
+     2. Whisper-Thin Neutral Borders & Shadow-as-Border
+     ========================================================================== */
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-default: rgba(255, 255, 255, 0.11);
+  --border-strong: rgba(255, 255, 255, 0.20);
+  --border-solid: #242424;
+  --border-solid-strong: #333333;
+
+  --shadow-border-subtle: 0 0 0 1px var(--border-subtle);
+  --shadow-border: 0 0 0 1px var(--border-default);
+  --shadow-border-strong: 0 0 0 1px var(--border-strong);
+  --shadow-card: 0 0 0 1px var(--border-default), 0 1px 2px rgba(0, 0, 0, 0.55);
+  --shadow-popover: 0 0 0 1px var(--border-strong), 0 16px 40px rgba(0, 0, 0, 0.72);
+  --shadow-modal: 0 0 0 1px var(--border-strong), 0 24px 64px rgba(0, 0, 0, 0.84);
+
+  /* ==========================================================================
+     3. Foreground Hierarchy & Legacy Token Aliases
+     ========================================================================== */
+  --text-primary: #ededed;
+  --text-secondary: #a1a1a1;
+  --text-muted: #666666;
+  --text-inverse: #000000;
+
+  --fg-primary: var(--text-primary);
+  --fg-secondary: var(--text-secondary);
+  --fg-tertiary: var(--text-muted);
+
+  --data-primary: #ededed;
+  --data-secondary: #3291ff;
+  --data-success: #46a758;
+  --data-alert-warning: #f5a623;
+  --data-alert-critical: #e5484d;
+
+  /* ==========================================================================
+     4. Inverted Primary CTA & Schema Aliases
+     ========================================================================== */
+  --cta-bg: #ffffff;
+  --cta-fg: #000000;
+  --cta-hover: #e5e5e5;
+  --cta-active: #d4d4d4;
+
   --bg: var(--bg-default);
   --surface: var(--bg-surface);
   --surface-warm: var(--bg-surface-hover);
-  --fg: var(--fg-primary);
-  --fg-2: var(--fg-secondary);
-  --muted: var(--fg-tertiary);
-  --meta: var(--data-secondary);
+  --fg: var(--text-primary);
+  --fg-2: var(--text-secondary);
+  --muted: var(--text-muted);
+  --meta: var(--status-running);
   --border: var(--border-default);
   --border-soft: var(--border-subtle);
-  --accent: var(--data-secondary);
-  --accent-on: #06101D;
-  --accent-hover: #33DFFF;
-  --accent-active: #00B8DF;
-  --success: var(--data-success);
-  --warn: var(--data-alert-warning);
-  --danger: var(--data-alert-critical);
+  --accent: var(--cta-bg);
+  --accent-on: var(--cta-fg);
+  --accent-hover: var(--cta-hover);
+  --accent-active: var(--cta-active);
+  --success: var(--status-pass);
+  --warn: var(--status-warn);
+  --danger: var(--status-fail);
 
   /* ==========================================================================
-     3. Typography & Modular Scale
+     5. Typography
      ========================================================================== */
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --font-sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-display: var(--font-sans);
   --font-body: var(--font-sans);
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  --text-micro: 10px;
-  --text-xs: 11px;
-  --text-sm: 12px;
-  --text-md: 13px;
-  --text-base: 14px;
-  --text-lg: 16px;
-  --text-xl: 18px;
-  --text-2xl: 24px;
-  --text-3xl: 32px;
-  --text-display: 48px;
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-prose: 14px;
+  --text-base: 15px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+  --text-2xl: 28px;
 
-  --leading-none: 1;
-  --leading-tight: 1.2;
-  --leading-snug: 1.4;
-  --leading-body: 1.6;
+  --leading-tight: 1.25;
+  --leading-ui: 1.45;
+  --leading-prose: 1.65;
 
-  --tracking-display: -0.02em;
-  --tracking-tight: -0.01em;
-  --tracking-label: 0.08em;
-  --tracking-badge: 0.05em;
+  --tracking-tight: -0.02em;
+  --tracking-mono: -0.01em;
 
   /* ==========================================================================
-     4. 4px Baseline Spacing Grid
+     6. Spacing & Radii
      ========================================================================== */
-  --space-0: 0px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -89,85 +112,64 @@
   --space-6: 24px;
   --space-8: 32px;
   --space-10: 40px;
-  --space-12: 48px;
-  --space-16: 64px;
+
+  --radius-control: 6px;
+  --radius-panel: 8px;
+  --radius-pill: 9999px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-badge: 9999px;
 
   /* ==========================================================================
-     5. Functional Radii (strictly <= 4px per Mission Control)
+     7. Focus Ring & Motion
      ========================================================================== */
-  --radius-xs: 2px;
-  --radius-sm: 2px;
-  --radius-md: 4px;
-  --radius-lg: 4px;
-  --radius-badge: 2px;
-  --radius-panel: 4px;
+  --focus-color: #0070f3;
+  --focus-ring: 0 0 0 2px var(--bg-default), 0 0 0 4px var(--focus-color);
+
+  --motion-fast: 150ms;
+  --motion-base: 200ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
 
   /* ==========================================================================
-     6. Elevation, Focus & Motion Curves
+     8. Restrained Semantic Status Accents & Diff Hunks
      ========================================================================== */
-  --elev-flat: none;
-  --elev-ring: 0 0 0 1px var(--border-default);
-  --shadow-popover: 0 12px 32px rgba(4, 8, 18, 0.72), 0 0 0 1px var(--border-default);
-  --shadow-modal: 0 24px 64px rgba(3, 6, 15, 0.85), 0 0 0 1px var(--border-strong);
+  --status-running: #3291ff;
+  --status-running-bg: rgba(50, 145, 255, 0.12);
+  --status-running-border: rgba(50, 145, 255, 0.28);
 
-  --focus-ring: 0 0 0 2px var(--bg-default), 0 0 0 4px rgba(0, 212, 255, 0.45);
-  --focus-ring-amber: 0 0 0 2px var(--bg-default), 0 0 0 4px rgba(255, 184, 0, 0.45);
+  --status-pass: #46a758;
+  --status-pass-bg: rgba(70, 167, 88, 0.12);
+  --status-pass-border: rgba(70, 167, 88, 0.28);
 
-  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-  --ease-standard: var(--ease-out);
+  --status-warn: #f5a623;
+  --status-warn-bg: rgba(245, 166, 35, 0.12);
+  --status-warn-border: rgba(245, 166, 35, 0.28);
 
-  --motion-fast: 120ms;
-  --motion-base: 180ms;
-  --motion-slow: 240ms;
+  --status-fail: #e5484d;
+  --status-fail-bg: rgba(229, 72, 77, 0.12);
+  --status-fail-border: rgba(229, 72, 77, 0.28);
+
+  --diff-add-bg: rgba(70, 167, 88, 0.10);
+  --diff-add-gutter: rgba(70, 167, 88, 0.16);
+  --diff-add-fg: #7dd394;
+
+  --diff-del-bg: rgba(229, 72, 77, 0.10);
+  --diff-del-gutter: rgba(229, 72, 77, 0.16);
+  --diff-del-fg: #f59497;
+
+  --diff-hunk-bg: rgba(50, 145, 255, 0.08);
+  --diff-hunk-fg: #3291ff;
 
   /* ==========================================================================
-     7. Workmesh Domain Semantic Tokens
+     9. Shell Geometry & Layering
      ========================================================================== */
-  /* Operational statuses */
-  --status-running-fg: #00D4FF;
-  --status-running-bg: rgba(0, 212, 255, 0.12);
-  --status-running-border: rgba(0, 212, 255, 0.35);
-
-  --status-nominal-fg: #26DE81;
-  --status-nominal-bg: rgba(38, 222, 129, 0.12);
-  --status-nominal-border: rgba(38, 222, 129, 0.34);
-
-  --status-hitl-fg: #FF9F43;
-  --status-hitl-bg: rgba(255, 159, 67, 0.12);
-  --status-hitl-border: rgba(255, 159, 67, 0.38);
-
-  --status-critical-fg: #FF4757;
-  --status-critical-bg: rgba(255, 71, 87, 0.13);
-  --status-critical-border: rgba(255, 71, 87, 0.42);
-
-  --status-amber-fg: #FFB800;
-  --status-amber-bg: rgba(255, 184, 0, 0.12);
-  --status-amber-border: rgba(255, 184, 0, 0.36);
-
-  --status-muted-fg: #8BA3C7;
-  --status-muted-bg: rgba(139, 163, 199, 0.08);
-  --status-muted-border: #1E3A5F;
-
-  /* Git Diff Hunk Tokens */
-  --diff-add-bg: rgba(38, 222, 129, 0.10);
-  --diff-add-gutter: rgba(38, 222, 129, 0.18);
-  --diff-add-fg: #7EF0B4;
-
-  --diff-del-bg: rgba(255, 71, 87, 0.10);
-  --diff-del-gutter: rgba(255, 71, 87, 0.18);
-  --diff-del-fg: #FF8C97;
-
-  --diff-hunk-bg: rgba(0, 212, 255, 0.07);
-  --diff-hunk-fg: #00D4FF;
-
-  /* Layout & Layering Scale */
-  --wm-topbar-h: 46px;
-  --wm-rail-w: 264px;
-  --wm-rail-collapsed-w: 52px;
+  --wm-topbar-h: 48px;
+  --wm-rail-w: 260px;
+  --wm-rail-collapsed-w: 56px;
   --wm-inspector-w: 420px;
-  --wm-thread-max-w: 768px;
+  --wm-thread-max-w: 760px;
 
   --z-base: 1;
   --z-sticky: 10;

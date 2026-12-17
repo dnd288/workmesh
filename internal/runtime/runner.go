@@ -958,7 +958,14 @@ func (e *Engine) executeCommandGateStage(ctx context.Context, st *execState, sta
 		timeout = 5 * time.Minute
 	}
 
-	res := e.cmdGate.Run(ctx, cmdStr, cwd, timeout, extraEnv)
+	e.emitCommandGateDelta(freshRoom.ID, se.ID, st.run.ID, "$ "+cmdStr+"\n")
+	res := e.cmdGate.RunStreaming(ctx, cmdStr, cwd, timeout, extraEnv, func(stream, line string) {
+		chunk := line + "\n"
+		if stream == "stderr" {
+			chunk = "[stderr] " + line + "\n"
+		}
+		e.emitCommandGateDelta(freshRoom.ID, se.ID, st.run.ID, chunk)
+	})
 	passed := res.ExitCode == 0 && !res.TimedOut
 
 	verdictPayload := map[string]any{
@@ -1965,6 +1972,13 @@ func (e *Engine) invokeRoleAttempt(
 		}
 	}
 
+	effectiveModel := strings.TrimSpace(role.Model)
+	if effectiveModel == "" && cfg != nil {
+		if prof, ok := cfg.RuntimeProfiles.Profiles[role.Profile]; ok {
+			effectiveModel = strings.TrimSpace(prof.Model)
+		}
+	}
+
 	req := executor.ChainRequest{
 		Room:               freshRoom,
 		RunID:              st.run.ID,
@@ -1995,17 +2009,21 @@ func (e *Engine) invokeRoleAttempt(
 			if delta == "" {
 				return
 			}
+			payload := map[string]any{
+				"delta":       delta,
+				"stageExecId": se.ID,
+				"runId":       st.run.ID,
+				"roleId":      roleID,
+				"actorSlug":   actor.Slug,
+				"profileId":   role.Profile,
+			}
+			if effectiveModel != "" {
+				payload["modelName"] = effectiveModel
+			}
 			e.emitEvent(domain.SSEEvent{
-				Type:   "agent.delta",
-				RoomID: freshRoom.ID,
-				Payload: map[string]any{
-					"delta":       delta,
-					"stageExecId": se.ID,
-					"runId":       st.run.ID,
-					"roleId":      roleID,
-					"actorSlug":   actor.Slug,
-					"profileId":   role.Profile,
-				},
+				Type:    "agent.delta",
+				RoomID:  freshRoom.ID,
+				Payload: payload,
 			})
 		},
 		OnEvent: func(ev domain.SSEEvent) {
@@ -3244,6 +3262,24 @@ func mustMarshalJSON(v any) string {
 		return "{}"
 	}
 	return string(b)
+}
+
+func (e *Engine) emitCommandGateDelta(roomID, stageExecID, runID, chunk string) {
+	if chunk == "" {
+		return
+	}
+	e.emitEvent(domain.SSEEvent{
+		Type:   "agent.delta",
+		RoomID: roomID,
+		Payload: map[string]any{
+			"delta":       chunk,
+			"stageExecId": stageExecID,
+			"runId":       runID,
+			"roleId":      "cmd",
+			"actorSlug":   "cmd",
+			"profileId":   "system0",
+		},
+	})
 }
 
 func firstNonEmpty(vals ...string) string {

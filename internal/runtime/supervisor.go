@@ -906,7 +906,14 @@ func (e *Engine) ExecuteSupervisorGate(
 	if timeout <= 0 {
 		timeout = 3 * time.Minute
 	}
-	res := e.cmdGate.Run(ctx, cmdStr, cwd, timeout, extraEnv)
+	e.emitCommandGateDelta(freshRoom.ID, gateSE.ID, st.run.ID, "$ "+cmdStr+"\n")
+	res := e.cmdGate.RunStreaming(ctx, cmdStr, cwd, timeout, extraEnv, func(stream, line string) {
+		chunk := line + "\n"
+		if stream == "stderr" {
+			chunk = "[stderr] " + line + "\n"
+		}
+		e.emitCommandGateDelta(freshRoom.ID, gateSE.ID, st.run.ID, chunk)
+	})
 	passed := res.ExitCode == 0 && !res.TimedOut
 
 	verdictBytes, _ := json.Marshal(map[string]any{

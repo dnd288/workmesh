@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -53,6 +55,17 @@ func NewCommandGateRunner() *CommandGateRunner {
 // Run executes cmdStr via `bash -lc` in a dedicated process group (`Setpgid: true`),
 // stripping external secret env vars and killing `-pgid` on timeout or cancellation.
 func (r *CommandGateRunner) Run(ctx context.Context, cmdStr, cwd string, timeout time.Duration, extraEnv map[string]string) CommandResult {
+	return r.RunStreaming(ctx, cmdStr, cwd, timeout, extraEnv, nil)
+}
+
+// RunStreaming executes cmdStr like Run while invoking onLine("stdout"|"stderr", line) in real time.
+func (r *CommandGateRunner) RunStreaming(
+	ctx context.Context,
+	cmdStr, cwd string,
+	timeout time.Duration,
+	extraEnv map[string]string,
+	onLine func(stream, line string),
+) CommandResult {
 	tailLimit := defaultTailBytes
 	if r != nil && r.TailBytes > 0 {
 		tailLimit = r.TailBytes
@@ -94,21 +107,80 @@ func (r *CommandGateRunner) Run(ctx context.Context, cmdStr, cwd string, timeout
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 	var stdoutBuf, stderrBuf bytes.Buffer
-	cmd.Stdout = &stdoutBuf
-	cmd.Stderr = &stderrBuf
+	var ioWG sync.WaitGroup
+	var emitMu sync.Mutex
+	emitLine := func(stream, line string) {
+		if onLine == nil {
+			return
+		}
+		emitMu.Lock()
+		onLine(stream, line)
+		emitMu.Unlock()
+	}
 
-	if err := cmd.Start(); err != nil {
-		errMsg := err.Error()
-		return CommandResult{
-			ExitCode:   -1,
-			Stderr:     errMsg,
-			StderrTail: tailUTF8(errMsg, tailLimit),
-			DurationMs: time.Since(start).Milliseconds(),
+	if onLine != nil {
+		stdoutPipe, err := cmd.StdoutPipe()
+		if err != nil {
+			errMsg := fmt.Sprintf("stdout pipe: %v", err)
+			return CommandResult{ExitCode: -1, Stderr: errMsg, StderrTail: tailUTF8(errMsg, tailLimit), DurationMs: time.Since(start).Milliseconds()}
+		}
+		stderrPipe, err := cmd.StderrPipe()
+		if err != nil {
+			errMsg := fmt.Sprintf("stderr pipe: %v", err)
+			return CommandResult{ExitCode: -1, Stderr: errMsg, StderrTail: tailUTF8(errMsg, tailLimit), DurationMs: time.Since(start).Milliseconds()}
+		}
+
+		if err := cmd.Start(); err != nil {
+			errMsg := err.Error()
+			return CommandResult{
+				ExitCode:   -1,
+				Stderr:     errMsg,
+				StderrTail: tailUTF8(errMsg, tailLimit),
+				DurationMs: time.Since(start).Milliseconds(),
+			}
+		}
+
+		ioWG.Add(2)
+		go func() {
+			defer ioWG.Done()
+			scanner := bufio.NewScanner(stdoutPipe)
+			scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+			for scanner.Scan() {
+				line := scanner.Text()
+				stdoutBuf.WriteString(line)
+				stdoutBuf.WriteByte('\n')
+				emitLine("stdout", line)
+			}
+		}()
+		go func() {
+			defer ioWG.Done()
+			scanner := bufio.NewScanner(stderrPipe)
+			scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+			for scanner.Scan() {
+				line := scanner.Text()
+				stderrBuf.WriteString(line)
+				stderrBuf.WriteByte('\n')
+				emitLine("stderr", line)
+			}
+		}()
+	} else {
+		cmd.Stdout = &stdoutBuf
+		cmd.Stderr = &stderrBuf
+
+		if err := cmd.Start(); err != nil {
+			errMsg := err.Error()
+			return CommandResult{
+				ExitCode:   -1,
+				Stderr:     errMsg,
+				StderrTail: tailUTF8(errMsg, tailLimit),
+				DurationMs: time.Since(start).Milliseconds(),
+			}
 		}
 	}
 
 	doneCh := make(chan error, 1)
 	go func() {
+		ioWG.Wait()
 		doneCh <- cmd.Wait()
 	}()
 

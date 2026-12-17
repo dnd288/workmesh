@@ -68,6 +68,9 @@ type createRoomIntake struct {
 	MeworkJobID          string                 `json:"meworkJobId"`
 	MeworkJobIDSnake     string                 `json:"mework_job_id"`
 	Prompt               string                 `json:"prompt"`
+	Description          string                 `json:"description"`
+	BriefEvKey           string                 `json:"briefEvKey"`
+	BriefEvKeySnake      string                 `json:"brief_ev_key"`
 	DocPaths             []string               `json:"docPaths"`
 	DocPathsSnake        []string               `json:"doc_paths"`
 	BatchItems           []batchItemIntake      `json:"batchItems"`
@@ -381,19 +384,21 @@ func (s *Server) createRoomFromIntake(ctx context.Context, req createRoomIntake)
 		}
 	}
 
-	if strings.TrimSpace(req.Prompt) != "" {
+	taskDescription := firstNonEmpty(req.Description, req.Prompt)
+	if taskDescription != "" {
 		evKey := "ev:intake_notes"
-		evTitle := "Intake Notes / Directives"
+		evTitle := "Task Description / Intake Notes"
 		if kind == "manual" {
-			evKey = "ev:manual_brief"
-			evTitle = "Manual Brief / Context"
+			rawBriefKey := firstNonEmpty(req.BriefEvKey, req.BriefEvKeySnake, "ev:manual_brief")
+			evKey = adapter.SanitizeEvKey("ev:", strings.TrimPrefix(strings.TrimPrefix(rawBriefKey, "ev:"), "EV:"))
+			evTitle = "Task Description"
 		}
 		evidence = append(evidence, domain.EvidenceItem{
 			RoomID:      roomID,
 			EvKey:       evKey,
 			SourceKind:  "user_note",
 			Title:       evTitle,
-			ContentText: strings.TrimSpace(req.Prompt),
+			ContentText: taskDescription,
 		})
 	}
 	if len(mezonMsgs) > 0 && kind != "crm_deal" && kind != "ncc_crm" && kind != "ncc_crm_deal" {
@@ -416,8 +421,9 @@ func (s *Server) createRoomFromIntake(ctx context.Context, req createRoomIntake)
 	if len(ctxMeta) == 0 && len(req.ContextMetaSnake) > 0 {
 		ctxMeta = cloneMap(req.ContextMetaSnake)
 	}
-	if strings.TrimSpace(req.Prompt) != "" {
-		ctxMeta["prompt"] = strings.TrimSpace(req.Prompt)
+	if taskDescription != "" {
+		ctxMeta["description"] = taskDescription
+		ctxMeta["prompt"] = taskDescription
 	}
 	ctxMeta["source_type"] = kind
 
@@ -454,12 +460,13 @@ func (s *Server) createRoomFromIntake(ctx context.Context, req createRoomIntake)
 				return domain.Room{}, nil, nil, http.StatusInternalServerError, err
 			}
 		}
+		s.recordOpeningIntakeMessage(ctx, room.ID, taskDescription)
 
 		var runPtr *domain.Run
 		if autoStart && s.engine != nil {
 			r, err := s.engine.StartRun(context.Background(), room.ID, runtime.RunOpts{
 				TriggerKind:   domain.TriggerInitialDAG,
-				TriggerPrompt: req.Prompt,
+				TriggerPrompt: taskDescription,
 				Async:         true,
 			})
 			if err != nil {
@@ -501,6 +508,7 @@ func (s *Server) createRoomFromIntake(ctx context.Context, req createRoomIntake)
 			return domain.Room{}, nil, nil, http.StatusInternalServerError, err
 		}
 	}
+	s.recordOpeningIntakeMessage(ctx, parent.ID, taskDescription)
 
 	children := make([]domain.Room, 0, len(batchItems))
 	for i, b := range batchItems {
@@ -1079,4 +1087,32 @@ func (s *Server) handleListAttempts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"attempts": attempts})
+}
+
+func (s *Server) recordOpeningIntakeMessage(ctx context.Context, roomID, taskDescription string) {
+	trimmed := strings.TrimSpace(taskDescription)
+	if trimmed == "" || s.store == nil {
+		return
+	}
+	humanActor, err := s.store.GetActorBySlug(ctx, "you")
+	if err != nil || humanActor.ID == "" {
+		humanActor = domain.Actor{
+			ID:          "act_human_owner",
+			Kind:        domain.ActorHuman,
+			Slug:        "you",
+			DisplayName: "Owner (@you)",
+		}
+		_ = s.store.UpsertActor(ctx, humanActor)
+	}
+	_ = s.store.AddMessage(ctx, &domain.RoomMessage{
+		RoomID:      roomID,
+		MessageKind: domain.MsgKindHuman,
+		ActorID:     humanActor.ID,
+		ActorSlug:   humanActor.Slug,
+		ActorName:   humanActor.DisplayName,
+		ActorKind:   humanActor.Kind,
+		AuthorBadge: "BRIEF",
+		SummaryMD:   trimmed,
+		CreatedVia:  "intake_chat",
+	})
 }

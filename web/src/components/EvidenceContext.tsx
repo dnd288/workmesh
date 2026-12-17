@@ -27,6 +27,7 @@ import {
   matchesEvKey,
 } from "../lib/format";
 import type { DecisionGateLog, EvidenceItem, SharedContextSnapshot } from "../types";
+import { RichText } from "./RichText";
 
 interface EvidenceContextProps {
   roomId: string;
@@ -34,11 +35,36 @@ interface EvidenceContextProps {
   decisionGateLogs: DecisionGateLog[];
   sharedContext?: SharedContextSnapshot | null;
   sharedContextHistory?: SharedContextSnapshot[];
+  onCitationClick?: (evKey: string) => void;
   onAskPM?: () => void;
   highlightedEvKey: string | null;
   selectedStageExecId: string | null;
   onClearHighlight: () => void;
   onEvidenceAdded: () => void;
+}
+
+const RAW_CODE_EXT_RE =
+  /\.(json|yaml|yml|csv|diff|patch|go|ts|tsx|js|jsx|py|cs|sql|sh|bash|toml|xml|log)$/i;
+
+function shouldDefaultRawEvidence(ev: EvidenceItem): boolean {
+  const titleLower = (ev.title || "").trim().toLowerCase();
+  const keyLower = (ev.evKey || "").trim().toLowerCase();
+  if (RAW_CODE_EXT_RE.test(titleLower) || RAW_CODE_EXT_RE.test(keyLower)) {
+    return true;
+  }
+  const trimmed = (ev.contentText || "").trim();
+  if (
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
+    try {
+      JSON.parse(trimmed);
+      return true;
+    } catch {
+      // plain Markdown / checklist text
+    }
+  }
+  return false;
 }
 
 interface ParsedQuestion {
@@ -246,6 +272,7 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
   decisionGateLogs,
   sharedContext,
   sharedContextHistory = [],
+  onCitationClick,
   onAskPM,
   highlightedEvKey,
   selectedStageExecId,
@@ -254,6 +281,8 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
 }) => {
   const [search, setSearch] = useState("");
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [viewModeByEvId, setViewModeByEvId] = useState<Record<string, "rendered" | "raw">>({});
+  const [pmViewMode, setPmViewMode] = useState<"rendered" | "structured">("rendered");
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Add evidence inline form
@@ -353,26 +382,56 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
   return (
     <div className="flex h-full flex-col overflow-y-auto">
       {/* Section 0: PM Shared Context (@pm) */}
-      <div className="space-y-2 border-b border-[var(--border-default)] bg-[var(--bg-elevated)] p-3">
+      <div className="space-y-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
-            <Bot className="h-3.5 w-3.5 text-[#FFB800]" />
-            <h3 className="font-mono text-[11px] font-bold uppercase tracking-[0.08em] text-[#FFB800]">
+            <Bot className="h-3.5 w-3.5 text-[#F5A623]" />
+            <h3 className="font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--fg-primary)]">
               PM Shared Context (@pm)
             </h3>
             {sharedContext && (
-              <span className="rounded-[2px] border border-[#FFB800]/36 bg-[#FFB800]/12 px-1.5 py-0.5 wm-tabular text-[10px] text-[#FFB800]">
+              <span className="rounded-full border border-[#F5A623]/28 bg-[#F5A623]/10 px-2 py-0.5 wm-tabular text-[10px] text-[#F5A623]">
                 v{sharedContext.version}
               </span>
             )}
             {sharedContext?.updatedBy && (
-              <span className="rounded-[2px] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
+              <span className="rounded-[5px] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
                 {sharedContext.updatedBy}
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {sharedContext?.renderedMd && (
+              <div
+                className="inline-flex rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-inset)] p-0.5 font-mono text-[10px]"
+                role="group"
+                aria-label="Shared context display mode"
+              >
+                <button
+                  type="button"
+                  onClick={() => setPmViewMode("rendered")}
+                  className={`rounded-[4px] px-1.5 py-0.5 transition-colors ${
+                    pmViewMode === "rendered"
+                      ? "bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
+                      : "text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                  }`}
+                >
+                  Rendered
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPmViewMode("structured")}
+                  className={`rounded-[4px] px-1.5 py-0.5 transition-colors ${
+                    pmViewMode === "structured"
+                      ? "bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
+                      : "text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                  }`}
+                >
+                  Structured
+                </button>
+              </div>
+            )}
             {sharedContext?.renderedMd && (
               <button
                 type="button"
@@ -381,11 +440,11 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
                   setCopiedId("shared_context_md");
                   window.setTimeout(() => setCopiedId(null), 1500);
                 }}
-                className="inline-flex items-center gap-1 rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-2 py-0.5 text-[10.5px] text-[var(--fg-secondary)] hover:border-[#00D4FF]/50 hover:text-[var(--fg-primary)]"
+                className="inline-flex items-center gap-1 rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-2 py-0.5 text-[11px] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
                 title="Copy full SHARED_CONTEXT.md"
               >
                 {copiedId === "shared_context_md" ? (
-                  <Check className="h-3 w-3 text-[#26DE81]" />
+                  <Check className="h-3 w-3 text-[#46A758]" />
                 ) : (
                   <Copy className="h-3 w-3" />
                 )}
@@ -396,9 +455,9 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
               <button
                 type="button"
                 onClick={onAskPM}
-                className="inline-flex items-center gap-1 rounded-[2px] border border-[#FFB800]/40 bg-[#FFB800]/12 px-2 py-0.5 text-[10.5px] font-semibold text-[#FFB800] hover:bg-[#FFB800]/22"
+                className="inline-flex items-center gap-1 rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-2 py-0.5 text-[11px] font-medium text-[var(--fg-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]"
               >
-                <MessageSquare className="h-3 w-3" />
+                <MessageSquare className="h-3 w-3 text-[#3291FF]" />
                 <span>Ask / Update @pm</span>
               </button>
             )}
@@ -406,122 +465,182 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
         </div>
 
         {sharedContext ? (
-          <div className="space-y-2 rounded-[4px] border border-[#FFB800]/30 border-l-[3px] border-l-[#FFB800] bg-[var(--bg-inset)] p-2.5 text-[11px] text-[var(--fg-secondary)]">
-            <div>
-              <div className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#FFB800]">
-                Goal &amp; Conventions
+          pmViewMode === "rendered" && sharedContext.renderedMd?.trim() ? (
+            <div className="space-y-2.5 rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-default)] p-3.5">
+              <div className="max-h-[42vh] overflow-y-auto pr-1">
+                <RichText
+                  content={sharedContext.renderedMd}
+                  onCitationClick={onCitationClick}
+                />
               </div>
-              <p className="mt-0.5 whitespace-pre-wrap text-[var(--fg-primary)]">
-                {sharedContext.data.goalConventions || "(none)"}
-              </p>
-              {sharedContext.data.playbookSharedMd && (
-                <p className="mt-1 whitespace-pre-wrap border-l-2 border-[#FFB800]/40 pl-2 text-[10.5px] text-[var(--fg-secondary)]">
-                  {sharedContext.data.playbookSharedMd}
-                </p>
-              )}
-            </div>
-
-            {(sharedContext.data.agreedDecisions.length > 0 ||
-              (sharedContext.data.notesFromUsers?.length ?? 0) > 0) && (
-              <div>
-                <div className="font-mono text-[10px] uppercase tracking-wider text-teal-400">
-                  Agreed Decisions &amp; Constraints
-                </div>
-                <ul className="mt-0.5 list-disc space-y-0.5 pl-4 text-zinc-200">
-                  {sharedContext.data.agreedDecisions.map((d, i) => (
-                    <li key={`dec-${i}`}>{d}</li>
-                  ))}
-                  {sharedContext.data.notesFromUsers?.map((n, i) => (
-                    <li key={`note-${i}`} className="text-teal-200">
-                      [User] {n}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {sharedContext.data.progressTimeline.length > 0 && (
-              <div>
-                <div className="font-mono text-[10px] uppercase tracking-wider text-teal-400">
-                  Progress Timeline
-                </div>
-                <ul className="mt-0.5 list-disc space-y-0.5 pl-4 text-zinc-300">
-                  {sharedContext.data.progressTimeline.slice(-5).map((item, i) => (
-                    <li key={`tl-${i}`}>{item}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {sharedContext.data.keyFindings.length > 0 && (
-              <div>
-                <div className="font-mono text-[10px] uppercase tracking-wider text-amber-300">
-                  Key Findings &amp; Open Risks
-                </div>
-                <ul className="mt-0.5 list-disc space-y-0.5 pl-4 text-amber-100/90">
-                  {sharedContext.data.keyFindings.map((f, i) => (
-                    <li key={`kf-${i}`}>{f}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {sharedContext.data.nextHandoff && (
-              <div className="rounded border border-zinc-800 bg-zinc-900/70 px-2 py-1.5">
-                <span className="font-mono text-[10px] uppercase tracking-wider text-teal-400">
-                  Next Handoff:{" "}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2 text-[10px] text-[var(--fg-tertiary)]">
+                <span>
+                  Raw stage logs stay under{" "}
+                  <code className="font-mono text-[var(--fg-secondary)]">inputs/raw/</code>
                 </span>
-                <span className="text-zinc-200">{sharedContext.data.nextHandoff}</span>
+                {sharedContext.triggerStage && (
+                  <span className="font-mono">stage: {sharedContext.triggerStage}</span>
+                )}
               </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-500">
-              <span>
-                Raw stage logs stay under <code className="font-mono text-zinc-400">inputs/raw/</code>
-              </span>
-              {sharedContext.triggerStage && (
-                <span className="font-mono">stage: {sharedContext.triggerStage}</span>
+              {sharedContextHistory.length > 1 && (
+                <details className="text-[10.5px] text-[var(--fg-secondary)]">
+                  <summary className="cursor-pointer font-mono text-[10px] text-[#3291FF] hover:underline">
+                    Version history ({sharedContextHistory.length} snapshots)
+                  </summary>
+                  <div className="mt-1.5 max-h-32 space-y-1 overflow-y-auto border-t border-[var(--border-subtle)] pt-1.5">
+                    {sharedContextHistory.map((h) => (
+                      <div
+                        key={h.id}
+                        className="flex items-center justify-between gap-2 rounded-[5px] bg-[var(--bg-inset)] px-2 py-1 font-mono text-[10px]"
+                      >
+                        <span className="truncate text-[var(--fg-primary)]">
+                          v{h.version} · {h.triggerStage || "update"} ({h.updatedBy})
+                        </span>
+                        <span className="shrink-0 text-[var(--fg-tertiary)]">
+                          {formatTimeShort(h.createdAt)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </details>
               )}
             </div>
-
-            {sharedContextHistory.length > 1 && (
-              <details className="pt-1 text-[10.5px] text-zinc-400">
-                <summary className="cursor-pointer font-mono text-[10px] text-teal-300 hover:underline">
-                  Version history ({sharedContextHistory.length} snapshots)
-                </summary>
-                <div className="mt-1.5 max-h-32 space-y-1 overflow-y-auto border-t border-zinc-800 pt-1.5">
-                  {sharedContextHistory.map((h) => (
-                    <div
-                      key={h.id}
-                      className="flex items-center justify-between gap-2 rounded bg-zinc-900/60 px-2 py-1 font-mono text-[10px]"
-                    >
-                      <span className="truncate text-zinc-300">
-                        v{h.version} · {h.triggerStage || "update"} ({h.updatedBy})
-                      </span>
-                      <span className="shrink-0 text-zinc-500">{formatTimeShort(h.createdAt)}</span>
-                    </div>
-                  ))}
+          ) : (
+            <div className="space-y-2 rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-inset)] p-3 text-[11.5px] text-[var(--fg-secondary)]">
+              <div>
+                <div className="font-mono text-[10px] uppercase tracking-[0.04em] text-[var(--fg-tertiary)]">
+                  Goal &amp; Conventions
                 </div>
-              </details>
-            )}
-          </div>
+                <div className="mt-1 text-[var(--fg-primary)]">
+                  <RichText
+                    content={sharedContext.data.goalConventions || "(none)"}
+                    onCitationClick={onCitationClick}
+                    compact
+                  />
+                </div>
+                {sharedContext.data.playbookSharedMd && (
+                  <div className="mt-1.5 border-l-2 border-[var(--border-strong)] pl-2.5 text-[11px] text-[var(--fg-secondary)]">
+                    <RichText
+                      content={sharedContext.data.playbookSharedMd}
+                      onCitationClick={onCitationClick}
+                      compact
+                    />
+                  </div>
+                )}
+              </div>
+
+              {(sharedContext.data.agreedDecisions.length > 0 ||
+                (sharedContext.data.notesFromUsers?.length ?? 0) > 0) && (
+                <div>
+                  <div className="font-mono text-[10px] uppercase tracking-[0.04em] text-[#3291FF]">
+                    Agreed Decisions &amp; Constraints
+                  </div>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[var(--fg-primary)]">
+                    {sharedContext.data.agreedDecisions.map((d, i) => (
+                      <li key={`dec-${i}`}>{d}</li>
+                    ))}
+                    {sharedContext.data.notesFromUsers?.map((n, i) => (
+                      <li key={`note-${i}`} className="text-[#3291FF]">
+                        [User] {n}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {sharedContext.data.progressTimeline.length > 0 && (
+                <div>
+                  <div className="font-mono text-[10px] uppercase tracking-[0.04em] text-[var(--fg-secondary)]">
+                    Progress Timeline
+                  </div>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[var(--fg-secondary)]">
+                    {sharedContext.data.progressTimeline.slice(-5).map((item, i) => (
+                      <li key={`tl-${i}`}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {sharedContext.data.keyFindings.length > 0 && (
+                <div>
+                  <div className="font-mono text-[10px] uppercase tracking-[0.04em] text-[#F5A623]">
+                    Key Findings &amp; Open Risks
+                  </div>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[#F5A623]">
+                    {sharedContext.data.keyFindings.map((f, i) => (
+                      <li key={`kf-${i}`}>{f}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {sharedContext.data.nextHandoff && (
+                <div className="rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-2">
+                  <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.04em] text-[#46A758]">
+                    Next Handoff
+                  </div>
+                  <RichText
+                    content={sharedContext.data.nextHandoff}
+                    onCitationClick={onCitationClick}
+                    compact
+                  />
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[var(--fg-tertiary)]">
+                <span>
+                  Raw stage logs stay under{" "}
+                  <code className="font-mono text-[var(--fg-secondary)]">inputs/raw/</code>
+                </span>
+                {sharedContext.triggerStage && (
+                  <span className="font-mono">stage: {sharedContext.triggerStage}</span>
+                )}
+              </div>
+
+              {sharedContextHistory.length > 1 && (
+                <details className="pt-1 text-[10.5px] text-[var(--fg-secondary)]">
+                  <summary className="cursor-pointer font-mono text-[10px] text-[#3291FF] hover:underline">
+                    Version history ({sharedContextHistory.length} snapshots)
+                  </summary>
+                  <div className="mt-1.5 max-h-32 space-y-1 overflow-y-auto border-t border-[var(--border-subtle)] pt-1.5">
+                    {sharedContextHistory.map((h) => (
+                      <div
+                        key={h.id}
+                        className="flex items-center justify-between gap-2 rounded-[5px] bg-[var(--bg-surface)] px-2 py-1 font-mono text-[10px]"
+                      >
+                        <span className="truncate text-[var(--fg-primary)]">
+                          v{h.version} · {h.triggerStage || "update"} ({h.updatedBy})
+                        </span>
+                        <span className="shrink-0 text-[var(--fg-tertiary)]">
+                          {formatTimeShort(h.createdAt)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+            </div>
+          )
         ) : (
-          <div className="rounded border border-dashed border-zinc-800 bg-zinc-950/40 px-2.5 py-2 text-[11px] text-zinc-400">
-            No curated Shared Context snapshot yet — <code className="font-mono text-teal-300">@pm</code>{" "}
-            will seed <code className="font-mono">SHARED_CONTEXT.md</code> when the DAG starts or when you ask <code className="font-mono">@pm</code> directly.
+          <div className="rounded-[8px] border border-dashed border-[var(--border-default)] bg-[var(--bg-inset)] px-3 py-2.5 text-[11px] text-[var(--fg-secondary)]">
+            No curated Shared Context snapshot yet —{" "}
+            <code className="font-mono text-[#3291FF]">@pm</code> will seed{" "}
+            <code className="font-mono text-[var(--fg-primary)]">SHARED_CONTEXT.md</code> when the
+            DAG starts or when you ask <code className="font-mono text-[var(--fg-primary)]">@pm</code>{" "}
+            directly.
           </div>
         )}
       </div>
 
       {/* Section 1: Evidence Pack */}
-      <div className="border-b border-zinc-800 p-3 space-y-2.5">
+      <div className="space-y-2.5 border-b border-[var(--border-subtle)] p-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
-            <Database className="h-3.5 w-3.5 text-cyan-400" />
-            <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-200">
+            <Database className="h-3.5 w-3.5 text-[#3291FF]" />
+            <h3 className="font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--fg-primary)]">
               Evidence Pack
             </h3>
-            <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+            <span className="rounded-full bg-[var(--bg-inset)] px-2 py-0.5 wm-tabular text-[10px] text-[var(--fg-secondary)]">
               {evidence.length}
             </span>
           </div>
@@ -529,22 +648,25 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
           <button
             type="button"
             onClick={() => setAddOpen((o) => !o)}
-            className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/15 px-2 py-1 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-500/25"
+            className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-2.5 py-1 text-[11px] font-medium text-[var(--fg-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]"
           >
-            {addOpen ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+            {addOpen ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3 text-[#3291FF]" />}
             <span>{addOpen ? "Close" : "Add Evidence"}</span>
           </button>
         </div>
 
         {highlightedEvKey && (
-          <div className="flex items-center justify-between rounded border border-cyan-500/50 bg-cyan-950/35 px-2.5 py-1.5 text-[11px] text-cyan-200">
+          <div className="flex items-center justify-between rounded-[6px] border border-[#3291FF]/35 bg-[#3291FF]/10 px-2.5 py-1.5 text-[11px] text-[#EDEDED]">
             <span>
-              Highlighted citation: <code className="font-mono font-bold">[{formatEvTag(highlightedEvKey)}]</code>
+              Highlighted citation:{" "}
+              <code className="font-mono font-semibold text-[#3291FF]">
+                [{formatEvTag(highlightedEvKey)}]
+              </code>
             </span>
             <button
               type="button"
               onClick={onClearHighlight}
-              className="text-[10.5px] text-cyan-300 underline hover:text-white"
+              className="text-[10.5px] text-[#3291FF] underline hover:text-white"
             >
               Clear
             </button>
@@ -554,16 +676,16 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
         {addOpen && (
           <form
             onSubmit={handleAddSubmit}
-            className="space-y-2 rounded-md border border-zinc-700 bg-zinc-900/70 p-2.5"
+            className="space-y-2 rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-inset)] p-2.5"
           >
             <div className="flex items-center gap-2 text-[11px]">
               <button
                 type="button"
                 onClick={() => setAddMode("file")}
-                className={`rounded border px-2 py-0.5 ${
+                className={`rounded-[5px] border px-2 py-0.5 font-medium transition-colors ${
                   addMode === "file"
-                    ? "border-cyan-500/50 bg-cyan-500/20 text-cyan-200"
-                    : "border-zinc-700 text-zinc-400"
+                    ? "border-[var(--border-strong)] bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
+                    : "border-[var(--border-subtle)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
                 }`}
               >
                 Upload File
@@ -571,36 +693,36 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
               <button
                 type="button"
                 onClick={() => setAddMode("note")}
-                className={`rounded border px-2 py-0.5 ${
+                className={`rounded-[5px] border px-2 py-0.5 font-medium transition-colors ${
                   addMode === "note"
-                    ? "border-cyan-500/50 bg-cyan-500/20 text-cyan-200"
-                    : "border-zinc-700 text-zinc-400"
+                    ? "border-[var(--border-strong)] bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
+                    : "border-[var(--border-subtle)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
                 }`}
               >
                 Inline Note / Context
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input
                 type="text"
                 value={newEvKey}
                 onChange={(e) => setNewEvKey(e.target.value)}
                 placeholder="ev:key (e.g. ev:cv_candidate)"
-                className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-[11px] text-cyan-300 placeholder:text-zinc-600 focus:border-cyan-500 focus:outline-none"
+                className="rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-default)] px-2.5 py-1.5 font-mono text-[11px] text-[#3291FF] placeholder:text-[var(--fg-tertiary)] focus:border-[var(--border-strong)] focus:outline-none"
               />
               <input
                 type="text"
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
                 placeholder="Title"
-                className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-100 placeholder:text-zinc-600 focus:border-cyan-500 focus:outline-none"
+                className="rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-default)] px-2.5 py-1.5 text-[11px] text-[var(--fg-primary)] placeholder:text-[var(--fg-tertiary)] focus:border-[var(--border-strong)] focus:outline-none"
               />
             </div>
 
             {addMode === "file" ? (
-              <label className="flex cursor-pointer items-center justify-center gap-2 rounded border border-dashed border-zinc-700 bg-zinc-950/60 px-3 py-2 text-xs text-zinc-300 hover:border-cyan-500/50">
-                <Upload className="h-3.5 w-3.5 text-cyan-400" />
+              <label className="flex cursor-pointer items-center justify-center gap-2 rounded-[6px] border border-dashed border-[var(--border-default)] bg-[var(--bg-default)] px-3 py-2 text-xs text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]">
+                <Upload className="h-3.5 w-3.5 text-[#3291FF]" />
                 <span>{newFile ? newFile.name : "Choose .md / .pdf / .docx / .doc / .txt"}</span>
                 <input
                   type="file"
@@ -614,20 +736,20 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
                 rows={3}
                 value={newContent}
                 onChange={(e) => setNewContent(e.target.value)}
-                placeholder="Paste raw evidence text, Mezon snippet, or constraint note..."
-                className="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-cyan-500 focus:outline-none"
+                placeholder="Paste raw evidence text, Markdown snippet, or constraint note..."
+                className="w-full rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-default)] px-2.5 py-1.5 text-xs text-[var(--fg-primary)] placeholder:text-[var(--fg-tertiary)] focus:border-[var(--border-strong)] focus:outline-none"
               />
             )}
 
             {uploadError && (
-              <div className="text-[11px] text-rose-300">{uploadError}</div>
+              <div className="text-[11px] text-[#F59497]">{uploadError}</div>
             )}
 
             <div className="flex justify-end">
               <button
                 type="submit"
                 disabled={uploading}
-                className="inline-flex items-center gap-1 rounded border border-cyan-500/50 bg-cyan-500/20 px-3 py-1 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/30 disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-[6px] bg-white px-3 py-1 text-xs font-medium text-black hover:bg-[#E5E5E5] disabled:opacity-50"
               >
                 {uploading && <Loader2 className="h-3 w-3 animate-spin" />}
                 <span>Save Evidence</span>
@@ -637,25 +759,29 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
         )}
 
         <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-zinc-500" />
+          <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--fg-tertiary)]" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search [ev:...] key, title, or raw text..."
-            className="w-full rounded border border-zinc-800 bg-zinc-900 py-1.5 pl-8 pr-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-cyan-500/60 focus:outline-none"
+            className="w-full rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-inset)] py-1.5 pl-8 pr-2.5 text-xs text-[var(--fg-primary)] placeholder:text-[var(--fg-tertiary)] focus:border-[var(--border-strong)] focus:outline-none"
           />
         </div>
 
-        <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
+        <div className="space-y-2">
           {filteredEvidence.length === 0 ? (
-            <div className="rounded border border-zinc-800/80 bg-zinc-900/40 p-3 text-center text-xs text-zinc-500">
+            <div className="rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-4 text-center text-xs text-[var(--fg-tertiary)]">
               No evidence items match.
             </div>
           ) : (
             filteredEvidence.map((ev) => {
               const isHighlighted = !!highlightedEvKey && matchesEvKey(ev.evKey, highlightedEvKey);
               const isOpen = expandedIds[ev.id] ?? isHighlighted;
+              const defaultEvMode: "rendered" | "raw" = shouldDefaultRawEvidence(ev)
+                ? "raw"
+                : "rendered";
+              const evMode = viewModeByEvId[ev.id] ?? defaultEvMode;
 
               return (
                 <div
@@ -663,9 +789,9 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
                   ref={(el) => {
                     itemRefs.current[ev.id] = el;
                   }}
-                  className={`rounded-[4px] border transition-colors ${
+                  className={`rounded-[8px] border transition-colors ${
                     isHighlighted
-                      ? "border-[#00D4FF] bg-[#00D4FF]/10 ring-1 ring-[#00D4FF]/45"
+                      ? "border-[#3291FF]/45 bg-[#3291FF]/8 ring-1 ring-[#3291FF]/30"
                       : "border-[var(--border-default)] bg-[var(--bg-inset)]"
                   }`}
                 >
@@ -674,31 +800,31 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
                     onClick={() =>
                       setExpandedIds((prev) => ({ ...prev, [ev.id]: !isOpen }))
                     }
-                    className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left"
+                    className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left"
                   >
                     <div className="flex min-w-0 items-center gap-1.5">
                       {isOpen ? (
-                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--fg-secondary)]" />
                       ) : (
-                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-secondary)]" />
                       )}
-                      <span className="shrink-0 rounded border border-cyan-500/40 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cyan-300">
+                      <span className="shrink-0 rounded-[5px] border border-[#3291FF]/28 bg-[#3291FF]/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#3291FF]">
                         [{formatEvTag(ev.evKey)}]
                       </span>
-                      <span className="truncate text-xs font-medium text-zinc-100">
+                      <span className="truncate text-xs font-medium text-[var(--fg-primary)]">
                         {ev.title}
                       </span>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
-                      <span className="rounded bg-zinc-950 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-400">
+                      <span className="rounded-full bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[9.5px] text-[var(--fg-secondary)]">
                         {ev.sourceKind}
                       </span>
                     </div>
                   </button>
 
                   {isOpen && (
-                    <div className="border-t border-zinc-800/80 px-2.5 py-2 space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-500">
+                    <div className="space-y-2 border-t border-[var(--border-subtle)] px-3 py-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[var(--fg-tertiary)]">
                         <div className="flex items-center gap-2 font-mono">
                           <span>sha256: {ev.sha256.slice(0, 12)}</span>
                           <span>{formatTimeShort(ev.createdAt)}</span>
@@ -707,34 +833,78 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
                               href={ev.sourceUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="inline-flex items-center gap-0.5 text-sky-400 hover:underline"
+                              className="inline-flex items-center gap-0.5 text-[#3291FF] hover:underline"
                             >
                               <span>Source</span>
                               <ExternalLink className="h-2.5 w-2.5" />
                             </a>
                           )}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => void handleCopyEvidence(ev)}
-                          className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[10px] text-zinc-300 hover:border-zinc-500"
-                        >
-                          {copiedId === ev.id ? (
-                            <>
-                              <Check className="h-2.5 w-2.5 text-emerald-400" />
-                              <span className="text-emerald-300">Copied</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-2.5 w-2.5" />
-                              <span>Copy</span>
-                            </>
-                          )}
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <div
+                            className="inline-flex rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-0.5 font-mono text-[9.5px]"
+                            role="group"
+                            aria-label="Evidence content view"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setViewModeByEvId((prev) => ({ ...prev, [ev.id]: "rendered" }))
+                              }
+                              className={`rounded-[4px] px-1.5 py-0.5 transition-colors ${
+                                evMode === "rendered"
+                                  ? "bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
+                                  : "text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                              }`}
+                            >
+                              Rendered
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setViewModeByEvId((prev) => ({ ...prev, [ev.id]: "raw" }))
+                              }
+                              className={`rounded-[4px] px-1.5 py-0.5 transition-colors ${
+                                evMode === "raw"
+                                  ? "bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
+                                  : "text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                              }`}
+                            >
+                              Raw
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyEvidence(ev)}
+                            className="inline-flex items-center gap-1 rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                          >
+                            {copiedId === ev.id ? (
+                              <>
+                                <Check className="h-2.5 w-2.5 text-[#46A758]" />
+                                <span className="text-[#46A758]">Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-2.5 w-2.5" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
                       </div>
-                      <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded border border-zinc-800 bg-zinc-950 p-2 font-mono text-[11px] leading-relaxed text-zinc-200">
-                        {ev.contentText}
-                      </pre>
+                      {evMode === "rendered" ? (
+                        <div className="max-h-[65vh] overflow-y-auto rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-default)] p-3.5">
+                          <RichText
+                            content={ev.contentText}
+                            onCitationClick={onCitationClick}
+                          />
+                        </div>
+                      ) : (
+                        <pre className="max-h-[65vh] overflow-y-auto whitespace-pre-wrap break-words rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-default)] p-3 font-mono text-[11px] leading-relaxed text-[var(--fg-primary)]">
+                          {ev.contentText}
+                        </pre>
+                      )}
                     </div>
                   )}
                 </div>
@@ -745,23 +915,23 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
       </div>
 
       {/* Section 2: Jev Decision Gate Probability Inspector */}
-      <div className="p-3 space-y-2.5">
+      <div className="space-y-2.5 p-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5">
-            <Gauge className="h-3.5 w-3.5 text-violet-400" />
-            <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-200">
+            <Gauge className="h-3.5 w-3.5 text-[#3291FF]" />
+            <h3 className="font-mono text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--fg-primary)]">
               System 1 · Decision Gate Inspector
             </h3>
-            <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+            <span className="rounded-full bg-[var(--bg-inset)] px-2 py-0.5 wm-tabular text-[10px] text-[var(--fg-secondary)]">
               {decisionGateLogs.length}
             </span>
           </div>
         </div>
 
         {decisionGateLogs.length === 0 ? (
-          <div className="rounded border border-zinc-800/80 bg-zinc-900/40 p-4 text-center">
-            <FileText className="mx-auto mb-1.5 h-6 w-6 text-zinc-700" />
-            <p className="text-xs text-zinc-500">
+          <div className="rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-4 text-center">
+            <FileText className="mx-auto mb-1.5 h-6 w-6 text-[var(--fg-tertiary)]" />
+            <p className="text-xs text-[var(--fg-secondary)]">
               No System 1 Decision Gate evaluations recorded yet.
             </p>
           </div>
@@ -778,42 +948,42 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
               return (
                 <div
                   key={log.id}
-                  className={`rounded-md border p-3 space-y-2.5 ${
+                  className={`space-y-2.5 rounded-[8px] border p-3 ${
                     isStageMatch
-                      ? "border-violet-400 bg-violet-950/25 ring-1 ring-violet-400/40"
-                      : "border-zinc-800 bg-zinc-900/60"
+                      ? "border-[#3291FF]/45 bg-[#3291FF]/8 ring-1 ring-[#3291FF]/30"
+                      : "border-[var(--border-default)] bg-[var(--bg-inset)]"
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span
-                        className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                        className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
                           log.provider === "gemini_decision"
-                            ? "border-sky-500/40 bg-sky-500/15 text-sky-300"
+                            ? "border-[#3291FF]/35 bg-[#3291FF]/12 text-[#3291FF]"
                             : log.provider === "jev"
-                            ? "border-violet-500/40 bg-violet-500/15 text-violet-300"
-                            : "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                            ? "border-[#46A758]/35 bg-[#46A758]/12 text-[#46A758]"
+                            : "border-[#F5A623]/35 bg-[#F5A623]/12 text-[#F5A623]"
                         }`}
                       >
                         {log.provider}
                       </span>
-                      <span className="rounded border border-sky-500/40 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-200">
+                      <span className="rounded-[5px] border border-[#3291FF]/30 bg-[#3291FF]/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#6CB0FF]">
                         route → {log.chosenRoute}
                       </span>
                       {log.longContextUsed && (
-                        <span className="rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 font-mono text-[9.5px] text-rose-300">
+                        <span className="rounded-[5px] border border-[#E5484D]/35 bg-[#E5484D]/12 px-1.5 py-0.5 font-mono text-[9.5px] text-[#F59497]">
                           262k LongCtx
                         </span>
                       )}
                     </div>
 
                     <span
-                      className={`font-mono text-xs font-bold ${
+                      className={`font-mono text-xs font-semibold ${
                         log.minConfidence >= 0.85
-                          ? "text-emerald-300"
+                          ? "text-[#46A758]"
                           : log.minConfidence >= 0.65
-                          ? "text-violet-300"
-                          : "text-amber-300"
+                          ? "text-[#3291FF]"
+                          : "text-[#F5A623]"
                       }`}
                     >
                       {Math.round(log.minConfidence * 100)}% min conf
@@ -821,22 +991,22 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
                   </div>
 
                   {/* Telemetry strip: latency, state tokens, input tokens, cost */}
-                  <div className="grid grid-cols-4 gap-1.5 rounded border border-zinc-800/80 bg-zinc-950/70 px-2 py-1.5 font-mono text-[10px] text-zinc-400">
+                  <div className="grid grid-cols-2 gap-1.5 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-default)] px-2.5 py-1.5 font-mono text-[10px] text-[var(--fg-secondary)] sm:grid-cols-4">
                     <div>
-                      <span className="block text-[9px] text-zinc-500">LATENCY</span>
-                      <span className="text-zinc-200">{formatDurationMs(log.latencyMs)}</span>
+                      <span className="block text-[9px] text-[var(--fg-tertiary)]">LATENCY</span>
+                      <span className="text-[var(--fg-primary)]">{formatDurationMs(log.latencyMs)}</span>
                     </div>
                     <div>
-                      <span className="block text-[9px] text-zinc-500">STATE EST</span>
-                      <span className="text-zinc-200">{formatTokens(log.stateTokensEst)}</span>
+                      <span className="block text-[9px] text-[var(--fg-tertiary)]">STATE EST</span>
+                      <span className="text-[var(--fg-primary)]">{formatTokens(log.stateTokensEst)}</span>
                     </div>
                     <div>
-                      <span className="block text-[9px] text-zinc-500">INPUT TOK</span>
-                      <span className="text-zinc-200">{formatTokens(log.inputTokens)}</span>
+                      <span className="block text-[9px] text-[var(--fg-tertiary)]">INPUT TOK</span>
+                      <span className="text-[var(--fg-primary)]">{formatTokens(log.inputTokens)}</span>
                     </div>
                     <div>
-                      <span className="block text-[9px] text-zinc-500">COST</span>
-                      <span className="text-emerald-300">{formatUsd(log.costUsd)}</span>
+                      <span className="block text-[9px] text-[var(--fg-tertiary)]">COST</span>
+                      <span className="text-[#46A758]">{formatUsd(log.costUsd)}</span>
                     </div>
                   </div>
 
@@ -845,22 +1015,22 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
                     {questions.map((q) => (
                       <div
                         key={q.id}
-                        className="rounded border border-zinc-800/80 bg-zinc-950/60 p-2 space-y-1.5"
+                        className="space-y-1.5 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-default)] p-2.5"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <span className="font-mono text-[10px] font-bold text-violet-300">
+                              <span className="font-mono text-[10px] font-bold text-[#3291FF]">
                                 {q.id}
                               </span>
-                              <span className="rounded bg-zinc-800 px-1 py-0.5 font-mono text-[9px] uppercase text-zinc-400">
+                              <span className="rounded-[4px] bg-[var(--bg-inset)] px-1 py-0.5 font-mono text-[9px] uppercase text-[var(--fg-tertiary)]">
                                 {q.kind}
                               </span>
                             </div>
-                            <p className="mt-0.5 text-[11px] text-zinc-300">{q.prompt}</p>
+                            <p className="mt-0.5 text-[11px] text-[var(--fg-primary)]">{q.prompt}</p>
                           </div>
                           {q.summaryValue && (
-                            <span className="shrink-0 rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-zinc-100">
+                            <span className="shrink-0 rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--fg-primary)]">
                               {q.summaryValue}
                             </span>
                           )}
@@ -876,8 +1046,8 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
                                     <span
                                       className={`truncate font-mono ${
                                         b.selected
-                                          ? "font-semibold text-violet-200"
-                                          : "text-zinc-400"
+                                          ? "font-semibold text-[var(--fg-primary)]"
+                                          : "text-[var(--fg-secondary)]"
                                       }`}
                                     >
                                       {b.label}
@@ -886,16 +1056,16 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
                                       {pct}%
                                     </span>
                                   </div>
-                                  <div className="relative h-1.5 w-full overflow-hidden rounded-[2px] bg-[var(--border-subtle)]">
+                                  <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-[var(--border-subtle)]">
                                     <div
                                       aria-hidden="true"
                                       title="0.85 threshold"
-                                      className="absolute bottom-0 top-0 z-10 w-px bg-[#FFB800]/65"
+                                      className="absolute bottom-0 top-0 z-10 w-px bg-[#F5A623]/75"
                                       style={{ left: "85%" }}
                                     />
                                     <div
-                                      className={`h-full rounded-[2px] transition-all ${
-                                        b.selected ? "bg-[#00D4FF]" : "bg-[var(--fg-tertiary)]"
+                                      className={`h-full rounded-full transition-all ${
+                                        b.selected ? "bg-[#3291FF]" : "bg-[var(--fg-tertiary)]"
                                       }`}
                                       style={{ width: `${Math.max(2, pct)}%` }}
                                     />

@@ -59,10 +59,15 @@ export function formatRelativeTime(iso?: string): string {
 export function statusPillClass(status: string): string {
   switch (status.toUpperCase()) {
     case "RUNNING":
-      return "bg-[#00D4FF]/12 text-[#00D4FF] border-[#00D4FF]/35";
+      return "bg-[#3291FF]/12 text-[#3291FF] border-[#3291FF]/28";
     case "WAITING_HITL":
     case "NEEDS_HITL":
-      return "bg-[#FF9F43]/12 text-[#FF9F43] border-[#FF9F43]/38";
+    case "FINISHING_EARLY":
+    case "EARLY_FINISHED":
+    case "INTERRUPTED":
+    case "MUST_FIX":
+    case "RISK":
+      return "bg-[#F5A623]/12 text-[#F5A623] border-[#F5A623]/28";
     case "APPROVED":
     case "MERGED":
     case "SUCCEEDED":
@@ -71,28 +76,22 @@ export function statusPillClass(status: string): string {
     case "ACCEPTED":
     case "RESOLVED_BY_HITL":
     case "ONLINE":
-      return "bg-[#26DE81]/12 text-[#26DE81] border-[#26DE81]/34";
+      return "bg-[#46A758]/12 text-[#46A758] border-[#46A758]/28";
     case "FAILED":
     case "TIMED_OUT":
     case "HALLUCINATION":
-      return "bg-[#FF4757]/13 text-[#FF4757] border-[#FF4757]/42";
-    case "FINISHING_EARLY":
-    case "EARLY_FINISHED":
-    case "INTERRUPTED":
-    case "MUST_FIX":
-      return "bg-[#FF9F43]/12 text-[#FF9F43] border-[#FF9F43]/38";
-    case "RISK":
-      return "bg-[#FFB800]/12 text-[#FFB800] border-[#FFB800]/36";
+      return "bg-[#E5484D]/12 text-[#E5484D] border-[#E5484D]/28";
     case "JUDGMENT_CALL":
-      return "bg-[#00D4FF]/12 text-[#33DFFF] border-[#00D4FF]/35";
+      return "bg-[#3291FF]/12 text-[#6CB0FF] border-[#3291FF]/28";
     case "CANCELLED":
     case "SKIPPED":
     case "DISMISSED":
     case "REJECTED_WITH_REASON":
     case "OFFLINE":
-      return "bg-[#080D18] text-[#8BA3C7] border-[#1E3A5F]";
+    case "INTAKE":
+    case "PENDING":
     default:
-      return "bg-[#080D18] text-[#8BA3C7] border-[#162035]";
+      return "bg-[var(--bg-elevated)] text-[var(--fg-secondary)] border-[var(--border-default)]";
   }
 }
 
