@@ -124,33 +124,33 @@ function actorAvatarStyle(
 } {
   if (effKind === "steer") {
     return {
-      ring: "border-amber-500/50",
-      bg: "bg-amber-500/15",
-      text: "text-amber-300",
+      ring: "border-[#00D4FF]/45",
+      bg: "bg-[#00D4FF]/12",
+      text: "text-[#00D4FF]",
       icon: "human",
     };
   }
   if (kind === "human" || slug === "you" || effKind === "human") {
     return {
-      ring: "border-emerald-500/40",
-      bg: "bg-emerald-500/15",
-      text: "text-emerald-300",
+      ring: "border-[var(--border-strong)]",
+      bg: "bg-[var(--bg-inset)]",
+      text: "text-[#E8F0FE]",
       icon: "human",
     };
   }
   if (effKind === "lead" || slug === "lead") {
     return {
-      ring: "border-indigo-500/50",
-      bg: "bg-indigo-500/15",
-      text: "text-indigo-300",
+      ring: "border-[#00D4FF]/45",
+      bg: "bg-[#00D4FF]/12",
+      text: "text-[#00D4FF]",
       icon: "lead",
     };
   }
   if (effKind === "pm" || slug === "pm") {
     return {
-      ring: "border-teal-500/50",
-      bg: "bg-teal-500/15",
-      text: "text-teal-300",
+      ring: "border-[#FFB800]/45",
+      bg: "bg-[#FFB800]/12",
+      text: "text-[#FFB800]",
       icon: "pm",
     };
   }
@@ -163,16 +163,16 @@ function actorAvatarStyle(
     slug === "cmd"
   ) {
     return {
-      ring: "border-violet-500/40",
-      bg: "bg-violet-500/15",
-      text: "text-violet-300",
+      ring: "border-[#26DE81]/38",
+      bg: "bg-[#26DE81]/12",
+      text: "text-[#26DE81]",
       icon: "system",
     };
   }
   return {
-    ring: "border-sky-500/40",
-    bg: "bg-sky-500/15",
-    text: "text-sky-300",
+    ring: "border-[var(--border-default)]",
+    bg: "bg-[var(--bg-inset)]",
+    text: "text-[#00D4FF]",
     icon: "agent",
   };
 }
@@ -560,127 +560,129 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
       runningRun.status === "WAITING_HITL");
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-zinc-950/60">
-      {/* Run Control Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-zinc-900/40 px-3 py-1.5">
-        <div className="flex items-center gap-2 text-xs">
-          <span className="font-semibold text-zinc-300">Room Stream</span>
-          <div
-            className="inline-flex rounded border border-zinc-800 bg-zinc-950 p-0.5 text-[10px]"
-            role="group"
-            aria-label="Room stream view mode"
-          >
-            <button
-              type="button"
-              onClick={() => setViewMode("thread")}
-              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors ${
-                viewMode === "thread"
-                  ? "bg-indigo-500/20 text-indigo-200"
-                  : "text-zinc-400 hover:text-zinc-200"
-              }`}
+    <div className="flex min-h-0 flex-1 flex-col bg-[var(--bg-default)]">
+      {/* Run Control & Stream Mode Toolbar */}
+      <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-inset)] px-5 py-2">
+        <div className="mx-auto flex w-full max-w-[768px] flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs">
+            <div
+              className="inline-flex rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-0.5 text-[11px]"
+              role="group"
+              aria-label="Room stream view mode"
             >
-              <MessageSquareText className="h-3 w-3" />
-              <span>Thread</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("all")}
-              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors ${
-                viewMode === "all"
-                  ? "bg-sky-500/20 text-sky-200"
-                  : "text-zinc-400 hover:text-zinc-200"
-              }`}
-            >
-              <Layers className="h-3 w-3" />
-              <span>All Logs</span>
-            </button>
-          </div>
-          <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-            {messages.length} msgs
-          </span>
-          {runningRun && (
-            <span
-              className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${statusPillClass(
-                runningRun.status
-              )}`}
-            >
-              {runningRun.status}
-              {runningRun.currentStageId ? ` @ ${runningRun.currentStageId}` : ""}
+              <button
+                type="button"
+                onClick={() => setViewMode("thread")}
+                className={`inline-flex h-6 items-center gap-1.5 rounded-[2px] border px-2.5 font-semibold transition-colors ${
+                  viewMode === "thread"
+                    ? "border-[var(--border-strong)] bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
+                    : "border-transparent text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                }`}
+              >
+                <MessageSquareText className="h-3 w-3" />
+                <span>Thread</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("all")}
+                className={`inline-flex h-6 items-center gap-1.5 rounded-[2px] border px-2.5 font-semibold transition-colors ${
+                  viewMode === "all"
+                    ? "border-[var(--border-strong)] bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
+                    : "border-transparent text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                }`}
+              >
+                <Layers className="h-3 w-3" />
+                <span>All Logs</span>
+              </button>
+            </div>
+            <span className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 wm-tabular text-[10px] text-[var(--fg-secondary)]">
+              {messages.length} msgs
             </span>
-          )}
-        </div>
+            {runningRun && (
+              <span
+                className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${statusPillClass(
+                  runningRun.status
+                )}`}
+              >
+                {runningRun.status}
+                {runningRun.currentStageId ? ` @ ${runningRun.currentStageId}` : ""}
+              </span>
+            )}
+          </div>
 
-        <div className="flex items-center gap-1.5">
-          {isRunning && (
-            <button
-              type="button"
-              disabled={actionBusy !== null}
-              onClick={() => void handleRunBtn("finish-early")}
-              className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25 disabled:opacity-50"
-              title="Signal agents to flush current output via workmesh step and finish gracefully"
-            >
-              {actionBusy === "finish-early" ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <FastForward className="h-3 w-3" />
-              )}
-              <span>Finish Early</span>
-            </button>
-          )}
+          <div className="flex items-center gap-1.5">
+            {isRunning && (
+              <button
+                type="button"
+                disabled={actionBusy !== null}
+                onClick={() => void handleRunBtn("finish-early")}
+                className="inline-flex h-6 items-center gap-1 rounded-[2px] border border-[#FF9F43]/40 bg-[#FF9F43]/12 px-2 font-mono text-[10.5px] font-semibold text-[#FF9F43] hover:bg-[#FF9F43]/22 disabled:opacity-50"
+                title="Signal agents to flush current output via workmesh step and finish gracefully"
+              >
+                {actionBusy === "finish-early" ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <FastForward className="h-3 w-3" />
+                )}
+                <span>Finish Early</span>
+              </button>
+            )}
 
-          {(isRunning || isFinishing) && (
-            <button
-              type="button"
-              disabled={actionBusy !== null}
-              onClick={() => void handleRunBtn("cancel")}
-              className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/15 px-2 py-1 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/25 disabled:opacity-50"
-            >
-              {actionBusy === "cancel" ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <Square className="h-3 w-3" />
-              )}
-              <span>Cancel</span>
-            </button>
-          )}
+            {(isRunning || isFinishing) && (
+              <button
+                type="button"
+                disabled={actionBusy !== null}
+                onClick={() => void handleRunBtn("cancel")}
+                className="inline-flex h-6 items-center gap-1 rounded-[2px] border border-[#FF4757]/42 bg-[#FF4757]/12 px-2 font-mono text-[10.5px] font-semibold text-[#FF4757] hover:bg-[#FF4757]/22 disabled:opacity-50"
+              >
+                {actionBusy === "cancel" ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Square className="h-3 w-3" />
+                )}
+                <span>Cancel</span>
+              </button>
+            )}
 
-          {canResume && (
-            <button
-              type="button"
-              disabled={actionBusy !== null}
-              onClick={() => void handleRunBtn("resume")}
-              className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/15 px-2 py-1 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/25 disabled:opacity-50"
-              title="Resume from durable SQLite resume_cursor_json"
-            >
-              {actionBusy === "resume" ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <RotateCcw className="h-3 w-3" />
-              )}
-              <span>Resume</span>
-            </button>
-          )}
+            {canResume && (
+              <button
+                type="button"
+                disabled={actionBusy !== null}
+                onClick={() => void handleRunBtn("resume")}
+                className="inline-flex h-6 items-center gap-1 rounded-[2px] border border-[#00D4FF]/40 bg-[#00D4FF]/12 px-2 font-mono text-[10.5px] font-semibold text-[#00D4FF] hover:bg-[#00D4FF]/22 disabled:opacity-50"
+                title="Resume from durable SQLite resume_cursor_json"
+              >
+                {actionBusy === "resume" ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <RotateCcw className="h-3 w-3" />
+                )}
+                <span>Resume</span>
+              </button>
+            )}
 
-          {!isRunning && !isFinishing && (
-            <button
-              type="button"
-              disabled={actionBusy !== null}
-              onClick={() => void handleRunBtn("start")}
-              className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
-            >
-              {actionBusy === "start" ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <Play className="h-3 w-3" />
-              )}
-              <span>Start Run</span>
-            </button>
-          )}
+            {!isRunning && !isFinishing && (
+              <button
+                type="button"
+                disabled={actionBusy !== null}
+                onClick={() => void handleRunBtn("start")}
+                className="inline-flex h-6 items-center gap-1 rounded-[2px] border border-[#26DE81]/40 bg-[#26DE81]/12 px-2.5 font-mono text-[10.5px] font-semibold text-[#26DE81] hover:bg-[#26DE81]/22 disabled:opacity-50"
+              >
+                {actionBusy === "start" ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Play className="h-3 w-3" />
+                )}
+                <span>Start Run</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Scrollable Feed */}
-      <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
+      {/* Scrollable Mission Reading Stream */}
+      <div className="flex-1 overflow-y-auto px-5 py-5">
+        <div className="mx-auto w-full max-w-[768px] space-y-4">
         {(() => {
           const renderMessageArticle = (m: RoomMessage, forcedEffKind?: EffectiveMsgKind) => {
             const actor = actorById.get(m.actorId);
@@ -694,24 +696,27 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
             const isPM = effKind === "pm";
             const isLead = effKind === "lead";
             const isSteer = effKind === "steer";
+            const isSystem = effKind === "gate_result" || effKind === "system";
 
             return (
               <article
                 key={m.id}
-                className={`rounded-md border p-3 transition-colors ${
+                className={`rounded-[4px] border border-l-[3px] px-4 py-3 transition-colors ${
                   isSteer
-                    ? "border-amber-500/45 bg-amber-950/20 hover:border-amber-400/60"
+                    ? "border-[#00D4FF]/38 border-l-[#00D4FF] bg-[var(--bg-elevated)]"
                     : isLead
-                    ? "border-indigo-500/45 bg-indigo-950/25 hover:border-indigo-400/60"
+                    ? "border-[var(--border-default)] border-l-[#00D4FF] bg-[var(--bg-surface)]"
                     : isPM
-                    ? "border-teal-500/40 bg-teal-950/20 hover:border-teal-400/60"
-                    : "border-zinc-800/80 bg-zinc-900/50 hover:border-zinc-700/80"
+                    ? "border-[var(--border-default)] border-l-[#FFB800] bg-[var(--bg-surface)]"
+                    : isSystem
+                    ? "border-[var(--border-default)] border-l-[#26DE81] bg-[var(--bg-surface)]"
+                    : "border-[var(--border-default)] border-l-[#8BA3C7] bg-[var(--bg-surface)]"
                 }`}
               >
-                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span
-                      className={`inline-flex h-6 w-6 items-center justify-center rounded border ${style.ring} ${style.bg} ${style.text}`}
+                      className={`inline-flex h-6 w-6 items-center justify-center rounded-[2px] border ${style.ring} ${style.bg} ${style.text}`}
                     >
                       {style.icon === "human" && <User className="h-3.5 w-3.5" />}
                       {style.icon === "lead" && <Sparkles className="h-3.5 w-3.5" />}
@@ -729,30 +734,30 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
                     <span className={`font-mono text-xs font-bold ${style.text}`}>
                       @{slug.replace(/^@/, "")}
                     </span>
-                    <span className="text-xs font-medium text-zinc-300">{name}</span>
+                    <span className="text-xs font-medium text-[var(--fg-secondary)]">{name}</span>
 
                     {isLead && (
-                      <span className="rounded border border-indigo-500/40 bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-indigo-200">
+                      <span className="rounded-[2px] border border-[#00D4FF]/35 bg-[#00D4FF]/12 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-[#00D4FF]">
                         LEAD
                       </span>
                     )}
 
                     {isSteer && (
-                      <span className="rounded border border-amber-500/45 bg-amber-500/20 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-amber-200">
+                      <span className="rounded-[2px] border border-[#00D4FF]/45 bg-[#00D4FF]/15 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-[#00D4FF]">
                         STEER
                       </span>
                     )}
 
                     {m.authorBadge && !isSteer && (
                       <span
-                        className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+                        className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[10px] ${
                           m.authorBadge.toLowerCase().includes("fallback")
-                            ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                            ? "border-[#FF9F43]/40 bg-[#FF9F43]/12 text-[#FF9F43]"
                             : isPM
-                              ? "border-teal-500/40 bg-teal-500/15 text-teal-200"
-                              : isLead
-                                ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-200"
-                                : "border-zinc-700 bg-zinc-950 text-zinc-300"
+                            ? "border-[#FFB800]/36 bg-[#FFB800]/12 text-[#FFB800]"
+                            : isLead
+                            ? "border-[#00D4FF]/35 bg-[#00D4FF]/10 text-[#00D4FF]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--fg-secondary)]"
                         }`}
                       >
                         {m.authorBadge}
@@ -760,7 +765,7 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
                     )}
 
                     {stageExec && (
-                      <span className="rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                      <span className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 wm-tabular text-[10px] text-[var(--fg-tertiary)]">
                         {stageExec.stageId}
                         {(stageExec.outerLoopIndex > 0 || stageExec.innerLoopIndex > 0) &&
                           ` (L${stageExec.outerLoopIndex}.${stageExec.innerLoopIndex})`}
@@ -768,11 +773,11 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1.5 text-[10px] text-zinc-500">
-                    <span className="rounded bg-zinc-950 px-1.5 py-0.5 font-mono">
+                  <div className="flex items-center gap-1.5 wm-tabular text-[10px] text-[var(--fg-tertiary)]">
+                    <span className="rounded-[2px] bg-[var(--bg-inset)] px-1.5 py-0.5">
                       {m.createdVia}
                     </span>
-                    <span className="font-mono">{formatTimeShort(m.createdAt)}</span>
+                    <span>{formatTimeShort(m.createdAt)}</span>
                   </div>
                 </div>
 
@@ -785,11 +790,11 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
 
                   {m.mentions && m.mentions.length > 0 && (
                     <div className="mt-2 flex flex-wrap items-center gap-1">
-                      <span className="text-[10px] text-zinc-500">Targets:</span>
+                      <span className="font-mono text-[10px] text-[var(--fg-tertiary)]">Targets:</span>
                       {m.mentions.map((tag, i) => (
                         <span
                           key={i}
-                          className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-300"
+                          className="rounded-[2px] border border-[#00D4FF]/30 bg-[#00D4FF]/10 px-1.5 py-0.5 font-mono text-[10px] text-[#00D4FF]"
                         >
                           {tag.startsWith("@") ? tag : `@${tag}`}
                         </span>
@@ -798,13 +803,13 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
                   )}
 
                   {missingCites.length > 0 && (
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-300">
-                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 rounded-[2px] border border-[#FF4757]/42 bg-[#FF4757]/12 px-2.5 py-1.5 text-[11px] text-[#FF9CA5]">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#FF4757]" />
                       <span className="font-semibold">Missing-cite warning:</span>
                       {missingCites.map((mc, i) => (
                         <code
                           key={i}
-                          className="rounded bg-rose-950/80 px-1.5 py-0.5 font-mono text-[10px] text-rose-200"
+                          className="rounded-[2px] bg-[#080D18] px-1.5 py-0.5 font-mono text-[10px] text-[#FF9CA5]"
                         >
                           [{mc}]
                         </code>
@@ -822,53 +827,33 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
             return (
               <div
                 key={d.key}
-                className={`rounded-md border p-3 ${
-                  isLeadStream
-                    ? "border-indigo-500/45 bg-indigo-950/20 shadow-[0_0_15px_rgba(99,102,241,0.1)]"
-                    : "border-sky-500/40 bg-sky-950/20 shadow-[0_0_15px_rgba(14,165,233,0.08)]"
-                }`}
+                className="rounded-[4px] border border-[#00D4FF]/45 border-l-[3px] border-l-[#00D4FF] bg-[var(--bg-elevated)] p-3.5"
               >
                 <div className="mb-1.5 flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <span className="relative flex h-2 w-2">
-                      <span
-                        className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${
-                          isLeadStream ? "bg-indigo-400" : "bg-sky-400"
-                        }`}
-                      />
-                      <span
-                        className={`relative inline-flex h-2 w-2 rounded-full ${
-                          isLeadStream ? "bg-indigo-500" : "bg-sky-500"
-                        }`}
-                      />
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#00D4FF] opacity-75" />
+                      <span className="relative inline-flex h-2 w-2 rounded-full bg-[#00D4FF]" />
                     </span>
-                    <span
-                      className={`font-mono text-xs font-bold ${
-                        isLeadStream ? "text-indigo-300" : "text-sky-300"
-                      }`}
-                    >
+                    <span className="font-mono text-xs font-bold text-[#00D4FF]">
                       @{d.actorSlug.replace(/^@/, "")}
                     </span>
                     {isLeadStream && (
-                      <span className="rounded border border-indigo-500/40 bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-indigo-200">
+                      <span className="rounded-[2px] border border-[#00D4FF]/40 bg-[#00D4FF]/15 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-[#00D4FF]">
                         LEAD
                       </span>
                     )}
                     {(d.modelName || d.profileId) && (
-                      <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[10px] text-sky-200">
+                      <span className="rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
                         {d.modelName || d.profileId}
                       </span>
                     )}
-                    <span
-                      className={`font-mono text-[10px] uppercase tracking-wider ${
-                        isLeadStream ? "text-indigo-300" : "text-sky-400"
-                      }`}
-                    >
+                    <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#00D4FF]">
                       streaming
                     </span>
                   </div>
                 </div>
-                <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words pl-4 font-mono text-[11.5px] leading-relaxed text-zinc-200">
+                <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words pl-4 font-mono text-[11.5px] leading-relaxed text-[var(--fg-primary)]">
                   {d.text}
                 </pre>
               </div>
@@ -879,13 +864,13 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
             return (
               <>
                 {messages.length === 0 && deltaList.length === 0 ? (
-                  <div className="flex h-full flex-col items-center justify-center py-12 text-center">
-                    <Bot className="mb-2 h-8 w-8 text-zinc-700" />
-                    <p className="text-xs font-medium text-zinc-400">
-                      No room messages yet for <span className="font-mono text-zinc-200">{room.title}</span>
+                  <div className="flex flex-col items-center justify-center rounded-[4px] border border-dashed border-[var(--border-default)] py-12 text-center">
+                    <Bot className="mb-2 h-8 w-8 text-[var(--fg-tertiary)]" />
+                    <p className="text-xs font-medium text-[var(--fg-secondary)]">
+                      No room messages yet for <span className="font-mono text-[var(--fg-primary)]">{room.title}</span>
                     </p>
-                    <p className="mt-1 max-w-sm text-[11px] text-zinc-500">
-                      Start a DAG run or tag an agent role with <span className="font-mono text-sky-400">@mention</span> below.
+                    <p className="mt-1 max-w-sm text-[11px] text-[var(--fg-tertiary)]">
+                      Start a DAG run or tag an agent role with <span className="font-mono text-[#00D4FF]">@mention</span> below.
                     </p>
                   </div>
                 ) : (
@@ -898,13 +883,13 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
 
           if (threadBlocks.length === 0 && unconsumedDeltas.length === 0) {
             return (
-              <div className="flex h-full flex-col items-center justify-center py-12 text-center">
-                <Bot className="mb-2 h-8 w-8 text-zinc-700" />
-                <p className="text-xs font-medium text-zinc-400">
-                  No thread activity yet for <span className="font-mono text-zinc-200">{room.title}</span>
+              <div className="flex flex-col items-center justify-center rounded-[4px] border border-dashed border-[var(--border-default)] py-12 text-center">
+                <Bot className="mb-2 h-8 w-8 text-[var(--fg-tertiary)]" />
+                <p className="text-xs font-medium text-[var(--fg-secondary)]">
+                  No thread activity yet for <span className="font-mono text-[var(--fg-primary)]">{room.title}</span>
                 </p>
-                <p className="mt-1 max-w-sm text-[11px] text-zinc-500">
-                  Start a DAG run to follow Lead & Main Thread updates with collapsible Worker Cards.
+                <p className="mt-1 max-w-sm text-[11px] text-[var(--fg-tertiary)]">
+                  Start a DAG run to follow Lead &amp; Main Thread updates with collapsible Worker Cards.
                 </p>
               </div>
             );
@@ -918,20 +903,20 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
                 }
                 const gridCls =
                   block.items.length > 1
-                    ? "grid grid-cols-1 gap-2 md:grid-cols-2"
+                    ? "grid grid-cols-1 gap-2.5 lg:grid-cols-2"
                     : "space-y-2";
                 return (
                   <div
                     key={block.key}
-                    className={`ml-3 space-y-1.5 border-l-2 pl-3 ${
+                    className={`ml-3 space-y-2 border-l-2 pl-3.5 ${
                       block.parentStageExecId
-                        ? "border-indigo-500/45"
-                        : "border-zinc-700/70"
+                        ? "border-[#00D4FF]/45"
+                        : "border-[var(--border-default)]"
                     }`}
                   >
-                    <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                    <div className="flex items-center gap-2 font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-[var(--fg-secondary)]">
                       <span>{block.groupTitle}</span>
-                      <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-300">
+                      <span className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 wm-tabular text-[9.5px] text-[var(--fg-secondary)]">
                         {block.items.length}
                       </span>
                     </div>
@@ -967,29 +952,31 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
         })()}
 
         <div ref={feedEndRef} />
+        </div>
       </div>
 
       {/* @mention / Live Steer Composer */}
       <form
         onSubmit={handleSubmitMessage}
-        className="relative border-t border-zinc-800 bg-zinc-900/60 p-2.5"
+        className="shrink-0 border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-5 py-3"
       >
+        <div className="relative mx-auto w-full max-w-[768px]">
         {feedError && (
-          <div className="mb-2 rounded border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-300">
+          <div className="mb-2 rounded-[2px] border border-[#FF4757]/42 bg-[#FF4757]/12 px-2.5 py-1.5 text-xs text-[#FF9CA5]">
             {feedError}
           </div>
         )}
 
         {activeSupervisorExec && (
-          <div className="mb-1.5 flex items-center gap-2 rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-200">
-            <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+          <div className="mb-2 flex items-center gap-2 rounded-[2px] border border-[#00D4FF]/35 bg-[#00D4FF]/10 px-2.5 py-1.5 text-[11px] text-[#00D4FF]">
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
             <span>
-              <strong>Live Steer active:</strong> sending a plain message (without{" "}
-              <code className="font-mono text-amber-100">@mention</code>) steers{" "}
-              <code className="font-mono text-indigo-200">
+              <strong className="font-mono uppercase tracking-[0.04em]">Live Steer active:</strong>{" "}
+              plain messages guide{" "}
+              <code className="font-mono font-bold text-[#E8F0FE]">
                 @{activeSupervisorExec.roleId || "lead"}
               </code>{" "}
-              on its next turn without restarting the DAG.
+              on its next turn without stopping active workers.
             </span>
           </div>
         )}
@@ -997,15 +984,15 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
         {/* Quick Role Mention Chips */}
         {mentionOptions.length > 0 && (
           <div className="mb-1.5 flex flex-wrap items-center gap-1">
-            <span className="inline-flex items-center gap-1 text-[10px] text-zinc-500">
-              <AtSign className="h-3 w-3" /> Tag role:
+            <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[var(--fg-tertiary)]">
+              <AtSign className="h-3 w-3" /> Tag:
             </span>
             {mentionOptions.map((opt) => (
               <button
                 key={opt.slug}
                 type="button"
                 onClick={() => insertMention(opt)}
-                className="rounded border border-zinc-700/80 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] text-sky-300 transition-colors hover:border-sky-500/50 hover:bg-sky-950/40"
+                className="rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[10px] text-[#00D4FF] transition-colors hover:border-[#00D4FF]/55 hover:bg-[var(--bg-surface-active)]"
                 title={`${opt.label}${opt.profile ? ` (${opt.profile})` : ""}`}
               >
                 {opt.mention}
@@ -1016,8 +1003,8 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
 
         {/* Autocomplete Dropdown */}
         {mentionQuery !== null && filteredMentions.length > 0 && (
-          <div className="absolute bottom-full left-2.5 right-2.5 z-30 mb-1 max-h-48 overflow-y-auto rounded-md border border-zinc-700 bg-zinc-900 shadow-xl">
-            <div className="border-b border-zinc-800 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+          <div className="absolute bottom-full left-0 right-0 z-30 mb-1 max-h-48 overflow-y-auto rounded-[4px] border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-[var(--shadow-popover)]">
+            <div className="border-b border-[var(--border-subtle)] px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-[var(--fg-secondary)]">
               Mention Role (`Tab` / `Enter` to select)
             </div>
             {filteredMentions.map((opt, idx) => (
@@ -1030,16 +1017,16 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
                 }}
                 className={`flex w-full items-center justify-between px-3 py-1.5 text-left text-xs ${
                   idx === activeSuggestionIdx
-                    ? "bg-sky-500/20 text-sky-200"
-                    : "text-zinc-200 hover:bg-zinc-800"
+                    ? "bg-[var(--bg-surface-active)] text-[#00D4FF]"
+                    : "text-[var(--fg-primary)] hover:bg-[var(--bg-surface-hover)]"
                 }`}
               >
                 <div className="flex items-center gap-2">
-                  <span className="font-mono font-bold text-sky-300">{opt.mention}</span>
-                  <span className="text-zinc-300">{opt.label}</span>
+                  <span className="font-mono font-bold text-[#00D4FF]">{opt.mention}</span>
+                  <span className="text-[var(--fg-secondary)]">{opt.label}</span>
                 </div>
                 {opt.profile && (
-                  <span className="font-mono text-[10px] text-zinc-400">{opt.profile}</span>
+                  <span className="font-mono text-[10px] text-[var(--fg-tertiary)]">{opt.profile}</span>
                 )}
               </button>
             ))}
@@ -1095,16 +1082,17 @@ export const RoomFeed: React.FC<RoomFeedProps> = ({
                 ? "Live Steer: guide @lead directly (no @mention needed), or tag @pm / @role (Ctrl/Cmd+Enter)..."
                 : "Type @pm (status/constraints, no restart) or @role (revision) (Ctrl/Cmd+Enter to send)..."
             }
-            className="min-h-[54px] flex-1 resize-none rounded border border-zinc-700 bg-zinc-950 px-2.5 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-sky-500 focus:outline-none"
+            className="min-h-[48px] flex-1 resize-none rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-3 py-2 text-xs text-[var(--fg-primary)] placeholder:text-[var(--fg-tertiary)] focus:border-[#00D4FF] focus:outline-none"
           />
           <button
             type="submit"
             disabled={sending || !draft.trim()}
-            className="inline-flex h-[54px] items-center gap-1.5 rounded border border-sky-500/50 bg-sky-500/20 px-3.5 text-xs font-semibold text-sky-200 transition-colors hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex h-[48px] items-center gap-1.5 rounded-[2px] border border-[#00D4FF]/50 bg-[#00D4FF]/15 px-3.5 text-xs font-semibold text-[#00D4FF] transition-colors hover:bg-[#00D4FF]/25 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-            <span>Send</span>
+            <span>{activeSupervisorExec ? "Steer" : "Send"}</span>
           </button>
+        </div>
         </div>
       </form>
     </div>

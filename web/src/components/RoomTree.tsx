@@ -9,6 +9,8 @@ import {
   GitPullRequest,
   Layers,
   Loader2,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   RefreshCw,
   Search,
@@ -38,12 +40,12 @@ export interface IntakeLaunchRequest {
 
 interface RoomTreeProps {
   rooms: Room[];
-  playbooks: Playbook[];
   selectedRoomId: string | null;
   loading?: boolean;
-  launchIntake?: IntakeLaunchRequest | null;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
+  onOpenNewRoom: () => void;
   onSelectRoom: (roomId: string) => void;
-  onCreated: (res: CreateRoomResponse) => void;
   onRefresh: () => void;
 }
 
@@ -117,24 +119,17 @@ function sanitizeEvKey(filename: string): string {
 
 export const RoomTree: React.FC<RoomTreeProps> = ({
   rooms,
-  playbooks,
   selectedRoomId,
   loading = false,
-  launchIntake = null,
+  collapsed = false,
+  onToggleCollapse,
+  onOpenNewRoom,
   onSelectRoom,
-  onCreated,
   onRefresh,
 }) => {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [collapsedParents, setCollapsedParents] = useState<Record<string, boolean>>({});
-  const [modalOpen, setModalOpen] = useState(false);
-
-  useEffect(() => {
-    if (launchIntake && launchIntake.nonce > 0) {
-      setModalOpen(true);
-    }
-  }, [launchIntake?.nonce]);
 
   const { topRooms, childrenByParent } = useMemo(() => {
     const byId = new Map<string, Room>();
@@ -144,7 +139,13 @@ export const RoomTree: React.FC<RoomTreeProps> = ({
     const tops: Room[] = [];
 
     const matchesFilter = (r: Room) => {
-      if (statusFilter !== "ALL" && r.status !== statusFilter) return false;
+      if (statusFilter === "HITL") {
+        if (r.status !== "WAITING_HITL") return false;
+      } else if (statusFilter === "DONE") {
+        if (r.status !== "APPROVED" && r.status !== "MERGED") return false;
+      } else if (statusFilter !== "ALL" && r.status !== statusFilter) {
+        return false;
+      }
       if (!search.trim()) return true;
       const q = search.trim().toLowerCase();
       return (
@@ -195,6 +196,22 @@ export const RoomTree: React.FC<RoomTreeProps> = ({
     setCollapsedParents((prev) => ({ ...prev, [parentId]: !prev[parentId] }));
   };
 
+  const statusLedClass = (status: string) => {
+    if (status === "RUNNING" || status === "FINISHING_EARLY") {
+      return "bg-[#00D4FF] shadow-[0_0_6px_#00D4FF]";
+    }
+    if (status === "WAITING_HITL" || status === "NEEDS_HITL") {
+      return "bg-[#FF9F43]";
+    }
+    if (status === "APPROVED" || status === "MERGED") {
+      return "bg-[#26DE81]";
+    }
+    if (status === "FAILED") {
+      return "bg-[#FF4757]";
+    }
+    return "bg-[#4A6080]";
+  };
+
   const renderRoomItem = (r: Room, isChild = false) => {
     const kids = childrenByParent.get(r.id) ?? [];
     const hasKids = kids.length > 0;
@@ -203,7 +220,7 @@ export const RoomTree: React.FC<RoomTreeProps> = ({
     const doneKids = kids.filter((k) => k.status === "APPROVED" || k.status === "MERGED").length;
 
     return (
-      <div key={r.id} className={isChild ? "pl-3 border-l border-zinc-800/90 ml-2.5" : ""}>
+      <div key={r.id} className={isChild ? "ml-2.5 border-l border-[#2B4C7E] pl-3" : ""}>
         <div
           role="button"
           tabIndex={0}
@@ -214,10 +231,10 @@ export const RoomTree: React.FC<RoomTreeProps> = ({
               onSelectRoom(r.id);
             }
           }}
-          className={`group relative mb-1 cursor-pointer rounded-md border px-2.5 py-2 transition-all ${
+          className={`group relative mb-1 cursor-pointer rounded-[2px] border border-l-2 px-2.5 py-2 transition-colors ${
             isSelected
-              ? "border-sky-500/60 bg-sky-950/35 shadow-[inset_2px_0_0_0_rgb(56,189,248)]"
-              : "border-zinc-800/80 bg-zinc-900/50 hover:border-zinc-700 hover:bg-zinc-900"
+              ? "border-[#2B4C7E] border-l-[#00D4FF] bg-[var(--bg-surface-active)]"
+              : "border-[var(--border-subtle)] border-l-transparent bg-[var(--bg-inset)] hover:border-[var(--border-default)] hover:bg-[var(--bg-surface-hover)]"
           }`}
         >
           <div className="flex items-start justify-between gap-1.5">
@@ -226,7 +243,7 @@ export const RoomTree: React.FC<RoomTreeProps> = ({
                 <button
                   type="button"
                   onClick={(e) => toggleCollapse(r.id, e)}
-                  className="mt-0.5 rounded p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                  className="mt-0.5 rounded-[2px] p-0.5 text-[var(--fg-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--fg-primary)]"
                   title={isCollapsed ? "Expand child rooms" : "Collapse child rooms"}
                 >
                   {isCollapsed ? (
@@ -238,29 +255,38 @@ export const RoomTree: React.FC<RoomTreeProps> = ({
               )}
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusLedClass(r.status)}`}
+                    aria-hidden="true"
+                  />
                   {isChild && (
-                    <span className="font-mono text-[10px] text-zinc-500">#{r.batchOrder + 1}</span>
+                    <span className="wm-tabular text-[10px] text-[var(--fg-tertiary)]">
+                      #{r.batchOrder + 1}
+                    </span>
                   )}
-                  <span className="truncate text-xs font-semibold text-zinc-100" title={r.title}>
+                  <span
+                    className="truncate text-[12px] font-semibold text-[var(--fg-primary)]"
+                    title={r.title}
+                  >
                     {r.title}
                   </span>
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-1">
-                  <span className="inline-flex items-center rounded border border-zinc-700/80 bg-zinc-950/70 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                  <span className="inline-flex items-center rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
                     {r.playbookId}
                   </span>
                   {hasKids && (
-                    <span className="inline-flex items-center gap-1 rounded border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 font-mono text-[10px] text-violet-300">
+                    <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#00D4FF]/30 bg-[#00D4FF]/10 px-1.5 py-0.5 wm-tabular text-[10px] text-[#00D4FF]">
                       <Layers className="h-2.5 w-2.5" />
                       {doneKids}/{kids.length}
                     </span>
                   )}
                   {r.branchName && (
                     <span
-                      className="inline-flex max-w-[130px] items-center gap-1 truncate rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400"
+                      className="inline-flex max-w-[128px] items-center gap-1 truncate rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]"
                       title={r.branchName}
                     >
-                      <GitBranch className="h-2.5 w-2.5 shrink-0 text-emerald-400" />
+                      <GitBranch className="h-2.5 w-2.5 shrink-0 text-[#26DE81]" />
                       <span className="truncate">{r.branchName}</span>
                     </span>
                   )}
@@ -269,7 +295,7 @@ export const RoomTree: React.FC<RoomTreeProps> = ({
             </div>
 
             <span
-              className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold uppercase tracking-wide ${statusPillClass(
+              className={`shrink-0 rounded-[2px] border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold uppercase tracking-[0.05em] ${statusPillClass(
                 r.status
               )}`}
             >
@@ -277,8 +303,8 @@ export const RoomTree: React.FC<RoomTreeProps> = ({
             </span>
           </div>
 
-          <div className="mt-1.5 flex items-center justify-between text-[10px] text-zinc-500">
-            <span className="truncate font-mono">{r.externalRefId || r.id}</span>
+          <div className="mt-1.5 flex items-center justify-between wm-tabular text-[10px] text-[var(--fg-tertiary)]">
+            <span className="truncate">{r.externalRefId || r.id}</span>
             <span className="shrink-0">{formatRelativeTime(r.updatedAt)}</span>
           </div>
         </div>
@@ -292,62 +318,155 @@ export const RoomTree: React.FC<RoomTreeProps> = ({
     );
   };
 
+  if (collapsed) {
+    return (
+      <aside
+        aria-label="War Rooms navigation (collapsed)"
+        className="flex h-full w-[52px] shrink-0 flex-col items-center border-r border-[var(--border-default)] bg-[var(--bg-surface)] transition-[width] duration-150"
+      >
+        <div className="flex w-full flex-col items-center gap-1 border-b border-[var(--border-subtle)] py-2">
+          {onToggleCollapse && (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              className="inline-flex h-7 w-8 items-center justify-center rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+              title="Expand Room Rail ([)"
+              aria-label="Expand Room Rail"
+              aria-expanded={false}
+            >
+              <PanelLeftOpen className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onOpenNewRoom}
+            className="inline-flex h-7 w-8 items-center justify-center rounded-[2px] border border-[#00D4FF]/35 bg-[#00D4FF]/12 text-[#00D4FF] hover:bg-[#00D4FF]/20"
+            title="New War-Room"
+            aria-label="New War-Room"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="flex flex-1 flex-col items-center gap-1.5 overflow-y-auto py-2">
+          {rooms.map((r, idx) => {
+            const active = selectedRoomId === r.id;
+            return (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => onSelectRoom(r.id)}
+                title={`${r.title} (${r.status})`}
+                className={`flex h-9 w-9 shrink-0 flex-col items-center justify-center gap-0.5 rounded-[2px] border wm-tabular text-[10px] font-bold transition-colors ${
+                  active
+                    ? "border-[#00D4FF] bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
+                    : "border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--fg-secondary)] hover:border-[var(--border-default)] hover:bg-[var(--bg-surface-hover)]"
+                }`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${statusLedClass(r.status)}`} />
+                <span>R{idx + 1}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex w-full justify-center border-t border-[var(--border-subtle)] py-1.5">
+          <kbd
+            className="rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-1 font-mono text-[9.5px] text-[var(--fg-tertiary)]"
+            title="Press [ to expand rail"
+          >
+            [
+          </kbd>
+        </div>
+      </aside>
+    );
+  }
+
   return (
-    <aside className="flex h-full flex-col border-r border-zinc-800 bg-zinc-950/90">
-      <div className="flex items-center justify-between border-b border-zinc-800 px-3 py-2.5">
+    <aside
+      aria-label="War Rooms navigation"
+      className="flex h-full w-[264px] shrink-0 flex-col border-r border-[var(--border-default)] bg-[var(--bg-surface)] transition-[width] duration-150"
+    >
+      <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-3 py-2">
         <div className="flex items-center gap-2">
-          <span className="text-xs font-bold uppercase tracking-wider text-zinc-300">
-            War-Rooms
-          </span>
-          <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
-            {rooms.length}
+          <span className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
+            WAR ROOMS
           </span>
         </div>
         <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={onRefresh}
-            disabled={loading}
-            className="rounded border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-100 disabled:opacity-50"
-            title="Refresh rooms"
+            onClick={onOpenNewRoom}
+            className="inline-flex h-6 items-center gap-1 rounded-[2px] border border-[#00D4FF]/35 bg-[#00D4FF]/12 px-2 font-mono text-[10.5px] font-semibold text-[#00D4FF] transition-colors hover:bg-[#00D4FF]/20"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            <Plus className="h-3 w-3" />
+            <span>New</span>
           </button>
           <button
             type="button"
-            onClick={() => setModalOpen(true)}
-            className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/15 px-2 py-1 text-xs font-semibold text-sky-300 transition-colors hover:bg-sky-500/25"
+            onClick={onRefresh}
+            disabled={loading}
+            className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)] disabled:opacity-50"
+            title="Refresh rooms"
+            aria-label="Refresh rooms"
           >
-            <Plus className="h-3.5 w-3.5" />
-            <span>New</span>
+            <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
           </button>
+          {onToggleCollapse && (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] text-[var(--fg-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+              title="Collapse Room Rail ([)"
+              aria-label="Collapse Room Rail"
+              aria-expanded={true}
+            >
+              <PanelLeftClose className="h-3 w-3" />
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="space-y-2 border-b border-zinc-800/80 p-2.5">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-zinc-500" />
+      <div className="space-y-2 border-b border-[var(--border-subtle)] px-3 py-2">
+        <div className="relative flex items-center">
+          <Search className="pointer-events-none absolute left-2 h-3 w-3 text-[var(--fg-tertiary)]" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter rooms, branches, refs..."
-            className="w-full rounded border border-zinc-800 bg-zinc-900 py-1.5 pl-8 pr-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-sky-500/60 focus:outline-none"
+            placeholder="Filter rooms, branch..."
+            className="h-[30px] w-full rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] pl-7 pr-6 text-[12px] text-[var(--fg-primary)] placeholder:text-[var(--fg-tertiary)] focus:border-[#00D4FF] focus:outline-none"
           />
-        </div>
-        <div className="flex flex-wrap gap-1">
-          {["ALL", "RUNNING", "WAITING_HITL", "APPROVED", "FAILED"].map((st) => (
+          {search && (
             <button
-              key={st}
               type="button"
-              onClick={() => setStatusFilter(st)}
-              className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
-                statusFilter === st
-                  ? "border-sky-500/50 bg-sky-500/15 text-sky-300"
-                  : "border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:text-zinc-200"
+              onClick={() => setSearch("")}
+              className="absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded-[2px] text-[var(--fg-tertiary)] hover:text-[var(--fg-primary)]"
+              aria-label="Clear room search"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-5 gap-1">
+          {[
+            { id: "ALL", label: "ALL" },
+            { id: "RUNNING", label: "RUN" },
+            { id: "HITL", label: "HITL" },
+            { id: "DONE", label: "DONE" },
+            { id: "FAILED", label: "FAIL" },
+          ].map((st) => (
+            <button
+              key={st.id}
+              type="button"
+              onClick={() => setStatusFilter(st.id)}
+              className={`h-6 rounded-[2px] border px-1 font-mono text-[9.5px] font-semibold tracking-[0.03em] transition-colors ${
+                statusFilter === st.id
+                  ? "border-[#00D4FF] bg-[var(--bg-surface-active)] text-[#00D4FF]"
+                  : "border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
               }`}
             >
-              {st}
+              {st.label}
             </button>
           ))}
         </div>
@@ -355,10 +474,10 @@ export const RoomTree: React.FC<RoomTreeProps> = ({
 
       <div className="flex-1 overflow-y-auto p-2">
         {topRooms.length === 0 ? (
-          <div className="mt-8 flex flex-col items-center justify-center px-4 text-center">
-            <Layers className="mb-2 h-7 w-7 text-zinc-700" />
-            <p className="text-xs font-medium text-zinc-400">No rooms match filter</p>
-            <p className="mt-1 text-[11px] text-zinc-500">
+          <div className="mt-6 flex flex-col items-center justify-center rounded-[4px] border border-dashed border-[var(--border-default)] px-4 py-6 text-center">
+            <Layers className="mb-2 h-6 w-6 text-[var(--fg-tertiary)]" />
+            <p className="text-xs font-medium text-[var(--fg-secondary)]">No rooms match filter</p>
+            <p className="mt-1 text-[11px] text-[var(--fg-tertiary)]">
               Create a room from Local Git Repo, GitHub Issue/PR, CRM Deal, or Manual intake.
             </p>
           </div>
@@ -367,18 +486,15 @@ export const RoomTree: React.FC<RoomTreeProps> = ({
         )}
       </div>
 
-      {modalOpen && (
-        <IntakeModal
-          playbooks={playbooks}
-          initialPlaybookId={launchIntake?.playbookId}
-          initialTab={launchIntake?.tab}
-          onClose={() => setModalOpen(false)}
-          onCreated={(res) => {
-            setModalOpen(false);
-            onCreated(res);
-          }}
-        />
-      )}
+      <div className="flex items-center justify-between border-t border-[var(--border-subtle)] px-3 py-1.5 font-mono text-[10px] text-[var(--fg-tertiary)]">
+        <span className="wm-tabular">{rooms.length} ROOMS</span>
+        <kbd
+          className="rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-1 text-[9.5px]"
+          title="Press [ to toggle rail"
+        >
+          [
+        </kbd>
+      </div>
     </aside>
   );
 };
@@ -391,7 +507,7 @@ interface IntakeModalProps {
   onCreated: (res: CreateRoomResponse) => void;
 }
 
-const IntakeModal: React.FC<IntakeModalProps> = ({
+export const IntakeModal: React.FC<IntakeModalProps> = ({
   playbooks,
   initialPlaybookId,
   initialTab,
@@ -615,14 +731,21 @@ const IntakeModal: React.FC<IntakeModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs">
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-zinc-700 bg-zinc-950 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#03060F]/80 p-4 backdrop-blur-xs"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-[4px] border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-[var(--shadow-modal)]">
+        <div className="flex items-center justify-between border-b border-[var(--border-default)] bg-[var(--bg-elevated)] px-4 py-3">
           <div>
-            <h2 className="text-sm font-bold text-zinc-100">New Multi-Source Intake Room</h2>
-            <p className="text-[11px] text-zinc-400">
-              Attach a standalone repository, GitHub Issue/PR, CRM Deal, or manual evidence pack.
-            </p>
+            <div className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
+              SPAWN ISOLATED WAR-ROOM
+            </div>
+            <h2 className="mt-0.5 text-sm font-bold text-[var(--fg-primary)]">
+              New Multi-Source Intake Room
+            </h2>
           </div>
           <button
             type="button"

@@ -9,13 +9,17 @@ import {
   GitBranch,
   KeyRound,
   Layers,
+  LayoutGrid,
   Loader2,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
-  Radio,
   ShieldCheck,
   Sliders,
   Sparkles,
+  Terminal,
   Wrench,
+  X,
   XCircle,
 } from "lucide-react";
 import { ArtifactDiff } from "./components/ArtifactDiff";
@@ -24,7 +28,7 @@ import { DagStrip } from "./components/DagStrip";
 import { DebateMatrix } from "./components/DebateMatrix";
 import { EvidenceContext } from "./components/EvidenceContext";
 import { RoomFeed } from "./components/RoomFeed";
-import { RoomTree, type IntakeLaunchRequest, type IntakeTab } from "./components/RoomTree";
+import { IntakeModal, RoomTree, type IntakeLaunchRequest, type IntakeTab } from "./components/RoomTree";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import { api, openRoomStream } from "./lib/api";
 import { copyToClipboard } from "./lib/clipboard";
@@ -44,7 +48,7 @@ import type {
   Worker,
 } from "./types";
 
-type DrawerTab = "debate" | "artifact" | "evidence" | "attempts";
+type DrawerTab = "debate" | "diff" | "evidence" | "attempts";
 
 export function App() {
   const [health, setHealth] = useState<HealthReport | null>(null);
@@ -70,10 +74,17 @@ export function App() {
   const [sseStatus, setSseStatus] = useState<"idle" | "connecting" | "open" | "error">("idle");
   const [streamingDeltas, setStreamingDeltas] = useState<Record<string, StreamingDeltaEntry>>({});
 
+  const [activeView, setActiveView] = useState<"war-room" | "launchpad">("war-room");
+  const [railCollapsed, setRailCollapsed] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1360 : true
+  );
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("playbooks");
+  const [intakeOpen, setIntakeOpen] = useState(false);
   const [launchIntake, setLaunchIntake] = useState<IntakeLaunchRequest | null>(null);
+  const [hitlExpanded, setHitlExpanded] = useState(false);
   const [copiedPath, setCopiedPath] = useState(false);
   const [copiedHomeCmd, setCopiedHomeCmd] = useState<string | null>(null);
 
@@ -160,8 +171,34 @@ export function App() {
     setHighlightedEvKey(null);
     setStreamingDeltas({});
     setHitlBanner(null);
+    setHitlExpanded(false);
     void loadRoomDetail(selectedRoomId);
   }, [selectedRoomId, loadRoomDetail]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) {
+        return;
+      }
+      if (e.key === "Escape") {
+        setToolsMenuOpen(false);
+        setIntakeOpen(false);
+        return;
+      }
+      if (settingsOpen || intakeOpen) return;
+      if (e.key === "[" && activeView === "war-room") {
+        e.preventDefault();
+        setRailCollapsed((c) => !c);
+      } else if (e.key === "]" && activeView === "war-room" && selectedRoomId) {
+        e.preventDefault();
+        setInspectorOpen((o) => !o);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeView, selectedRoomId, settingsOpen, intakeOpen]);
 
   const scheduleDetailRefresh = useCallback(
     (roomId: string, alsoRefreshRooms = false) => {
@@ -325,6 +362,7 @@ export function App() {
   const handleCitationClick = (evKey: string) => {
     setHighlightedEvKey(evKey);
     setDrawerTab("evidence");
+    setInspectorOpen(true);
   };
 
   const handleDagNodeClick = (exec: StageExecution | null, stage: PlaybookStage | null) => {
@@ -338,12 +376,14 @@ export function App() {
     } else if (exec) {
       setDrawerTab("attempts");
     }
+    setInspectorOpen(true);
   };
 
   const handleRoomCreated = (res: CreateRoomResponse) => {
     void loadRooms(false);
     const targetId = res.childRooms?.[0]?.id ?? res.room.id;
     setSelectedRoomId(targetId);
+    setActiveView("war-room");
   };
 
   const handleSendMessage = async (text: string) => {
@@ -524,87 +564,174 @@ export function App() {
     if (pb.workspaceMode === "git_worktree") tab = "local_repo";
     else if (pb.evidenceProfile?.includes("crm")) tab = "crm_deal";
     setLaunchIntake({ nonce: Date.now(), playbookId: pb.id, tab });
+    setIntakeOpen(true);
   };
 
+  const openNewRoomModal = () => {
+    setLaunchIntake(null);
+    setIntakeOpen(true);
+  };
+
+  const isHitlAttention =
+    !!roomDetail &&
+    (roomDetail.room.status === "WAITING_HITL" ||
+      openCriticalCount > 0 ||
+      hitlBanner !== null ||
+      hitlExpanded);
+
+  const isRoomApproved =
+    !!roomDetail &&
+    (roomDetail.room.status === "APPROVED" || roomDetail.room.status === "MERGED");
+
+  const showLaunchpad = activeView === "launchpad" || !selectedRoomId;
+
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-zinc-950 text-zinc-100">
-      {/* Top Health / Tools Status Bar */}
-      <header className="relative z-30 flex h-11 shrink-0 items-center justify-between border-b border-zinc-800 bg-zinc-950 px-3">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2">
-            <div className="flex h-6 w-6 items-center justify-center rounded border border-sky-500/50 bg-sky-500/15 font-mono text-xs font-black text-sky-300">
-              W
-            </div>
-            <span className="font-mono text-xs font-bold tracking-wider text-zinc-100">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-default)] text-[var(--fg-primary)]">
+      {/* Compact Mission Top Bar (46px) */}
+      <header className="relative z-40 flex h-[46px] shrink-0 items-center justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--bg-inset)] px-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-2 border-r border-[var(--border-subtle)] pr-2.5">
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] border border-[#00D4FF]/35 bg-[#00D4FF]/12 text-[#00D4FF]">
+              <Layers className="h-3.5 w-3.5" />
+            </span>
+            <span className="font-mono text-[13px] font-bold tracking-[0.08em] text-[var(--fg-primary)]">
               WORKMESH
             </span>
-            <span className="hidden rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 sm:inline">
-              3-Tier DAG Workbench
+            <span className="hidden font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--fg-tertiary)] md:inline">
+              MISSION CONTROL
             </span>
           </div>
 
-          <div className="hidden h-4 w-px bg-zinc-800 md:block" />
-
           {/* SSE Status Pill */}
-          <div className="flex items-center gap-1.5 font-mono text-[10.5px]">
-            <Radio
-              className={`h-3 w-3 ${
+          <span
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-[2px] border px-2 py-0.5 font-mono text-[10px] font-semibold tracking-[0.05em] ${
+              sseStatus === "open"
+                ? "border-[#26DE81]/34 bg-[#26DE81]/12 text-[#26DE81]"
+                : sseStatus === "connecting"
+                ? "border-[#00D4FF]/35 bg-[#00D4FF]/12 text-[#00D4FF]"
+                : sseStatus === "error"
+                ? "border-[#FF9F43]/38 bg-[#FF9F43]/12 text-[#FF9F43]"
+                : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-tertiary)]"
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
                 sseStatus === "open"
-                  ? "text-emerald-400"
+                  ? "wm-sse-pulse bg-[#26DE81] shadow-[0_0_8px_#26DE81]"
                   : sseStatus === "connecting"
-                  ? "animate-pulse text-sky-400"
+                  ? "animate-pulse bg-[#00D4FF]"
                   : sseStatus === "error"
-                  ? "text-amber-400"
-                  : "text-zinc-600"
+                  ? "bg-[#FF9F43]"
+                  : "bg-[#4A6080]"
               }`}
             />
-            <span className="text-zinc-400">
+            <span>
               {sseStatus === "open"
                 ? "SSE LIVE"
                 : sseStatus === "connecting"
-                ? "SSE CONNECTING"
+                ? "SSE SYNC"
                 : sseStatus === "error"
-                ? "SSE RETRYING"
-                : "IDLE"}
+                ? "SSE RETRY"
+                : "STANDBY"}
             </span>
-          </div>
+          </span>
+
+          {/* Workspace View Switcher */}
+          <nav
+            className="inline-flex items-center gap-0.5 rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-0.5"
+            role="tablist"
+            aria-label="Primary workspace view"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!showLaunchpad}
+              onClick={() => setActiveView("war-room")}
+              className={`inline-flex h-[26px] items-center gap-1.5 rounded-[2px] border px-2.5 text-[12px] font-semibold transition-colors ${
+                !showLaunchpad
+                  ? "border-[var(--border-strong)] bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
+                  : "border-transparent text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+              }`}
+            >
+              <Terminal className="h-3 w-3" />
+              <span>War-Room</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={showLaunchpad}
+              onClick={() => setActiveView("launchpad")}
+              className={`inline-flex h-[26px] items-center gap-1.5 rounded-[2px] border px-2.5 text-[12px] font-semibold transition-colors ${
+                showLaunchpad
+                  ? "border-[var(--border-strong)] bg-[var(--bg-surface-active)] text-[var(--fg-primary)]"
+                  : "border-transparent text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+              }`}
+            >
+              <LayoutGrid className="h-3 w-3" />
+              <span>Launchpad</span>
+            </button>
+          </nav>
         </div>
 
-        {/* Right Health & Tools Controls */}
-        <div className="flex items-center gap-2">
+        {/* Right Telemetry Pills & Global Actions */}
+        <div className="flex shrink-0 items-center gap-2">
           {health?.tailscaleIp && (
-            <span className="hidden rounded border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 font-mono text-[10.5px] text-violet-300 lg:inline-flex">
+            <span className="hidden rounded-[2px] border border-[#00D4FF]/30 bg-[#00D4FF]/10 px-2 py-0.5 wm-tabular text-[10px] text-[#00D4FF] xl:inline-flex">
               ts: {health.tailscaleIp}
             </span>
           )}
 
           <span
-            className={`hidden items-center gap-1 rounded border px-2 py-0.5 font-mono text-[10.5px] sm:inline-flex ${
+            className={`hidden items-center gap-1 rounded-[2px] border px-2 py-0.5 font-mono text-[10px] lg:inline-flex ${
               health?.dbWritable
-                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                : "border-zinc-800 bg-zinc-900 text-zinc-400"
+                ? "border-[#26DE81]/30 bg-[#26DE81]/10 text-[#26DE81]"
+                : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--fg-secondary)]"
             }`}
           >
             <Database className="h-3 w-3" />
-            <span>{health?.dbWritable ? "SQLite WAL" : "DB check..."}</span>
+            <span>{health?.dbWritable ? "SQLite WAL" : "DB check"}</span>
           </span>
 
           <button
             type="button"
-            onClick={() => openSettings("playbooks")}
-            className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 font-mono text-[11px] transition-colors ${
-              readyCLICount === 0 && configuredKeysCount === 0
-                ? "border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
-                : "border-sky-500/40 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
+            onClick={() => setToolsMenuOpen((o) => !o)}
+            className="hidden items-center gap-1.5 rounded-[2px] border border-[#26DE81]/34 bg-[#26DE81]/10 px-2 py-0.5 wm-tabular text-[10px] font-semibold text-[#26DE81] hover:bg-[#26DE81]/18 md:inline-flex"
+            title="Inspect CLI harnesses"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-[#26DE81]" />
+            <span>{readyCLICount > 0 ? `${readyCLICount} CLIs READY` : "CLI SETUP"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setToolsMenuOpen((o) => !o)}
+            className={`hidden items-center gap-1.5 rounded-[2px] border px-2 py-0.5 font-mono text-[10px] font-semibold lg:inline-flex ${
+              system1Status.ready
+                ? "border-[#00D4FF]/35 bg-[#00D4FF]/10 text-[#00D4FF] hover:bg-[#00D4FF]/18"
+                : "border-[#FF9F43]/35 bg-[#FF9F43]/10 text-[#FF9F43] hover:bg-[#FF9F43]/18"
             }`}
+            title={system1Status.label}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                system1Status.ready ? "bg-[#00D4FF]" : "bg-[#FF9F43]"
+              }`}
+            />
+            <span>{system1Status.ready ? "SYS-1 READY" : "SYS-1 FALLBACK"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openSettings("playbooks")}
+            className="inline-flex h-7 items-center gap-1.5 rounded-[2px] border border-[#00D4FF]/35 bg-[#00D4FF]/10 px-2.5 font-mono text-[11px] font-semibold text-[#00D4FF] transition-colors hover:bg-[#00D4FF]/20"
           >
             <Sliders className="h-3 w-3" />
             <span>Playbooks &amp; Harness</span>
-            <span className="rounded bg-zinc-950/80 px-1 py-0.2 text-[9.5px]">
+            <span className="rounded-[2px] bg-[var(--bg-inset)] px-1 py-0.2 wm-tabular text-[9.5px] text-[var(--fg-secondary)]">
               {readyCLICount > 0 || configuredKeysCount > 0
                 ? configuredKeysCount > 0
-                  ? `${readyCLICount} runners · ${configuredKeysCount} keys`
-                  : `${readyCLICount} runners`
+                  ? `${readyCLICount}r · ${configuredKeysCount}k`
+                  : `${readyCLICount}r`
                 : "setup"}
             </span>
           </button>
@@ -612,60 +739,69 @@ export function App() {
           <button
             type="button"
             onClick={() => setToolsMenuOpen((o) => !o)}
-            className="inline-flex items-center gap-1.5 rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1 font-mono text-[11px] text-zinc-200 hover:border-zinc-600 hover:bg-zinc-800"
+            className="inline-flex h-7 items-center gap-1.5 rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-2.5 font-mono text-[11px] text-[var(--fg-primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]"
+            aria-expanded={toolsMenuOpen}
           >
-            <Wrench className="h-3 w-3 text-sky-400" />
-            <span>
-              Tools {health ? `${availableToolsCount}/${health.tools.length}` : "..."}
+            <Wrench className="h-3 w-3 text-[#FFB800]" />
+            <span className="wm-tabular">
+              Health {health ? `${availableToolsCount}/${health.tools.length}` : "..."}
             </span>
-            <span className="text-zinc-500">·</span>
-            <span>{health?.profilesLoaded ?? 0} profiles</span>
-            <ChevronDown className="h-3 w-3 text-zinc-400" />
+            <ChevronDown className="h-3 w-3 text-[var(--fg-secondary)]" />
           </button>
         </div>
 
         {/* Tools & Runtime Profiles Popover */}
         {toolsMenuOpen && (
-          <div className="absolute right-3 top-12 z-50 w-[440px] max-w-[95vw] rounded-lg border border-zinc-700 bg-zinc-950 p-3 shadow-2xl">
-            <div className="mb-2 flex items-center justify-between border-b border-zinc-800 pb-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-zinc-200">
-                System Health, Tools &amp; Runtime Profiles
+          <div className="absolute right-3 top-12 z-50 w-[420px] max-w-[95vw] rounded-[4px] border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 shadow-[var(--shadow-popover)]">
+            <div className="mb-2 flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
+              <span className="font-mono text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--fg-primary)]">
+                System Health, Tools &amp; Runners
               </span>
-              <button
-                type="button"
-                onClick={() => void loadBootstrap()}
-                className="font-mono text-[10.5px] text-sky-400 hover:underline"
-              >
-                Refresh
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void loadBootstrap()}
+                  className="font-mono text-[10.5px] text-[#00D4FF] hover:underline"
+                >
+                  Refresh
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setToolsMenuOpen(false)}
+                  className="rounded-[2px] p-0.5 text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                  aria-label="Close System Health"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
 
             {health && (
               <div className="space-y-3">
                 <div>
-                  <div className="mb-1 font-mono text-[10px] uppercase text-zinc-400">
+                  <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--fg-secondary)]">
                     CLI Harnesses &amp; Binaries
                   </div>
                   <div className="grid grid-cols-2 gap-1">
                     {health.tools.map((t) => (
                       <div
                         key={t.name}
-                        className="flex items-center justify-between rounded border border-zinc-800 bg-zinc-900/70 px-2 py-1 font-mono text-[10.5px]"
+                        className="flex items-center justify-between rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-1 font-mono text-[10.5px]"
                         title={t.path || t.note || ""}
                       >
-                        <span className="flex items-center gap-1.5 truncate text-zinc-200">
+                        <span className="flex items-center gap-1.5 truncate text-[var(--fg-primary)]">
                           {t.available ? (
-                            <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
+                            <CheckCircle2 className="h-3 w-3 shrink-0 text-[#26DE81]" />
                           ) : (
                             <XCircle
                               className={`h-3 w-3 shrink-0 ${
-                                t.required ? "text-rose-400" : "text-zinc-500"
+                                t.required ? "text-[#FF4757]" : "text-[var(--fg-tertiary)]"
                               }`}
                             />
                           )}
                           <span className="truncate">{t.name}</span>
                         </span>
-                        <span className="text-[9.5px] text-zinc-500">
+                        <span className="text-[9.5px] text-[var(--fg-tertiary)]">
                           {t.available ? "ready" : t.required ? "missing!" : "opt"}
                         </span>
                       </div>
@@ -675,17 +811,17 @@ export function App() {
 
                 {health.envFlags && Object.keys(health.envFlags).length > 0 && (
                   <div>
-                    <div className="mb-1 font-mono text-[10px] uppercase text-zinc-400">
+                    <div className="mb-1 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--fg-secondary)]">
                       Environment Keys
                     </div>
                     <div className="flex flex-wrap gap-1">
                       {Object.entries(health.envFlags).map(([k, ok]) => (
                         <span
                           key={k}
-                          className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] ${
+                          className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[9.5px] ${
                             ok
-                              ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-                              : "border-zinc-800 bg-zinc-900 text-zinc-500"
+                              ? "border-[#26DE81]/34 bg-[#26DE81]/10 text-[#26DE81]"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--fg-tertiary)]"
                           }`}
                         >
                           {k}: {ok ? "SET" : "UNSET"}
@@ -697,15 +833,14 @@ export function App() {
 
                 {runtimeProfiles && (
                   <div>
-                    <div className="mb-1 flex items-center justify-between font-mono text-[10px] uppercase text-zinc-400">
+                    <div className="mb-1 flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--fg-secondary)]">
                       <span>
-                        Runners &amp; Harnesses (
-                        {Object.keys(runtimeProfiles.profiles).length})
+                        Runners &amp; Harnesses ({Object.keys(runtimeProfiles.profiles).length})
                       </span>
                       <button
                         type="button"
                         onClick={() => openSettings("harness")}
-                        className="text-sky-400 hover:underline"
+                        className="text-[#00D4FF] hover:underline"
                       >
                         Harness Setup &amp; Sync →
                       </button>
@@ -714,17 +849,17 @@ export function App() {
                       {Object.entries(runtimeProfiles.profiles).map(([id, prof]) => (
                         <div
                           key={id}
-                          className="flex items-center justify-between rounded border border-zinc-800 bg-zinc-900/50 px-2 py-1 font-mono text-[10px]"
+                          className="flex items-center justify-between rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-1 font-mono text-[10px]"
                         >
                           <div className="truncate">
-                            <span className="font-bold text-sky-300">{id}</span>
-                            <span className="ml-1.5 text-zinc-400">
+                            <span className="font-bold text-[#00D4FF]">{id}</span>
+                            <span className="ml-1.5 text-[var(--fg-secondary)]">
                               [{prof.executor}
                               {prof.model ? `/${prof.model}` : ""}]
                             </span>
                           </div>
                           {prof.fallback && prof.fallback.length > 0 && (
-                            <span className="shrink-0 text-amber-300">
+                            <span className="shrink-0 text-[#FFB800]">
                               → {prof.fallback.join(" → ")}
                             </span>
                           )}
@@ -739,167 +874,200 @@ export function App() {
         )}
       </header>
 
-      {/* Main 3-Column War-Room */}
-      <main className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Column 1: Room Tree & Intake */}
-        <div className="w-72 shrink-0 xl:w-80">
-          <RoomTree
-            rooms={rooms}
-            playbooks={playbooks}
-            selectedRoomId={selectedRoomId}
-            loading={roomsLoading}
-            launchIntake={launchIntake}
-            onSelectRoom={(id) => setSelectedRoomId(id)}
-            onCreated={handleRoomCreated}
-            onRefresh={() => void loadRooms(false)}
-          />
-        </div>
+      {/* Main Workspace Container */}
+      <main className="relative flex min-h-0 flex-1 overflow-hidden">
+        {/* Column 1: Collapsible Left Room Rail */}
+        <RoomTree
+          rooms={rooms}
+          selectedRoomId={selectedRoomId}
+          loading={roomsLoading}
+          collapsed={railCollapsed}
+          onToggleCollapse={() => setRailCollapsed((c) => !c)}
+          onOpenNewRoom={openNewRoomModal}
+          onSelectRoom={(id) => {
+            setSelectedRoomId(id);
+            setActiveView("war-room");
+          }}
+          onRefresh={() => void loadRooms(false)}
+        />
 
-        {/* Column 2 & 3 */}
-        {!selectedRoomId ? (
-          <div className="flex flex-1 flex-col overflow-y-auto bg-zinc-950 p-6">
-            <div className="mx-auto w-full max-w-3xl space-y-5 pt-4">
-              {/* Welcome & Readiness Card */}
-              <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-5">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <Layers className="h-5 w-5 text-sky-400" />
-                      <h2 className="text-base font-bold text-zinc-100">
-                        Workmesh Multi-Agent War-Room
-                      </h2>
-                    </div>
-                    <p className="mt-1 max-w-xl text-xs text-zinc-400">
-                      Plug skills &amp; <span className="font-mono">workmesh-builder</span> into
-                      your coding harness to create/edit Playbooks via chat, then watch the live
-                      DAG, multi-agent debates, diffs, and HITL approve bar right here.
-                    </p>
-                    <div className="mt-2.5 flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyHomeCmd("setup", "workmesh setup")}
-                        className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-[10.5px] text-zinc-200 hover:border-sky-500/50"
-                      >
-                        {copiedHomeCmd === "setup" ? (
-                          <Check className="h-3 w-3 text-emerald-400" />
-                        ) : (
-                          <Copy className="h-3 w-3 text-zinc-400" />
-                        )}
-                        <span>{copiedHomeCmd === "setup" ? "Copied!" : "workmesh setup"}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleCopyHomeCmd("builder", "agy --agent workmesh-builder")
-                        }
-                        className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-[10.5px] text-zinc-200 hover:border-sky-500/50"
-                      >
-                        {copiedHomeCmd === "builder" ? (
-                          <Check className="h-3 w-3 text-emerald-400" />
-                        ) : (
-                          <Copy className="h-3 w-3 text-zinc-400" />
-                        )}
-                        <span>
-                          {copiedHomeCmd === "builder"
-                            ? "Copied!"
-                            : "agy --agent workmesh-builder"}
-                        </span>
-                      </button>
-                    </div>
+        {/* Mission Launchpad OR Active War-Room Stage */}
+        {showLaunchpad ? (
+          <div className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg-default)] p-6">
+            <div className="mx-auto w-full max-w-[1180px] space-y-6">
+              {/* Launchpad Header */}
+              <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-default)] pb-4">
+                <div>
+                  <div className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[#00D4FF]">
+                    WORKMESH MISSION LAUNCHPAD
                   </div>
+                  <h1 className="mt-1 text-2xl font-semibold tracking-[-0.01em] text-[var(--fg-primary)]">
+                    Multi-Agent DAG Operations Workbench
+                  </h1>
+                  <p className="mt-1 max-w-2xl text-[13px] text-[var(--fg-secondary)]">
+                    Plug skills and <span className="font-mono text-[#FFB800]">workmesh-builder</span>{" "}
+                    into your coding harness to author Playbooks via chat, or launch an isolated
+                    War-Room below.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {selectedRoomId && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveView("war-room")}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 text-xs font-semibold text-[var(--fg-primary)] hover:border-[#00D4FF]/50"
+                    >
+                      <Terminal className="h-3.5 w-3.5 text-[#00D4FF]" />
+                      <span>Return to War-Room</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={openNewRoomModal}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-[2px] border border-[#00D4FF]/50 bg-[#00D4FF]/15 px-3 text-xs font-semibold text-[#00D4FF] hover:bg-[#00D4FF]/25"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>New War-Room</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => openSettings("harness")}
-                    className="inline-flex items-center gap-2 rounded-md border border-sky-500/50 bg-sky-500/15 px-3.5 py-2 text-xs font-bold text-sky-200 hover:bg-sky-500/25"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-[2px] border border-[#FFB800]/45 bg-[#FFB800]/12 px-3 text-xs font-semibold text-[#FFB800] hover:bg-[#FFB800]/20"
                   >
-                    <KeyRound className="h-4 w-4" />
+                    <KeyRound className="h-3.5 w-3.5" />
                     <span>Harness Setup &amp; Sync</span>
                   </button>
                 </div>
+              </div>
 
-                {/* Live Environment Readiness Pills */}
-                <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  <div className="rounded-md border border-zinc-800 bg-zinc-950/80 px-3 py-2">
-                    <div className="font-mono text-[10px] uppercase text-zinc-500">
-                      Local Harnesses &amp; Tools
-                    </div>
-                    <div className="mt-0.5 font-mono text-xs font-bold text-zinc-100">
-                      {health ? `${availableToolsCount}/${health.tools.length} ready` : "..."}
-                    </div>
+              {/* 3 Mission Control KPI Telemetry Tiles */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="rounded-[4px] border border-[var(--border-default)] border-t-2 border-t-[#FFB800] bg-[var(--bg-surface)] p-4">
+                  <div className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
+                    Local Harnesses &amp; Tools
                   </div>
-                  <div className="rounded-md border border-zinc-800 bg-zinc-950/80 px-3 py-2">
-                    <div className="font-mono text-[10px] uppercase text-zinc-500">
-                      System 1 Decision Gate
-                    </div>
-                    <div
-                      className={`mt-0.5 font-mono text-xs font-bold ${
-                        system1Status.ready ? "text-emerald-300" : "text-amber-300"
-                      }`}
-                    >
-                      {system1Status.label}
-                    </div>
+                  <div className="mt-1.5 wm-tabular text-2xl font-bold leading-none text-[#FFB800]">
+                    {health ? `${availableToolsCount}/${health.tools.length}` : "..."}
                   </div>
-                  <div className="rounded-md border border-zinc-800 bg-zinc-950/80 px-3 py-2">
-                    <div className="font-mono text-[10px] uppercase text-zinc-500">
-                      Agent Auth Mode
-                    </div>
-                    <div
-                      className={`mt-0.5 font-mono text-xs font-bold ${
-                        readyCLICount > 0 ? "text-emerald-300" : "text-zinc-100"
-                      }`}
-                    >
-                      {readyCLICount > 0 && configuredKeysCount === 0
-                        ? "CLI Accounts Ready (0 keys needed)"
-                        : readyCLICount > 0
-                        ? `${readyCLICount} CLIs + ${configuredKeysCount} key(s)`
-                        : `${configuredKeysCount} API key(s) configured`}
-                    </div>
+                  <div className="mt-1.5 font-mono text-[11px] text-[var(--fg-tertiary)]">
+                    {readyCLICount} host-authenticated agent CLIs detected
+                  </div>
+                </div>
+
+                <div className="rounded-[4px] border border-[var(--border-default)] border-t-2 border-t-[#00D4FF] bg-[var(--bg-surface)] p-4">
+                  <div className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
+                    System 1 Decision Gate
+                  </div>
+                  <div className="mt-1.5 wm-tabular text-lg font-bold leading-tight text-[#00D4FF]">
+                    {system1Status.label}
+                  </div>
+                  <div className="mt-1.5 font-mono text-[11px] text-[var(--fg-tertiary)]">
+                    Pre-escalation evaluator · threshold &gt;= 0.85
+                  </div>
+                </div>
+
+                <div className="rounded-[4px] border border-[var(--border-default)] border-t-2 border-t-[#26DE81] bg-[var(--bg-surface)] p-4">
+                  <div className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
+                    Agent Auth Mode
+                  </div>
+                  <div className="mt-1.5 wm-tabular text-lg font-bold leading-tight text-[#26DE81]">
+                    {readyCLICount > 0 && configuredKeysCount === 0
+                      ? "CLI Accounts Ready (0 keys)"
+                      : readyCLICount > 0
+                      ? `${readyCLICount} CLIs + ${configuredKeysCount} key(s)`
+                      : `${configuredKeysCount} API key(s)`}
+                  </div>
+                  <div className="mt-1.5 font-mono text-[11px] text-[var(--fg-tertiary)]">
+                    Zero repeated API tokens for local runners
                   </div>
                 </div>
               </div>
 
-              {/* Dynamic Playbook Quick-Launch Cards */}
+              {/* Copyable CLI Setup Strip */}
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                {[
+                  {
+                    key: "setup",
+                    label: "Sync Host Skills & MCP",
+                    cmd: "workmesh setup",
+                  },
+                  {
+                    key: "builder",
+                    label: "Design Playbook via Agent",
+                    cmd: "agy --agent workmesh-builder",
+                  },
+                  {
+                    key: "serve",
+                    label: "Serve War-Room + Tailscale",
+                    cmd: "workmesh serve --tailscale --port 3090",
+                  },
+                ].map((item) => (
+                  <div
+                    key={item.key}
+                    className="flex flex-col justify-between gap-2 rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-3"
+                  >
+                    <span className="font-mono text-[10px] font-bold uppercase tracking-[0.06em] text-[var(--fg-secondary)]">
+                      {item.label}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyHomeCmd(item.key, item.cmd)}
+                      className="flex items-center justify-between gap-2 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-1.5 font-mono text-[11px] text-[#00D4FF] hover:border-[var(--border-strong)]"
+                    >
+                      <span className="truncate">{item.cmd}</span>
+                      {copiedHomeCmd === item.key ? (
+                        <Check className="h-3.5 w-3.5 shrink-0 text-[#26DE81]" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5 shrink-0 text-[var(--fg-tertiary)]" />
+                      )}
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {/* Playbook Quick-Launch Grid */}
               <div>
-                <div className="mb-2.5 flex items-center justify-between">
-                  <h3 className="font-mono text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                <div className="mb-3 flex items-center justify-between">
+                  <h2 className="font-mono text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
                     Quick-Start Playbooks ({playbooks.length})
-                  </h3>
+                  </h2>
                   <button
                     type="button"
                     onClick={() => openSettings("playbooks")}
-                    className="font-mono text-[11px] text-sky-400 hover:underline"
+                    className="font-mono text-[11px] text-[#00D4FF] hover:underline"
                   >
-                    Inspect Team &amp; Skills →
+                    Inspect Team, SOUL &amp; Skills →
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   {playbooks.map((pb) => (
                     <button
                       key={pb.id}
                       type="button"
                       onClick={() => launchQuickPlaybook(pb)}
-                      className="flex flex-col justify-between rounded-lg border border-zinc-800 bg-zinc-900/50 p-3.5 text-left transition-all hover:border-sky-500/50 hover:bg-zinc-900"
+                      className="flex flex-col justify-between gap-3 rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-surface)] p-4 text-left transition-colors hover:border-[#00D4FF]/60 hover:bg-[var(--bg-surface-hover)]"
                     >
                       <div>
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-[10.5px] font-bold text-sky-300">
+                          <span className="font-mono text-[11px] font-bold text-[#00D4FF]">
                             {pb.id}
                           </span>
-                          <span className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-400">
+                          <span className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--fg-secondary)]">
                             {pb.workspaceMode}
                           </span>
                         </div>
-                        <div className="mt-1.5 text-xs font-semibold text-zinc-100">
+                        <div className="mt-1.5 text-sm font-semibold text-[var(--fg-primary)]">
                           {pb.name}
                         </div>
-                        <div className="mt-2 flex flex-wrap gap-1">
+                        <div className="mt-2.5 flex flex-wrap gap-1.5">
                           {Object.entries(pb.roles).map(([rid, r]) => {
                             const effectiveModel = r.model ? `/${r.model}` : "";
                             return (
                               <span
                                 key={rid}
-                                className="rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-400"
+                                className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]"
                                 title={
                                   (r.skills?.length ?? 0) > 0
                                     ? `Runner: ${r.profile}${effectiveModel} | Skills: ${r.skills!.join(", ")}`
@@ -914,9 +1082,14 @@ export function App() {
                           })}
                         </div>
                       </div>
-                      <div className="mt-3 flex items-center gap-1 border-t border-zinc-800/80 pt-2 font-mono text-[10.5px] font-semibold text-emerald-300">
-                        <Plus className="h-3 w-3" />
-                        <span>Launch Room ({pb.stages.length} stages)</span>
+                      <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 font-mono text-[11px] font-semibold text-[#26DE81]">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>Launch Room</span>
+                        </span>
+                        <span className="wm-tabular text-[10px] text-[var(--fg-secondary)]">
+                          {pb.stages.length} stages
+                        </span>
                       </div>
                     </button>
                   ))}
@@ -925,61 +1098,59 @@ export function App() {
             </div>
           </div>
         ) : roomLoading && !roomDetail ? (
-          <div className="flex flex-1 items-center justify-center bg-zinc-950 text-xs text-zinc-400">
-            <Loader2 className="mr-2 h-4 w-4 animate-spin text-sky-400" />
-            Loading war-room state...
+          <div className="flex flex-1 items-center justify-center bg-[var(--bg-default)] text-xs text-[var(--fg-secondary)]">
+            <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#00D4FF]" />
+            Loading war-room telemetry...
           </div>
         ) : roomError && !roomDetail ? (
-          <div className="flex flex-1 flex-col items-center justify-center bg-zinc-950 p-6 text-center">
-            <AlertTriangle className="mb-2 h-7 w-7 text-rose-400" />
-            <p className="text-xs text-rose-300">{roomError}</p>
+          <div className="flex flex-1 flex-col items-center justify-center bg-[var(--bg-default)] p-6 text-center">
+            <AlertTriangle className="mb-2 h-7 w-7 text-[#FF4757]" />
+            <p className="text-xs text-[#FF9CA5]">{roomError}</p>
             <button
               type="button"
               onClick={() => void loadRoomDetail(selectedRoomId)}
-              className="mt-3 rounded border border-zinc-700 bg-zinc-900 px-3 py-1 text-xs text-zinc-200 hover:bg-zinc-800"
+              className="mt-3 rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1 text-xs text-[var(--fg-primary)] hover:bg-[var(--bg-surface-hover)]"
             >
               Retry
             </button>
           </div>
         ) : roomDetail ? (
           <>
-            {/* Column 2: War-Room Header + DAG Strip + Polymorphic Feed */}
-            <div className="flex min-w-0 flex-1 flex-col border-r border-zinc-800">
-              {/* Active Room Header */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900/50 px-3 py-2">
-                <div className="min-w-0">
+            {/* Column 2: Spacious Center Mission Stage */}
+            <div className="flex min-w-0 flex-1 flex-col bg-[var(--bg-default)]">
+              {/* Slim Room Header */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--bg-surface)] px-5 py-3">
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h1 className="truncate text-sm font-bold text-zinc-100">
+                    <h1 className="truncate text-[18px] font-semibold leading-tight tracking-[-0.01em] text-[var(--fg-primary)]">
                       {roomDetail.room.title}
                     </h1>
                     <span
-                      className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${statusPillClass(
+                      className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.05em] ${statusPillClass(
                         roomDetail.room.status
                       )}`}
                     >
                       {roomDetail.room.status}
                     </span>
-                    <span className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
+                    <span className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[10px] text-[#00D4FF]">
                       {roomDetail.room.playbookId}
                     </span>
-                    <span className="rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                    <span className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
                       {roomDetail.room.workspaceMode}
                     </span>
                   </div>
 
-                  <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] text-zinc-400">
-                    <span>id: {roomDetail.room.id}</span>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2 wm-tabular text-[10.5px] text-[var(--fg-secondary)]">
+                    <span className="text-[var(--fg-tertiary)]">id: {roomDetail.room.id}</span>
                     {roomDetail.room.externalRefType && (
                       <span>
                         ref: {roomDetail.room.externalRefType}
-                        {roomDetail.room.externalRefId
-                          ? ` (${roomDetail.room.externalRefId})`
-                          : ""}
+                        {roomDetail.room.externalRefId ? ` (${roomDetail.room.externalRefId})` : ""}
                       </span>
                     )}
                     {roomDetail.room.branchName && (
-                      <span className="inline-flex items-center gap-1 text-emerald-300">
-                        <GitBranch className="h-2.5 w-2.5" />
+                      <span className="inline-flex items-center gap-1 text-[#26DE81]">
+                        <GitBranch className="h-3 w-3" />
                         {roomDetail.room.branchName}
                       </span>
                     )}
@@ -991,24 +1162,56 @@ export function App() {
                             roomDetail.room.worktreePath || roomDetail.room.repoPath || ""
                           )
                         }
-                        className="inline-flex items-center gap-1 rounded bg-zinc-950 px-1.5 py-0.5 text-zinc-300 hover:text-white"
+                        className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2 py-0.5 font-mono text-[10px] transition-colors ${
+                          copiedPath
+                            ? "border-[#26DE81]/40 bg-[#26DE81]/12 text-[#26DE81]"
+                            : "border-[var(--border-default)] bg-[var(--bg-inset)] text-[#00D4FF] hover:border-[var(--border-strong)]"
+                        }`}
                         title="Copy workspace path"
                       >
-                        <span className="max-w-[200px] truncate">
+                        <span className="max-w-[240px] truncate">
                           {roomDetail.room.worktreePath || roomDetail.room.repoPath}
                         </span>
                         {copiedPath ? (
-                          <Check className="h-2.5 w-2.5 text-emerald-400" />
+                          <Check className="h-2.5 w-2.5 shrink-0" />
                         ) : (
-                          <Copy className="h-2.5 w-2.5" />
+                          <Copy className="h-2.5 w-2.5 shrink-0" />
                         )}
                       </button>
                     )}
                   </div>
                 </div>
+
+                {/* Contextual Inspector Toggle Button */}
+                <button
+                  type="button"
+                  onClick={() => setInspectorOpen((o) => !o)}
+                  className={`inline-flex h-8 shrink-0 items-center gap-2 rounded-[2px] border px-2.5 font-mono text-[11px] font-semibold transition-colors ${
+                    inspectorOpen
+                      ? "border-[#00D4FF] bg-[var(--bg-surface-active)] text-[#00D4FF]"
+                      : "border-[var(--border-default)] bg-[var(--bg-inset)] text-[var(--fg-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]"
+                  }`}
+                  title="Toggle Inspector Drawer (])"
+                  aria-expanded={inspectorOpen}
+                >
+                  {inspectorOpen ? (
+                    <PanelRightClose className="h-3.5 w-3.5" />
+                  ) : (
+                    <PanelRightOpen className="h-3.5 w-3.5" />
+                  )}
+                  <span>Inspector</span>
+                  {openCriticalCount > 0 && (
+                    <span className="rounded-[2px] border border-[#FF4757]/42 bg-[#FF4757]/15 px-1.5 py-0.2 wm-tabular text-[10px] font-bold text-[#FF4757]">
+                      {openCriticalCount}
+                    </span>
+                  )}
+                  <kbd className="rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-surface)] px-1 text-[9.5px] text-[var(--fg-tertiary)]">
+                    ]
+                  </kbd>
+                </button>
               </div>
 
-              {/* 3-Tier Live DAG Timeline */}
+              {/* 3-Tier Live DAG Telemetry Strip */}
               <DagStrip
                 playbook={activePlaybook}
                 runs={roomDetail.runs}
@@ -1022,7 +1225,7 @@ export function App() {
                 onStartRun={() => void handleRunAction("start")}
               />
 
-              {/* Shared Polymorphic Room Stream + @mention Composer */}
+              {/* Shared Polymorphic Room Stream + @mention / Live Steer Composer */}
               <RoomFeed
                 room={roomDetail.room}
                 playbook={activePlaybook}
@@ -1038,236 +1241,361 @@ export function App() {
                 onInspectExecution={(stageExecId) => {
                   setSelectedStageExecId(stageExecId);
                   setDrawerTab("attempts");
+                  setInspectorOpen(true);
                 }}
                 composerPrefill={composerPrefill}
               />
-            </div>
 
-            {/* Column 3: 4-Tab Review, Diff & Telemetry Drawer */}
-            <section className="flex w-[460px] shrink-0 flex-col bg-zinc-950 xl:w-[540px] 2xl:w-[600px]">
-              <div className="grid grid-cols-4 border-b border-zinc-800 bg-zinc-900/70">
-                {(
-                  [
-                    {
-                      id: "debate",
-                      label: "Debate Matrix",
-                      count: roomDetail.debateFindings.length,
-                      alert: openCriticalCount > 0,
-                    },
-                    {
-                      id: "artifact",
-                      label: "Artifact & Diff",
-                      count: roomDetail.artifacts.length,
-                      alert: false,
-                    },
-                    {
-                      id: "evidence",
-                      label: "Evidence & Gate",
-                      count:
-                        roomDetail.evidence.length +
-                        roomDetail.decisionGateLogs.length,
-                      alert: false,
-                    },
-                    {
-                      id: "attempts",
-                      label: "Attempts & ROI",
-                      count: roomDetail.attempts.length,
-                      alert: hasFallbackAttempts,
-                    },
-                  ] as const
-                ).map((t) => {
-                  const active = drawerTab === t.id;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => setDrawerTab(t.id)}
-                      className={`relative flex items-center justify-center gap-1.5 border-b-2 px-2 py-2.5 text-[11.5px] font-semibold transition-colors ${
-                        active
-                          ? "border-sky-400 bg-zinc-950 text-sky-200"
-                          : "border-transparent text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
+              {/* Contextual HITL Command Dock */}
+              <div className="shrink-0 border-t border-[var(--border-default)] bg-[var(--bg-surface)] px-5 py-2.5">
+                <div className="mx-auto w-full max-w-[768px]">
+                  {hitlBanner && (
+                    <div
+                      className={`mb-2 flex items-center justify-between rounded-[2px] border px-2.5 py-1 text-xs ${
+                        hitlBanner.kind === "ok"
+                          ? "border-[#26DE81]/40 bg-[#26DE81]/12 text-[#8BF0B9]"
+                          : "border-[#FF4757]/40 bg-[#FF4757]/12 text-[#FF9CA5]"
                       }`}
                     >
-                      <span className="truncate">{t.label}</span>
-                      <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
-                        {t.count}
-                      </span>
-                      {t.alert && (
-                        <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+                      <span>{hitlBanner.text}</span>
+                      <button
+                        type="button"
+                        onClick={() => setHitlBanner(null)}
+                        className="font-mono text-[10px] underline"
+                      >
+                        dismiss
+                      </button>
+                    </div>
+                  )}
 
-              <div className="min-h-0 flex-1 overflow-hidden">
-                {drawerTab === "debate" && (
-                  <DebateMatrix
-                    findings={roomDetail.debateFindings}
-                    hitlDecisions={roomDetail.hitlDecisions}
-                    onCitationClick={handleCitationClick}
-                    onDecision={handleDecision}
-                  />
-                )}
-                {drawerTab === "artifact" && (
-                  <ArtifactDiff
-                    roomId={roomDetail.room.id}
-                    artifacts={roomDetail.artifacts}
-                    isWorktreeMode={roomDetail.room.workspaceMode === "git_worktree"}
-                    onCitationClick={handleCitationClick}
-                  />
-                )}
-                {drawerTab === "evidence" && (
-                  <EvidenceContext
-                    roomId={roomDetail.room.id}
-                    evidence={roomDetail.evidence}
-                    decisionGateLogs={roomDetail.decisionGateLogs}
-                    sharedContext={roomDetail.sharedContext ?? null}
-                    sharedContextHistory={roomDetail.sharedContextHistory ?? []}
-                    onAskPM={() => setComposerPrefill({ text: "@pm ", nonce: Date.now() })}
-                    highlightedEvKey={highlightedEvKey}
-                    selectedStageExecId={selectedStageExecId}
-                    onClearHighlight={() => setHighlightedEvKey(null)}
-                    onEvidenceAdded={() => void loadRoomDetail(roomDetail.room.id, true)}
-                  />
-                )}
-                {drawerTab === "attempts" && (
-                  <AttemptsRoiDrawer
-                    roomPlaybookId={roomDetail.room.playbookId}
-                    playbooks={playbooks}
-                    executions={roomDetail.executions}
-                    attempts={roomDetail.attempts}
-                    workers={workers}
-                    selectedStageExecId={selectedStageExecId}
-                    onClearStageFilter={() => setSelectedStageExecId(null)}
-                    onRefreshWorkers={() =>
-                      void api
-                        .getWorkers()
-                        .then((r) => setWorkers(r.workers ?? []))
-                        .catch(() => {})
-                    }
-                  />
-                )}
+                  {isHitlAttention ? (
+                    <div className="space-y-2 rounded-[4px] border border-[#FF9F43]/38 border-l-[3px] border-l-[#FF9F43] bg-[var(--bg-elevated)] p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <div className="flex items-center gap-1.5">
+                            <ShieldCheck
+                              className={`h-4 w-4 ${
+                                roomDetail.room.status === "WAITING_HITL"
+                                  ? "text-[#FF9F43]"
+                                  : isRoomApproved
+                                  ? "text-[#26DE81]"
+                                  : "text-[var(--fg-secondary)]"
+                              }`}
+                            />
+                            <span className="font-mono text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--fg-primary)]">
+                              HITL Gate
+                            </span>
+                          </div>
+
+                          {openCriticalCount > 0 ? (
+                            <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#FF4757]/42 bg-[#FF4757]/13 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#FF4757]">
+                              <AlertTriangle className="h-3 w-3" />
+                              {openCriticalCount} critical open
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#26DE81]/34 bg-[#26DE81]/12 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#26DE81]">
+                              <CheckCircle2 className="h-3 w-3" />0 critical open
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={handleTargetedRevision}
+                            className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#00D4FF]/40 bg-[#00D4FF]/12 px-2.5 py-1 text-xs font-semibold text-[#00D4FF] transition-colors hover:bg-[#00D4FF]/20"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            <span>Targeted Revision</span>
+                          </button>
+                          {roomDetail.room.status !== "WAITING_HITL" &&
+                            openCriticalCount === 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setHitlExpanded(false)}
+                                className="font-mono text-[10px] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                              >
+                                Collapse
+                              </button>
+                            )}
+                        </div>
+                      </div>
+
+                      {availableHitlActions.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-3 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-1.5">
+                          <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--fg-tertiary)]">
+                            Actions:
+                          </span>
+                          {availableHitlActions.map((act) => {
+                            const checked = selectedActions.includes(act);
+                            return (
+                              <label
+                                key={act}
+                                className="flex cursor-pointer items-center gap-1.5 font-mono text-[11px] text-[var(--fg-primary)]"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setSelectedActions((prev) => [...prev, act]);
+                                    } else {
+                                      setSelectedActions((prev) =>
+                                        prev.filter((item) => item !== act)
+                                      );
+                                    }
+                                  }}
+                                  className="accent-[#00D4FF]"
+                                />
+                                <span>{act}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={approveNote}
+                          onChange={(e) => setApproveNote(e.target.value)}
+                          placeholder="Approval / merge verification note..."
+                          className="h-8 min-w-[200px] flex-1 rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-2.5 text-xs text-[var(--fg-primary)] placeholder:text-[var(--fg-tertiary)] focus:border-[#26DE81] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={approving}
+                          onClick={() => void handleApproveAndExecute()}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-[2px] border border-[#26DE81]/45 bg-[#26DE81]/18 px-3 text-xs font-bold text-[#26DE81] transition-colors hover:bg-[#26DE81]/28 disabled:opacity-50"
+                        >
+                          {approving ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          )}
+                          <span>Approve &amp; Execute Action</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : isRoomApproved ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-[#26DE81]/34 border-l-[3px] border-l-[#26DE81] bg-[var(--bg-elevated)] px-3 py-1.5">
+                      <div className="flex items-center gap-2 font-mono text-[11px] text-[#26DE81]">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>HITL Gate Approved · {roomDetail.room.status}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleTargetedRevision}
+                          className="inline-flex items-center gap-1 rounded-[2px] border border-[#00D4FF]/35 bg-[#00D4FF]/10 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#00D4FF] hover:bg-[#00D4FF]/20"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          <span>Targeted Revision</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setHitlExpanded(true)}
+                          className="font-mono text-[10.5px] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+                        >
+                          Controls
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="flex items-center gap-2 font-mono text-[var(--fg-secondary)]">
+                        <ShieldCheck className="h-3.5 w-3.5 text-[var(--fg-tertiary)]" />
+                        <span>HITL Gate · Standby</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleTargetedRevision}
+                          className="inline-flex items-center gap-1 rounded-[2px] border border-[#00D4FF]/35 bg-[#00D4FF]/10 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-[#00D4FF] hover:bg-[#00D4FF]/20"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          <span>Targeted Revision</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setHitlExpanded(true)}
+                          className="rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                        >
+                          Open HITL Controls
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
-            </section>
+            </div>
+
+            {/* Mobile/Narrow Scrim when Inspector Overlay is open */}
+            {inspectorOpen && (
+              <div
+                onClick={() => setInspectorOpen(false)}
+                className="fixed inset-0 top-[46px] z-20 bg-[#03060F]/65 xl:hidden"
+                aria-hidden="true"
+              />
+            )}
+
+            {/* Column 3: Contextual Right Inspector Drawer (420px) */}
+            {inspectorOpen && (
+              <aside
+                aria-label="Room Inspector"
+                className="fixed bottom-0 right-0 top-[46px] z-30 flex w-[420px] max-w-[92vw] shrink-0 flex-col border-l border-[var(--border-default)] bg-[var(--bg-surface)] xl:static xl:z-auto"
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
+                      INSPECTOR
+                    </span>
+                    {selectedStageExecId && (
+                      <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#00D4FF]/35 bg-[#00D4FF]/12 px-1.5 py-0.5 font-mono text-[10px] text-[#00D4FF]">
+                        <span className="max-w-[140px] truncate">{selectedStageExecId}</span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedStageExecId(null)}
+                          className="hover:text-white"
+                          title="Clear stage filter"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setInspectorOpen(false)}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+                    title="Close Inspector (])"
+                    aria-label="Close Inspector"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-4 border-b border-[var(--border-default)] bg-[var(--bg-elevated)]">
+                  {(
+                    [
+                      {
+                        id: "debate",
+                        label: "Debate",
+                        count: roomDetail.debateFindings.length,
+                        alert: openCriticalCount > 0,
+                      },
+                      {
+                        id: "diff",
+                        label: "Diff",
+                        count: roomDetail.artifacts.length,
+                        alert: false,
+                      },
+                      {
+                        id: "evidence",
+                        label: "Evidence",
+                        count:
+                          roomDetail.evidence.length +
+                          roomDetail.decisionGateLogs.length,
+                        alert: false,
+                      },
+                      {
+                        id: "attempts",
+                        label: "Attempts",
+                        count: roomDetail.attempts.length,
+                        alert: hasFallbackAttempts,
+                      },
+                    ] as const
+                  ).map((t) => {
+                    const active = drawerTab === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setDrawerTab(t.id)}
+                        className={`relative flex items-center justify-center gap-1.5 border-b-2 px-2 py-2.5 text-[11.5px] font-semibold transition-colors ${
+                          active
+                            ? "border-[#00D4FF] bg-[var(--bg-surface)] text-[#00D4FF]"
+                            : "border-transparent text-[var(--fg-secondary)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--fg-primary)]"
+                        }`}
+                      >
+                        <span className="truncate">{t.label}</span>
+                        <span className="rounded-[2px] bg-[var(--bg-inset)] px-1.5 py-0.5 wm-tabular text-[10px] text-[var(--fg-secondary)]">
+                          {t.count}
+                        </span>
+                        {t.alert && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#FFB800]" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  {drawerTab === "debate" && (
+                    <DebateMatrix
+                      findings={roomDetail.debateFindings}
+                      hitlDecisions={roomDetail.hitlDecisions}
+                      onCitationClick={handleCitationClick}
+                      onDecision={handleDecision}
+                    />
+                  )}
+                  {drawerTab === "diff" && (
+                    <ArtifactDiff
+                      roomId={roomDetail.room.id}
+                      artifacts={roomDetail.artifacts}
+                      isWorktreeMode={roomDetail.room.workspaceMode === "git_worktree"}
+                      onCitationClick={handleCitationClick}
+                    />
+                  )}
+                  {drawerTab === "evidence" && (
+                    <EvidenceContext
+                      roomId={roomDetail.room.id}
+                      evidence={roomDetail.evidence}
+                      decisionGateLogs={roomDetail.decisionGateLogs}
+                      sharedContext={roomDetail.sharedContext ?? null}
+                      sharedContextHistory={roomDetail.sharedContextHistory ?? []}
+                      onAskPM={() => setComposerPrefill({ text: "@pm ", nonce: Date.now() })}
+                      highlightedEvKey={highlightedEvKey}
+                      selectedStageExecId={selectedStageExecId}
+                      onClearHighlight={() => setHighlightedEvKey(null)}
+                      onEvidenceAdded={() => void loadRoomDetail(roomDetail.room.id, true)}
+                    />
+                  )}
+                  {drawerTab === "attempts" && (
+                    <AttemptsRoiDrawer
+                      roomPlaybookId={roomDetail.room.playbookId}
+                      playbooks={playbooks}
+                      executions={roomDetail.executions}
+                      attempts={roomDetail.attempts}
+                      workers={workers}
+                      selectedStageExecId={selectedStageExecId}
+                      onClearStageFilter={() => setSelectedStageExecId(null)}
+                      onRefreshWorkers={() =>
+                        void api
+                          .getWorkers()
+                          .then((r) => setWorkers(r.workers ?? []))
+                          .catch(() => {})
+                      }
+                    />
+                  )}
+                </div>
+              </aside>
+            )}
           </>
         ) : null}
       </main>
 
-      {/* Bottom HITL Action Bar */}
-      {roomDetail && (
-        <footer className="shrink-0 border-t border-zinc-800 bg-zinc-900/90 px-3 py-2">
-          {hitlBanner && (
-            <div
-              className={`mb-2 flex items-center justify-between rounded border px-2.5 py-1 text-xs ${
-                hitlBanner.kind === "ok"
-                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
-                  : "border-rose-500/40 bg-rose-500/15 text-rose-200"
-              }`}
-            >
-              <span>{hitlBanner.text}</span>
-              <button
-                type="button"
-                onClick={() => setHitlBanner(null)}
-                className="font-mono text-[10px] underline"
-              >
-                dismiss
-              </button>
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="flex items-center gap-1.5">
-                <ShieldCheck
-                  className={`h-4 w-4 ${
-                    roomDetail.room.status === "WAITING_HITL"
-                      ? "text-amber-400"
-                      : roomDetail.room.status === "APPROVED" ||
-                        roomDetail.room.status === "MERGED"
-                      ? "text-emerald-400"
-                      : "text-zinc-400"
-                  }`}
-                />
-                <span className="text-xs font-bold uppercase tracking-wider text-zinc-200">
-                  HITL Gate
-                </span>
-              </div>
-
-              {openCriticalCount > 0 && (
-                <span className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-rose-300">
-                  <AlertTriangle className="h-3 w-3" />
-                  {openCriticalCount} critical open
-                </span>
-              )}
-
-              <button
-                type="button"
-                onClick={handleTargetedRevision}
-                className="inline-flex items-center gap-1.5 rounded border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-200 transition-colors hover:bg-sky-500/25"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Run Targeted Revision</span>
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              {availableHitlActions.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 rounded border border-zinc-800 bg-zinc-950/70 px-2.5 py-1">
-                  <span className="font-mono text-[10px] uppercase text-zinc-400">
-                    Actions:
-                  </span>
-                  {availableHitlActions.map((act) => {
-                    const checked = selectedActions.includes(act);
-                    return (
-                      <label
-                        key={act}
-                        className="flex cursor-pointer items-center gap-1 font-mono text-[11px] text-zinc-200"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setSelectedActions((prev) => [...prev, act]);
-                            } else {
-                              setSelectedActions((prev) =>
-                                prev.filter((item) => item !== act)
-                              );
-                            }
-                          }}
-                        />
-                        <span>{act}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              )}
-
-              <input
-                type="text"
-                value={approveNote}
-                onChange={(e) => setApproveNote(e.target.value)}
-                placeholder="Approval / merge note..."
-                className="w-48 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none"
-              />
-
-              <button
-                type="button"
-                disabled={approving}
-                onClick={() => void handleApproveAndExecute()}
-                className="inline-flex items-center gap-1.5 rounded border border-emerald-500/50 bg-emerald-500/20 px-3 py-1.5 text-xs font-bold text-emerald-200 transition-colors hover:bg-emerald-500/30 disabled:opacity-50"
-              >
-                {approving ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                )}
-                <span>Approve &amp; Execute Action</span>
-              </button>
-            </div>
-          </div>
-        </footer>
+      {intakeOpen && (
+        <IntakeModal
+          playbooks={playbooks}
+          initialPlaybookId={launchIntake?.playbookId}
+          initialTab={launchIntake?.tab}
+          onClose={() => setIntakeOpen(false)}
+          onCreated={(res) => {
+            setIntakeOpen(false);
+            handleRoomCreated(res);
+          }}
+        />
       )}
 
       {settingsOpen && (

@@ -4,21 +4,41 @@ The Workmesh Web UI (`http://127.0.0.1:3090`, embedded into the binary via `web/
 
 ---
 
-## 1. 3-Column War-Room Layout
+## 1. Mission Control Workspace-First War-Room Layout
+
+Workmesh uses a **Mission Control Telemetry** dark workspace (`web/src/tokens.css` + Tailwind v4 `@theme` in `web/src/index.css`) built for sub-second status scanning and distraction-free reading of long Lead Orchestrator threads.
 
 ```text
-+--------------------+-------------------------------------+----------------------------------+
-| Column 1: Rooms    | Column 2: War-Room Stream           | Column 3: Review & ROI Drawer    |
-|                    |                                     |                                  |
-| - Search & filter  | - Live 3-Tier DagStrip              | Tabs:                            |
-| - Batch parents    |   (System 0 / System 1 / System 2)  | 1. Debate Matrix (Verdicts/Opt)  |
-| - Quick Launch &   | - Polymorphic SSE RoomFeed          | 2. Artifact & Diff (Side-by-Side)|
-|   Intake Modal     |   (Deltas, Gate Logs, Citations)    | 3. Evidence & Gate ([ev:...] ref)|
-|                    | - Targeted @mention Composer        | 4. Attempts & ROI Matrix         |
-+--------------------+-------------------------------------+----------------------------------+
-| Footer: HITL Gate — [critical open badge] [Run Targeted Revision] Actions [Approve & Execute] |
-+-----------------------------------------------------------------------------------------------+
++---------------------------------------------------------------------------------------------------+
+| Mission Top Bar (46px): WORKMESH · MISSION CONTROL | SSE LIVE | [War-Room | Launchpad] | Health |
++--------------------+-------------------------------------+----------------------------------------+
+| Room Rail          | Center Mission Stage                | Contextual Right Inspector Drawer      |
+| (264px <-> 52px)   |                                     | (420px, toggleable via header or ']')  |
+| - Search & LED     | - Slim Room Header + Inspector btn  | Tabs:                                  |
+| - ALL/RUN/HITL/... | - 3-Tier DAG Telemetry + cyan track | 1. Debate (KPI strip + verdicts)       |
+| - Batch parents    | - 768px Centered RoomFeed           | 2. Diff (Unified / Side-by-Side)       |
+| - Quick R1..Rn nav |   (Thread | All Logs + WorkerCards) | 3. Evidence (@pm + [ev:...] + JEV 0.85)|
+|   when collapsed   | - Live Steer Composer               | 4. Attempts (fallback lineage + ROI $) |
++--------------------+-------------------------------------+----------------------------------------+
+| Contextual HITL Command Dock (amber gate when WAITING_HITL; nominal/standby 1-line bar otherwise) |
++---------------------------------------------------------------------------------------------------+
 ```
+
+### Keyboard Shortcuts
+- **`[`** — Collapse or expand the Left Room Rail (`264px ↔ 52px` quick-switch icon rail).
+- **`]`** — Toggle the Right Inspector Drawer (`420px`; displays as an overlay drawer on viewports `<1280px` and auto-opens when clicking a DAG node, `[ev:...]` citation, or Worker Card **Inspect**).
+- **`Ctrl/Cmd + Enter`** — Submit a message or Live Steer instruction in the composer.
+- **`Esc`** — Dismiss the System Health popover, Intake Modal, or Playbooks & Harness Modal.
+
+### Mission Launchpad View (`Launchpad`)
+Toggle **`Launchpad`** in the top bar (or open Workmesh with no selected room) for the operational home screen:
+- **3 Mission Control KPI Tiles**: Local Harnesses & Tools readiness, System 1 Decision Gate evaluator readiness, and Agent Auth Mode (local CLI account readiness with 0 keys needed).
+- **Copyable CLI Quick-Start Strip**: 1-click copy buttons for `workmesh setup`, `agy --agent workmesh-builder`, and `workmesh serve --tailscale --port 3090`.
+- **Playbook Quick-Launch Grid**: inspect each Playbook's roles, runner pairings, and skill counts, and launch a pre-configured `IntakeModal` directly.
+
+### Design System & Tokens
+- **Core Palette (`web/src/tokens.css`):** Deep-space navy canvas (`#0B1120`), elevated surfaces (`#111827` / `#141E30`), inset terminal wells (`#080D18`), structural borders (`#1E3A5F` / `#162035`), amber primary telemetry (`#FFB800`), live cyan signals (`#00D4FF`), nominal green (`#26DE81`), HITL warning (`#FF9F43`), and critical red (`#FF4757`).
+- **Typography & Geometry:** `Inter` for thread prose and readable hierarchy paired with `JetBrains Mono` (`tabular-nums` via `.wm-tabular`) for timers, exit codes, git SHAs, confidence percentages, and citations; strict sharp corners (`<= 4px`), accessible `:focus-visible` telemetry rings, and `prefers-reduced-motion` support.
 
 ### Deep-Linking Direct From Chat (`?room=<roomId>`)
 
@@ -63,8 +83,7 @@ Opening this URL jumps directly into that room's live DAG, SSE stream, and HITL 
 - View the cross-room **Model Friction & ROI Matrix** (`accepted_critical_per_usd`, `friction_rate`).
 
 ### `HITL Gate` Footer
-- Select authorized side-effect actions (`local_merge`, `crm_write_back`, `mezon_notify`, `mello_sync`, `github_sync`), enter an optional approval note, and click **Approve & Execute Action**.
-- All side-effects require this `APPROVE_SYNC` record before executing.
+- Contextual **HITL Command Dock** adapts by room state: renders an amber-accented gate panel when `WAITING_HITL` or critical findings are open (`local_merge`, `crm_write_back`, `mezon_notify`, `mello_sync`, `github_sync` + approval note + **Approve & Execute Action**), a compact green confirmation strip once approved, or a slim 1-line standby bar while runs are active so the **Live Steer** composer stays unobstructed.
 
 ---
 

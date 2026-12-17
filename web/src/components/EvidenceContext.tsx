@@ -353,20 +353,20 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
   return (
     <div className="flex h-full flex-col overflow-y-auto">
       {/* Section 0: PM Shared Context (@pm) */}
-      <div className="border-b border-zinc-800 bg-teal-950/10 p-3 space-y-2">
+      <div className="space-y-2 border-b border-[var(--border-default)] bg-[var(--bg-elevated)] p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
-            <Bot className="h-3.5 w-3.5 text-teal-400" />
-            <h3 className="text-xs font-bold uppercase tracking-wider text-teal-200">
+            <Bot className="h-3.5 w-3.5 text-[#FFB800]" />
+            <h3 className="font-mono text-[11px] font-bold uppercase tracking-[0.08em] text-[#FFB800]">
               PM Shared Context (@pm)
             </h3>
             {sharedContext && (
-              <span className="rounded border border-teal-500/40 bg-teal-500/15 px-1.5 py-0.5 font-mono text-[10px] text-teal-200">
+              <span className="rounded-[2px] border border-[#FFB800]/36 bg-[#FFB800]/12 px-1.5 py-0.5 wm-tabular text-[10px] text-[#FFB800]">
                 v{sharedContext.version}
               </span>
             )}
             {sharedContext?.updatedBy && (
-              <span className="rounded bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+              <span className="rounded-[2px] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--fg-secondary)]">
                 {sharedContext.updatedBy}
               </span>
             )}
@@ -381,11 +381,11 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
                   setCopiedId("shared_context_md");
                   window.setTimeout(() => setCopiedId(null), 1500);
                 }}
-                className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10.5px] text-zinc-300 hover:border-teal-500/50 hover:text-white"
+                className="inline-flex items-center gap-1 rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-2 py-0.5 text-[10.5px] text-[var(--fg-secondary)] hover:border-[#00D4FF]/50 hover:text-[var(--fg-primary)]"
                 title="Copy full SHARED_CONTEXT.md"
               >
                 {copiedId === "shared_context_md" ? (
-                  <Check className="h-3 w-3 text-emerald-400" />
+                  <Check className="h-3 w-3 text-[#26DE81]" />
                 ) : (
                   <Copy className="h-3 w-3" />
                 )}
@@ -396,7 +396,7 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
               <button
                 type="button"
                 onClick={onAskPM}
-                className="inline-flex items-center gap-1 rounded border border-teal-500/40 bg-teal-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-teal-200 hover:bg-teal-500/25"
+                className="inline-flex items-center gap-1 rounded-[2px] border border-[#FFB800]/40 bg-[#FFB800]/12 px-2 py-0.5 text-[10.5px] font-semibold text-[#FFB800] hover:bg-[#FFB800]/22"
               >
                 <MessageSquare className="h-3 w-3" />
                 <span>Ask / Update @pm</span>
@@ -406,16 +406,16 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
         </div>
 
         {sharedContext ? (
-          <div className="space-y-2 rounded-md border border-teal-500/25 bg-zinc-950/70 p-2.5 text-[11px] text-zinc-300">
+          <div className="space-y-2 rounded-[4px] border border-[#FFB800]/30 border-l-[3px] border-l-[#FFB800] bg-[var(--bg-inset)] p-2.5 text-[11px] text-[var(--fg-secondary)]">
             <div>
-              <div className="font-mono text-[10px] uppercase tracking-wider text-teal-400">
+              <div className="font-mono text-[10px] uppercase tracking-[0.06em] text-[#FFB800]">
                 Goal &amp; Conventions
               </div>
-              <p className="mt-0.5 whitespace-pre-wrap text-zinc-200">
+              <p className="mt-0.5 whitespace-pre-wrap text-[var(--fg-primary)]">
                 {sharedContext.data.goalConventions || "(none)"}
               </p>
               {sharedContext.data.playbookSharedMd && (
-                <p className="mt-1 whitespace-pre-wrap border-l-2 border-teal-500/40 pl-2 text-[10.5px] text-zinc-400">
+                <p className="mt-1 whitespace-pre-wrap border-l-2 border-[#FFB800]/40 pl-2 text-[10.5px] text-[var(--fg-secondary)]">
                   {sharedContext.data.playbookSharedMd}
                 </p>
               )}
@@ -663,10 +663,10 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
                   ref={(el) => {
                     itemRefs.current[ev.id] = el;
                   }}
-                  className={`rounded-md border transition-all ${
+                  className={`rounded-[4px] border transition-colors ${
                     isHighlighted
-                      ? "border-cyan-400 bg-cyan-950/30 ring-1 ring-cyan-400/50"
-                      : "border-zinc-800 bg-zinc-900/50"
+                      ? "border-[#00D4FF] bg-[#00D4FF]/10 ring-1 ring-[#00D4FF]/45"
+                      : "border-[var(--border-default)] bg-[var(--bg-inset)]"
                   }`}
                 >
                   <button
@@ -882,14 +882,20 @@ export const EvidenceContext: React.FC<EvidenceContextProps> = ({
                                     >
                                       {b.label}
                                     </span>
-                                    <span className="ml-2 shrink-0 font-mono text-zinc-300">
+                                    <span className="ml-2 shrink-0 wm-tabular text-[var(--fg-secondary)]">
                                       {pct}%
                                     </span>
                                   </div>
-                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                                  <div className="relative h-1.5 w-full overflow-hidden rounded-[2px] bg-[var(--border-subtle)]">
                                     <div
-                                      className={`h-full rounded-full transition-all ${
-                                        b.selected ? "bg-violet-400" : "bg-zinc-500"
+                                      aria-hidden="true"
+                                      title="0.85 threshold"
+                                      className="absolute bottom-0 top-0 z-10 w-px bg-[#FFB800]/65"
+                                      style={{ left: "85%" }}
+                                    />
+                                    <div
+                                      className={`h-full rounded-[2px] transition-all ${
+                                        b.selected ? "bg-[#00D4FF]" : "bg-[var(--fg-tertiary)]"
                                       }`}
                                       style={{ width: `${Math.max(2, pct)}%` }}
                                     />

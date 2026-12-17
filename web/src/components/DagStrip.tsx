@@ -66,32 +66,32 @@ function tierBadge(kind: string): { label: string; cls: string } {
     case "command_gate":
       return {
         label: "SYS 0",
-        cls: "border-emerald-500/40 bg-emerald-500/10 text-emerald-300",
+        cls: "border-[#26DE81]/34 bg-[#26DE81]/10 text-[#26DE81]",
       };
     case "decision_gate":
       return {
         label: "SYS 1 · JEV",
-        cls: "border-violet-500/40 bg-violet-500/15 text-violet-300",
+        cls: "border-[#00D4FF]/35 bg-[#00D4FF]/10 text-[#00D4FF]",
       };
     case "hitl_gate":
       return {
         label: "HITL",
-        cls: "border-amber-500/40 bg-amber-500/15 text-amber-300",
+        cls: "border-[#FF9F43]/38 bg-[#FF9F43]/12 text-[#FF9F43]",
       };
     case "loop_group":
       return {
         label: "LOOP",
-        cls: "border-zinc-700 bg-zinc-800/80 text-zinc-300",
+        cls: "border-[var(--border-default)] bg-[var(--bg-inset)] text-[var(--fg-secondary)]",
       };
     case "supervisor":
       return {
         label: "LEAD · SUP",
-        cls: "border-indigo-500/50 bg-indigo-500/15 text-indigo-300",
+        cls: "border-[#00D4FF]/45 bg-[#00D4FF]/12 text-[#00D4FF]",
       };
     default:
       return {
         label: "SYS 2",
-        cls: "border-sky-500/40 bg-sky-500/10 text-sky-300",
+        cls: "border-[#FFB800]/36 bg-[#FFB800]/10 text-[#FFB800]",
       };
   }
 }
@@ -177,16 +177,32 @@ export const DagStrip: React.FC<DagStripProps> = ({
     return map;
   }, [runExecutions]);
 
+  const progressPct = useMemo(() => {
+    if (flatStages.length === 0) return 0;
+    let score = 0;
+    for (const { stage } of flatStages) {
+      const stageExecs = execsByStageId.get(stage.id) ?? [];
+      const latestExec = stageExecs[stageExecs.length - 1];
+      const st = latestExec?.status ?? (activeRun?.currentStageId === stage.id ? "RUNNING" : "PENDING");
+      if (st === "SUCCEEDED" || st === "EARLY_FINISHED" || st === "APPROVED") {
+        score += 1;
+      } else if (st === "RUNNING" || st === "WAITING_HITL") {
+        score += 0.5;
+      }
+    }
+    return Math.min(100, Math.round((score / flatStages.length) * 100));
+  }, [flatStages, execsByStageId, activeRun?.currentStageId]);
+
   return (
-    <section className="border-b border-zinc-800 bg-zinc-950/80 px-3 py-2.5">
+    <section className="border-b border-[var(--border-default)] bg-[var(--bg-elevated)] px-5 py-2.5">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-            3-Tier DAG Pipeline
+          <span className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--fg-secondary)]">
+            3-Tier DAG Telemetry
           </span>
           {activeRun && (
             <span
-              className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${statusPillClass(
+              className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${statusPillClass(
                 activeRun.status
               )}`}
             >
@@ -194,25 +210,25 @@ export const DagStrip: React.FC<DagStripProps> = ({
             </span>
           )}
           {activeRun && (activeRun.resumeCursor?.outer_loop > 0 || activeRun.resumeCursor?.inner_loop > 0) && (
-            <span className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
-              <RefreshCw className="h-2.5 w-2.5 text-amber-400" />
+            <span className="inline-flex items-center gap-1 rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-1.5 py-0.5 wm-tabular text-[10px] text-[#FFB800]">
+              <RefreshCw className="h-2.5 w-2.5" />
               O:{activeRun.resumeCursor.outer_loop} I:{activeRun.resumeCursor.inner_loop}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2">
           {runs.length > 1 && (
-            <div className="flex items-center gap-1 overflow-x-auto">
+            <div className="inline-flex items-center gap-0.5 overflow-x-auto rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] p-0.5">
               {runs.map((r, idx) => (
                 <button
                   key={r.id}
                   type="button"
                   onClick={() => onSelectRunId(r.id)}
-                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
+                  className={`rounded-[2px] border px-2 py-0.5 wm-tabular text-[10px] font-semibold transition-colors ${
                     activeRun?.id === r.id
-                      ? "border-sky-500/50 bg-sky-500/15 text-sky-300"
-                      : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200"
+                      ? "border-[var(--border-strong)] bg-[var(--bg-surface-active)] text-[#FFB800]"
+                      : "border-transparent text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
                   }`}
                 >
                   Run #{idx + 1}
@@ -224,7 +240,7 @@ export const DagStrip: React.FC<DagStripProps> = ({
             <button
               type="button"
               onClick={onStartRun}
-              className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/25"
+              className="inline-flex items-center gap-1 rounded-[2px] border border-[#26DE81]/38 bg-[#26DE81]/12 px-2.5 py-1 font-mono text-[10.5px] font-semibold text-[#26DE81] transition-colors hover:bg-[#26DE81]/22"
               title="Trigger a new DAG run"
             >
               <Play className="h-2.5 w-2.5" />
@@ -234,9 +250,20 @@ export const DagStrip: React.FC<DagStripProps> = ({
         </div>
       </div>
 
-      <div className="flex items-stretch gap-2 overflow-x-auto pb-1">
+      <div className="relative flex items-stretch gap-2 overflow-x-auto pb-1">
+        {flatStages.length > 1 && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute left-6 right-6 top-5 z-0 hidden h-[2px] overflow-hidden bg-[var(--border-default)] md:block"
+          >
+            <div
+              className="h-full bg-[#00D4FF] shadow-[0_0_8px_#00D4FF] transition-[width] duration-300"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+        )}
         {flatStages.length === 0 && extraExecs.length === 0 ? (
-          <div className="py-2 text-xs text-zinc-500">
+          <div className="py-2 text-xs text-[var(--fg-tertiary)]">
             No stages loaded for this playbook yet.
           </div>
         ) : (
@@ -309,29 +336,31 @@ export const DagStrip: React.FC<DagStripProps> = ({
               return (
                 <React.Fragment key={stage.id}>
                   {idx > 0 && (
-                    <div className="flex shrink-0 items-center text-zinc-700">
+                    <div className="relative z-10 flex shrink-0 items-center text-[var(--fg-tertiary)]">
                       <ArrowRight className="h-3.5 w-3.5" />
                     </div>
                   )}
                   <button
                     type="button"
                     onClick={() => onSelectStageExec(latestExec, stage)}
-                    className={`group flex min-w-[172px] max-w-[230px] shrink-0 flex-col justify-between rounded-md border p-2 text-left transition-all ${
+                    className={`group relative z-10 flex min-w-[172px] max-w-[232px] shrink-0 flex-col justify-between rounded-[2px] border border-t-2 p-2 text-left transition-colors ${
                       isSelected
-                        ? "border-sky-400 bg-sky-950/40 ring-1 ring-sky-400/40"
+                        ? "border-[#00D4FF] border-t-[#00D4FF] bg-[var(--bg-surface-active)]"
                         : isCurrent || execStatus === "RUNNING"
-                        ? "border-sky-500/60 bg-zinc-900/90 shadow-[0_0_0_1px_rgba(56,189,248,0.2)]"
+                        ? "border-[var(--border-strong)] border-t-[#00D4FF] bg-[var(--bg-surface)]"
+                        : execStatus === "WAITING_HITL"
+                        ? "border-[#FF9F43]/45 border-t-[#FF9F43] bg-[var(--bg-surface)]"
                         : execStatus === "FAILED"
-                        ? "border-rose-500/50 bg-rose-950/20 hover:border-rose-400"
+                        ? "border-[#FF4757]/45 border-t-[#FF4757] bg-[#2D0B12]/35 hover:border-[#FF4757]"
                         : execStatus === "SUCCEEDED" || execStatus === "EARLY_FINISHED"
-                        ? "border-zinc-700/90 bg-zinc-900/70 hover:border-zinc-500"
-                        : "border-zinc-800/80 bg-zinc-900/35 hover:border-zinc-700"
+                        ? "border-[var(--border-default)] border-t-[#26DE81] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]"
+                        : "border-[var(--border-subtle)] border-t-[var(--border-default)] bg-[var(--bg-surface)] hover:border-[var(--border-default)]"
                     }`}
                   >
                     <div>
                       <div className="flex items-center justify-between gap-1">
                         <span
-                          className={`inline-flex items-center gap-1 rounded border px-1 py-0.5 font-mono text-[9px] font-bold ${tier.cls}`}
+                          className={`inline-flex items-center gap-1 rounded-[2px] border px-1 py-0.5 font-mono text-[9px] font-bold ${tier.cls}`}
                         >
                           {stage.kind === "command_gate" && <Terminal className="h-2.5 w-2.5" />}
                           {stage.kind === "decision_gate" && <Gauge className="h-2.5 w-2.5" />}
@@ -343,7 +372,7 @@ export const DagStrip: React.FC<DagStripProps> = ({
                         </span>
 
                         <span
-                          className={`rounded border px-1 py-0.5 font-mono text-[9px] font-semibold ${statusPillClass(
+                          className={`rounded-[2px] border px-1 py-0.5 font-mono text-[9px] font-semibold ${statusPillClass(
                             execStatus
                           )}`}
                         >
@@ -351,14 +380,14 @@ export const DagStrip: React.FC<DagStripProps> = ({
                         </span>
                       </div>
 
-                      <div className="mt-1.5 truncate text-[11.5px] font-semibold text-zinc-100" title={stage.title || stage.id}>
+                      <div className="mt-1.5 truncate text-[12px] font-semibold text-[var(--fg-primary)]" title={stage.title || stage.id}>
                         {stage.title || stage.id}
                       </div>
 
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1 font-mono text-[10px] text-zinc-400">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1 font-mono text-[10px] text-[var(--fg-secondary)]">
                         <span className="truncate">{stage.id}</span>
                         {depth > 0 && parentLoopId && (
-                          <span className="rounded bg-zinc-800 px-1 text-[9px] text-zinc-400">
+                          <span className="rounded-[2px] bg-[var(--bg-inset)] px-1 text-[9px] text-[var(--fg-tertiary)]">
                             in:{parentLoopId}
                           </span>
                         )}
@@ -369,12 +398,12 @@ export const DagStrip: React.FC<DagStripProps> = ({
                       {/* Loop indices */}
                       {latestExec &&
                         (latestExec.outerLoopIndex > 0 || latestExec.innerLoopIndex > 0) && (
-                          <span className="rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5 font-mono text-[9.5px] text-amber-300">
+                          <span className="rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-1 py-0.5 wm-tabular text-[9.5px] text-[#FFB800]">
                             L{latestExec.outerLoopIndex}.{latestExec.innerLoopIndex}
                           </span>
                         )}
                       {stageExecs.length > 1 && (
-                        <span className="rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5 font-mono text-[9.5px] text-zinc-400">
+                        <span className="rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-1 py-0.5 wm-tabular text-[9.5px] text-[var(--fg-secondary)]">
                           ×{stageExecs.length}
                         </span>
                       )}
@@ -384,10 +413,10 @@ export const DagStrip: React.FC<DagStripProps> = ({
                         <>
                           {cmdExit !== undefined ? (
                             <span
-                              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${
+                              className={`inline-flex items-center gap-1 rounded-[2px] border px-1.5 py-0.5 wm-tabular text-[9.5px] font-semibold ${
                                 cmdExit === 0
-                                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                                  : "border-rose-500/40 bg-rose-500/15 text-rose-300"
+                                  ? "border-[#26DE81]/34 bg-[#26DE81]/12 text-[#26DE81]"
+                                  : "border-[#FF4757]/42 bg-[#FF4757]/13 text-[#FF4757]"
                               }`}
                             >
                               {cmdExit === 0 ? (
@@ -398,12 +427,12 @@ export const DagStrip: React.FC<DagStripProps> = ({
                               exit {cmdExit}
                             </span>
                           ) : (
-                            <span className="rounded border border-zinc-800 bg-zinc-950 px-1 py-0.5 font-mono text-[9.5px] text-zinc-500">
+                            <span className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1 py-0.5 font-mono text-[9.5px] text-[var(--fg-tertiary)]">
                               $0 cmd
                             </span>
                           )}
                           {verdict.durationMs !== undefined && (
-                            <span className="font-mono text-[9.5px] text-zinc-500">
+                            <span className="wm-tabular text-[9.5px] text-[var(--fg-tertiary)]">
                               {formatDurationMs(verdict.durationMs)}
                             </span>
                           )}
@@ -415,28 +444,28 @@ export const DagStrip: React.FC<DagStripProps> = ({
                         <>
                           {jevConf !== undefined ? (
                             <span
-                              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${
+                              className={`inline-flex items-center gap-1 rounded-[2px] border px-1.5 py-0.5 wm-tabular text-[9.5px] font-semibold ${
                                 jevConf >= 0.85
-                                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                                  ? "border-[#26DE81]/34 bg-[#26DE81]/12 text-[#26DE81]"
                                   : jevConf >= 0.65
-                                  ? "border-violet-500/40 bg-violet-500/15 text-violet-300"
-                                  : "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                                  ? "border-[#00D4FF]/35 bg-[#00D4FF]/12 text-[#00D4FF]"
+                                  : "border-[#FF9F43]/38 bg-[#FF9F43]/12 text-[#FF9F43]"
                               }`}
                             >
                               {Math.round(jevConf * 100)}% conf
                             </span>
                           ) : (
-                            <span className="rounded border border-zinc-800 bg-zinc-950 px-1 py-0.5 font-mono text-[9.5px] text-zinc-500">
+                            <span className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1 py-0.5 font-mono text-[9.5px] text-[var(--fg-tertiary)]">
                               {gateLog?.provider || stage.provider || "system1"}
                             </span>
                           )}
                           {jevMs !== undefined && (
-                            <span className="font-mono text-[9.5px] text-zinc-400">
+                            <span className="wm-tabular text-[9.5px] text-[var(--fg-secondary)]">
                               {formatDurationMs(jevMs)}
                             </span>
                           )}
                           {(gateLog?.chosenRoute || verdict.chosenRoute) && (
-                            <span className="truncate rounded border border-violet-500/30 bg-violet-500/10 px-1 py-0.5 font-mono text-[9px] text-violet-200">
+                            <span className="truncate rounded-[2px] border border-[#00D4FF]/30 bg-[#00D4FF]/10 px-1 py-0.5 font-mono text-[9px] text-[#00D4FF]">
                               → {gateLog?.chosenRoute || verdict.chosenRoute}
                             </span>
                           )}
@@ -449,7 +478,7 @@ export const DagStrip: React.FC<DagStripProps> = ({
                         stage.kind !== "hitl_gate" && (
                           <>
                             {(parallelMentions || singleMention) && (
-                              <span className="truncate rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 font-mono text-[9.5px] text-sky-300">
+                              <span className="truncate rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[9.5px] text-[#00D4FF]">
                                 {parallelMentions || singleMention}
                               </span>
                             )}
@@ -460,17 +489,17 @@ export const DagStrip: React.FC<DagStripProps> = ({
                               const runCount = children.filter((c) => c.status === "RUNNING").length;
                               if (dCount === 0 && gCount === 0) return null;
                               return (
-                                <span className="rounded border border-indigo-500/35 bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[9.5px] text-indigo-200">
+                                <span className="rounded-[2px] border border-[#FFB800]/35 bg-[#FFB800]/10 px-1.5 py-0.5 wm-tabular text-[9.5px] text-[#FFB800]">
                                   {dCount} tasks · {gCount} gates{runCount > 0 ? ` (${runCount} live)` : ""}
                                 </span>
                               );
                             })()}
                             {uniqueChain.length > 0 && (
                               <span
-                                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${
+                                className={`inline-flex items-center gap-1 rounded-[2px] border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${
                                   hasFallback
-                                    ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
-                                    : "border-zinc-700 bg-zinc-950 text-zinc-300"
+                                    ? "border-[#FF9F43]/40 bg-[#FF9F43]/12 text-[#FF9F43]"
+                                    : "border-[var(--border-default)] bg-[var(--bg-inset)] text-[var(--fg-secondary)]"
                                 }`}
                                 title={
                                   hasFallback
@@ -498,44 +527,44 @@ export const DagStrip: React.FC<DagStripProps> = ({
               const isSelected = selectedStageExecId === ex.id;
               return (
                 <React.Fragment key={ex.id}>
-                  <div className="flex shrink-0 items-center text-zinc-700">
+                  <div className="relative z-10 flex shrink-0 items-center text-[var(--fg-tertiary)]">
                     <ArrowRight className="h-3.5 w-3.5" />
                   </div>
                   <button
                     type="button"
                     onClick={() => onSelectStageExec(ex, null)}
-                    className={`flex min-w-[160px] shrink-0 flex-col justify-between rounded-md border p-2 text-left transition-all ${
+                    className={`relative z-10 flex min-w-[160px] shrink-0 flex-col justify-between rounded-[2px] border border-t-2 p-2 text-left transition-colors ${
                       isSelected
-                        ? "border-sky-400 bg-sky-950/40"
-                        : "border-zinc-800 bg-zinc-900/60 hover:border-zinc-700"
+                        ? "border-[#00D4FF] border-t-[#00D4FF] bg-[var(--bg-surface-active)]"
+                        : "border-[var(--border-default)] border-t-[var(--border-strong)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]"
                     }`}
                   >
                     <div>
                       <div className="flex items-center justify-between gap-1">
-                        <span className="inline-flex items-center gap-1 rounded border border-cyan-500/30 bg-cyan-500/10 px-1 py-0.5 font-mono text-[9px] text-cyan-300">
+                        <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#00D4FF]/30 bg-[#00D4FF]/10 px-1 py-0.5 font-mono text-[9px] text-[#00D4FF]">
                           <GitBranch className="h-2.5 w-2.5" />
                           {ex.stageKind}
                         </span>
                         <span
-                          className={`rounded border px-1 py-0.5 font-mono text-[9px] ${statusPillClass(
+                          className={`rounded-[2px] border px-1 py-0.5 font-mono text-[9px] ${statusPillClass(
                             ex.status
                           )}`}
                         >
                           {ex.status}
                         </span>
                       </div>
-                      <div className="mt-1.5 truncate text-[11.5px] font-semibold text-zinc-100">
+                      <div className="mt-1.5 truncate text-[12px] font-semibold text-[var(--fg-primary)]">
                         {ex.stageId}
                       </div>
                     </div>
                     <div className="mt-2 flex flex-wrap gap-1">
                       {ex.roleId && (
-                        <span className="rounded bg-zinc-950 px-1 py-0.5 font-mono text-[9.5px] text-sky-300">
+                        <span className="rounded-[2px] bg-[var(--bg-inset)] px-1 py-0.5 font-mono text-[9.5px] text-[#00D4FF]">
                           @{ex.roleId}
                         </span>
                       )}
                       {chain.length > 0 && (
-                        <span className="rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5 font-mono text-[9.5px] text-zinc-300">
+                        <span className="rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-1 py-0.5 font-mono text-[9.5px] text-[var(--fg-secondary)]">
                           {chain.join(" -> ")}
                         </span>
                       )}

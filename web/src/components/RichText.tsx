@@ -35,10 +35,10 @@ function renderInlineTokens(
               ? `Unverified citation: ${evKey}`
               : `Inspect source evidence [${evKey}]`
           }
-          className={`mx-0.5 inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[11px] font-medium transition-colors ${
+          className={`mx-0.5 inline-flex items-center gap-1 rounded-[2px] border px-1.5 py-0.5 font-mono text-[11px] font-medium transition-colors ${
             isMissing
-              ? "border-rose-500/50 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25"
-              : "border-cyan-500/40 bg-cyan-500/10 text-cyan-300 hover:border-cyan-400 hover:bg-cyan-500/20"
+              ? "border-[#FF4757]/45 bg-[#FF4757]/12 text-[#FF9CA5] hover:bg-[#FF4757]/20"
+              : "border-[#00D4FF]/35 bg-[#00D4FF]/10 text-[#00D4FF] hover:border-[#00D4FF] hover:bg-[#00D4FF]/20"
           }`}
         >
           {isMissing ? (
@@ -55,7 +55,7 @@ function renderInlineTokens(
       return (
         <span
           key={idx}
-          className="mx-0.5 inline-flex items-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-300"
+          className="mx-0.5 inline-flex items-center gap-1 rounded-[2px] border border-[#FF9F43]/40 bg-[#FF9F43]/12 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#FF9F43]"
         >
           [NEED_VERIFY]
         </span>
@@ -64,7 +64,7 @@ function renderInlineTokens(
 
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       return (
-        <strong key={idx} className="font-semibold text-zinc-100">
+        <strong key={idx} className="font-semibold text-[var(--fg-primary)]">
           {part.slice(2, -2)}
         </strong>
       );
@@ -74,7 +74,7 @@ function renderInlineTokens(
       return (
         <code
           key={idx}
-          className="rounded bg-zinc-800/90 px-1.5 py-0.5 font-mono text-[11.5px] text-amber-200"
+          className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[11.5px] text-[#FFB800]"
         >
           {part.slice(1, -1)}
         </code>
@@ -106,7 +106,7 @@ export const RichText: React.FC<RichTextProps> = ({
   const blocks = content.split(/(```[\s\S]*?```)/g);
 
   return (
-    <div className={`space-y-1.5 text-zinc-200 ${compact ? "text-xs leading-relaxed" : "text-[13px] leading-relaxed"} ${className}`}>
+    <div className={`space-y-1.5 text-[var(--fg-primary)] ${compact ? "text-xs leading-[1.55]" : "text-[13.5px] leading-[1.6]"} ${className}`}>
       {blocks.map((block, bIdx) => {
         if (!block) return null;
         if (block.startsWith("```") && block.endsWith("```")) {
@@ -117,14 +117,14 @@ export const RichText: React.FC<RichTextProps> = ({
           return (
             <div
               key={bIdx}
-              className="overflow-hidden rounded-md border border-zinc-800 bg-zinc-950/90"
+              className="overflow-hidden rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-inset)]"
             >
               {lang && (
-                <div className="border-b border-zinc-800 bg-zinc-900/70 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
+                <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--fg-secondary)]">
                   {lang}
                 </div>
               )}
-              <pre className="overflow-x-auto p-2.5 font-mono text-[11.5px] leading-5 text-zinc-200">
+              <pre className="overflow-x-auto p-2.5 font-mono text-[11.5px] leading-5 text-[var(--fg-primary)]">
                 {code}
               </pre>
             </div>

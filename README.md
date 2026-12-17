@@ -14,7 +14,7 @@ Instead of forcing developers into another heavy browser-based Kanban/YAML edito
 
 1. **Plug into your coding harness (`workmesh setup`)** — Install Workmesh MCP, vibe-coder skills, and the interactive `workmesh-builder` agent into **Antigravity (`agy`), Claude Code, OpenCode, Oh My Pi (`omp`), Codex, Cursor**, or universal `~/.agents/skills` in one interactive terminal wizard.
 2. **Design & launch from chat** — Describe what you want in plain language (zero YAML jargon). `workmesh-builder` interviews you one question at a time, pairs distinct host-ready harnesses/models for adversarial review, deploys validated Playbooks + per-role `SOUL.md`/`MEMORY.md`, and returns a clickable War-Room URL.
-3. **Watch & approve in the embedded Web UI (`:3090`)** — The React 19 Workbench focuses on **display, diff inspection, evidence verification, model ROI analytics, and 1-click HITL approval**.
+3. **Watch & approve in the embedded Mission Control Web UI (`:3090`)** — The React 19 Workbench (`tokens.css` Mission Control palette) pairs a Workspace-First layout (collapsible Room Rail `[`, centered `768px` Live Steer Thread View + Collapsible Worker Cards, toggleable 4-tab Inspector `]`, Mission Launchpad) with diff inspection, evidence verification, model ROI analytics, and a contextual HITL Command Dock.
 
 ---
 
@@ -153,7 +153,7 @@ Workmesh ships with 4 validated reference Playbooks ready out of the box (and `w
 - **[Architecture Guide](./docs/ARCHITECTURE.md)** — Binary layout, 3-Tier DAG engine, workspace isolation, persona/memory sync-back, host-aware runner probing, SQLite schema, and Tailscale workers.
 - **[Playbooks & Agent Personas](./docs/PLAYBOOKS.md)** — Chat-first creation vs YAML reference, all 8 stage kinds (including bounded `supervisor`), `SOUL.md`/`MEMORY.md`, skills injection, and validation rules.
 - **[MCP & Harness Integration](./docs/MCP_AND_HARNESSES.md)** — `workmesh setup` internals, generated MCP configs per CLI, HTTP vs stdio MCP, and full reference for all 26 MCP tools, resources, and prompts.
-- **[Web UI & HITL Guide](./docs/WEB_UI_AND_HITL.md)** — Display-first War-Room workbench, live DAG timeline, Debate Matrix, diffs, `?room=` deep-linking, and the slim 3-tab Workbench Overview.
+- **[Web UI & HITL Guide](./docs/WEB_UI_AND_HITL.md)** — Mission Control telemetry theme, Launchpad, collapsible Room Rail (`[`) & Inspector (`]`), keyboard shortcuts, Thread + Worker Cards, Debate Matrix, diffs, `?room=` deep-linking, and contextual HITL Command Dock.
 - **[Design History & Decision Log](./docs/DECISIONS.md)** — Chronological architectural decisions & verified engineering milestones.
 - **[TDAH Batch Factory Quickstart](./docs/TDAH_QUICKSTART.md)** — Runbook for `spec-driven-code-factory` + [`scripts/tdah-init.sh`](./scripts/tdah-init.sh).
 - **[Mework Bridge Extension](./integrations/mework-extension/README.md)** — Optional webhook/DM approval bridge for Mework.

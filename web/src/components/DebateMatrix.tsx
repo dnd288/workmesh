@@ -33,6 +33,7 @@ function severityMeta(sev: string): {
   label: string;
   desc: string;
   headerCls: string;
+  topAccent: string;
   icon: React.ComponentType<{ className?: string }>;
 } {
   switch (sev) {
@@ -40,35 +41,40 @@ function severityMeta(sev: string): {
       return {
         label: "HALLUCINATION",
         desc: "Claims, numbers, or skills fabricated beyond raw evidence",
-        headerCls: "border-rose-500/40 bg-rose-500/10 text-rose-300",
+        headerCls: "border-[#FF4757]/42 bg-[#FF4757]/12 text-[#FF4757]",
+        topAccent: "border-t-[#FF4757]",
         icon: AlertOctagon,
       };
     case "MUST_FIX":
       return {
         label: "MUST_FIX",
         desc: "Missing requirements, contradictions, or logic errors",
-        headerCls: "border-orange-500/40 bg-orange-500/10 text-orange-300",
+        headerCls: "border-[#FF9F43]/38 bg-[#FF9F43]/12 text-[#FF9F43]",
+        topAccent: "border-t-[#FF9F43]",
         icon: ShieldAlert,
       };
     case "RISK":
       return {
         label: "RISK",
         desc: "Hidden assumptions or [NEED_VERIFY] interview/balance flags",
-        headerCls: "border-yellow-500/40 bg-yellow-500/10 text-yellow-300",
+        headerCls: "border-[#FFB800]/36 bg-[#FFB800]/12 text-[#FFB800]",
+        topAccent: "border-t-[#FFB800]",
         icon: AlertTriangle,
       };
     case "JUDGMENT_CALL":
       return {
         label: "JUDGMENT_CALL",
         desc: "Trade-off requiring Option A vs Option B human choice",
-        headerCls: "border-violet-500/40 bg-violet-500/10 text-violet-300",
+        headerCls: "border-[#00D4FF]/35 bg-[#00D4FF]/12 text-[#00D4FF]",
+        topAccent: "border-t-[#00D4FF]",
         icon: Scale,
       };
     default:
       return {
         label: sev || "OTHER",
         desc: "Additional review findings",
-        headerCls: "border-zinc-700 bg-zinc-900 text-zinc-300",
+        headerCls: "border-[var(--border-default)] bg-[var(--bg-inset)] text-[var(--fg-secondary)]",
+        topAccent: "border-t-[var(--border-strong)]",
         icon: HelpCircle,
       };
   }
@@ -159,7 +165,7 @@ export const DebateMatrix: React.FC<DebateMatrixProps> = ({
   return (
     <div className="flex h-full flex-col">
       {/* Top KPI Strip */}
-      <div className="space-y-2 border-b border-zinc-800 bg-zinc-900/40 p-2.5">
+      <div className="space-y-2 border-b border-[var(--border-default)] bg-[var(--bg-elevated)] p-2.5">
         <div className="grid grid-cols-4 gap-1.5">
           {SEVERITY_ORDER.map((sev) => {
             const meta = severityMeta(sev);
@@ -170,20 +176,22 @@ export const DebateMatrix: React.FC<DebateMatrixProps> = ({
                 key={sev}
                 type="button"
                 onClick={() => setSeverityFilter(active ? "ALL" : sev)}
-                className={`rounded border px-2 py-1.5 text-left transition-all ${
+                className={`rounded-[2px] border border-t-2 px-2 py-1.5 text-left transition-colors ${meta.topAccent} ${
                   active
-                    ? "ring-1 ring-sky-400 " + meta.headerCls
-                    : "border-zinc-800 bg-zinc-950/70 hover:border-zinc-700"
+                    ? "border-[#00D4FF] bg-[var(--bg-surface-active)]"
+                    : "border-[var(--border-default)] bg-[var(--bg-inset)] hover:border-[var(--border-strong)]"
                 }`}
               >
-                <div className="font-mono text-[9.5px] font-bold tracking-wide text-zinc-400">
+                <div className="font-mono text-[9.5px] font-bold tracking-[0.04em] text-[var(--fg-secondary)]">
                   {sev === "HALLUCINATION"
                     ? "HALLUC."
                     : sev === "JUDGMENT_CALL"
                     ? "JUDGMENT"
                     : sev}
                 </div>
-                <div className="mt-0.5 font-mono text-sm font-bold text-zinc-100">{count}</div>
+                <div className="mt-0.5 wm-tabular text-sm font-bold text-[var(--fg-primary)]">
+                  {count}
+                </div>
               </button>
             );
           })}
@@ -196,17 +204,17 @@ export const DebateMatrix: React.FC<DebateMatrixProps> = ({
                 key={st}
                 type="button"
                 onClick={() => setStatusFilter(st)}
-                className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+                className={`rounded-[2px] border px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
                   statusFilter === st
-                    ? "border-sky-500/50 bg-sky-500/15 text-sky-300"
-                    : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200"
+                    ? "border-[#00D4FF] bg-[var(--bg-surface-active)] text-[#00D4FF]"
+                    : "border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
                 }`}
               >
                 {st}
               </button>
             ))}
           </div>
-          <span className="font-mono text-[10px] text-zinc-400">
+          <span className="wm-tabular text-[10px] text-[var(--fg-secondary)]">
             {counts.openCount} open / {findings.length} total
           </span>
         </div>

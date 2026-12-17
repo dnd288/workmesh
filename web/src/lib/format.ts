@@ -59,10 +59,10 @@ export function formatRelativeTime(iso?: string): string {
 export function statusPillClass(status: string): string {
   switch (status.toUpperCase()) {
     case "RUNNING":
-      return "bg-sky-500/15 text-sky-300 border-sky-500/40";
+      return "bg-[#00D4FF]/12 text-[#00D4FF] border-[#00D4FF]/35";
     case "WAITING_HITL":
     case "NEEDS_HITL":
-      return "bg-amber-500/15 text-amber-300 border-amber-500/40";
+      return "bg-[#FF9F43]/12 text-[#FF9F43] border-[#FF9F43]/38";
     case "APPROVED":
     case "MERGED":
     case "SUCCEEDED":
@@ -71,28 +71,28 @@ export function statusPillClass(status: string): string {
     case "ACCEPTED":
     case "RESOLVED_BY_HITL":
     case "ONLINE":
-      return "bg-emerald-500/15 text-emerald-300 border-emerald-500/40";
+      return "bg-[#26DE81]/12 text-[#26DE81] border-[#26DE81]/34";
     case "FAILED":
     case "TIMED_OUT":
     case "HALLUCINATION":
-      return "bg-rose-500/15 text-rose-300 border-rose-500/40";
+      return "bg-[#FF4757]/13 text-[#FF4757] border-[#FF4757]/42";
     case "FINISHING_EARLY":
     case "EARLY_FINISHED":
     case "INTERRUPTED":
     case "MUST_FIX":
-      return "bg-orange-500/15 text-orange-300 border-orange-500/40";
+      return "bg-[#FF9F43]/12 text-[#FF9F43] border-[#FF9F43]/38";
     case "RISK":
-      return "bg-yellow-500/15 text-yellow-300 border-yellow-500/40";
+      return "bg-[#FFB800]/12 text-[#FFB800] border-[#FFB800]/36";
     case "JUDGMENT_CALL":
-      return "bg-violet-500/15 text-violet-300 border-violet-500/40";
+      return "bg-[#00D4FF]/12 text-[#33DFFF] border-[#00D4FF]/35";
     case "CANCELLED":
     case "SKIPPED":
     case "DISMISSED":
     case "REJECTED_WITH_REASON":
     case "OFFLINE":
-      return "bg-zinc-800 text-zinc-400 border-zinc-700";
+      return "bg-[#080D18] text-[#8BA3C7] border-[#1E3A5F]";
     default:
-      return "bg-zinc-800/80 text-zinc-300 border-zinc-700";
+      return "bg-[#080D18] text-[#8BA3C7] border-[#162035]";
   }
 }
 

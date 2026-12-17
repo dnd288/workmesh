@@ -122,17 +122,17 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
   const missingCites = stageExec?.missingCites ?? [];
 
   const cardBorder = isRunning
-    ? "border-sky-500/50 bg-sky-950/15"
+    ? "border-[#00D4FF]/45 border-t-[#00D4FF] bg-[var(--bg-elevated)]"
     : isFailed
-    ? "border-rose-500/40 bg-rose-950/15"
-    : isGate
-    ? "border-emerald-500/30 bg-zinc-900/70"
-    : "border-zinc-800 bg-zinc-900/65 hover:border-zinc-700";
+    ? "border-[#FF4757]/45 border-t-[#FF4757] bg-[#2D0B12]/35"
+    : isGate && isSucceeded
+    ? "border-[var(--border-default)] border-t-[#26DE81] bg-[var(--bg-surface)]"
+    : "border-[var(--border-default)] border-t-[var(--border-strong)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]";
 
   return (
-    <div className={`rounded-md border transition-colors ${cardBorder}`}>
+    <div className={`rounded-[4px] border border-t-2 transition-colors ${cardBorder}`}>
       {/* Header row (expand toggle + Inspect action as sibling buttons) */}
-      <div className="flex items-center justify-between gap-2 px-2.5 py-2">
+      <div className="flex items-center justify-between gap-2 px-3 py-2">
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
@@ -140,13 +140,13 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
           aria-expanded={expanded}
         >
           {expanded ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--fg-secondary)]" />
           ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--fg-secondary)]" />
           )}
 
           <span
-            className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${statusPillClass(
+            className={`inline-flex shrink-0 items-center gap-1 rounded-[2px] border px-1.5 py-0.5 font-mono text-[9.5px] font-semibold ${statusPillClass(
               status
             )}`}
           >
@@ -159,10 +159,10 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
           <span
             className={`inline-flex shrink-0 items-center gap-1 font-mono text-[11px] font-bold ${
               isCmdGate
-                ? "text-emerald-300"
+                ? "text-[#26DE81]"
                 : isDecisionGate
-                ? "text-violet-300"
-                : "text-sky-300"
+                ? "text-[#00D4FF]"
+                : "text-[#00D4FF]"
             }`}
           >
             {isCmdGate ? (
@@ -176,14 +176,14 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
           </span>
 
           {actorName && !isGate && (
-            <span className="hidden truncate text-[11px] text-zinc-400 sm:inline">
+            <span className="hidden truncate text-[11px] text-[var(--fg-secondary)] sm:inline">
               {actorName}
             </span>
           )}
 
           {runnerLabel && (
             <span
-              className="truncate rounded border border-zinc-700/80 bg-zinc-950 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-300"
+              className="truncate rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--fg-secondary)]"
               title={runnerLabel}
             >
               {runnerLabel}
@@ -191,7 +191,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
           )}
 
           {durationLabel && (
-            <span className="ml-auto shrink-0 font-mono text-[10px] text-zinc-400">
+            <span className="ml-auto shrink-0 wm-tabular text-[10px] text-[#FFB800]">
               {durationLabel}
             </span>
           )}
@@ -204,7 +204,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
               e.stopPropagation();
               onInspect(stageExec.id);
             }}
-            className="inline-flex shrink-0 items-center gap-1 rounded border border-zinc-700/80 bg-zinc-950 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-300 transition-colors hover:border-sky-500/50 hover:text-sky-200"
+            className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--fg-secondary)] transition-colors hover:border-[#00D4FF]/55 hover:text-[#00D4FF]"
             title="Inspect execution attempts & ROI"
           >
             <ExternalLink className="h-2.5 w-2.5" />
@@ -213,30 +213,36 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
         )}
       </div>
 
+      {isRunning && (
+        <div className="wm-activity-bar mx-3 mb-2">
+          <div className="wm-activity-fill" />
+        </div>
+      )}
+
       {/* Collapsed 2-line preview */}
       {!expanded && (
         <div
           onClick={() => setExpanded(true)}
-          className="cursor-pointer border-t border-zinc-800/70 px-2.5 py-1.5"
+          className="cursor-pointer border-t border-[var(--border-subtle)] px-3 py-2"
         >
           {stageExec?.taskSummary && (
-            <div className="mb-0.5 truncate text-[10.5px] text-zinc-400" title={stageExec.taskSummary}>
-              <span className="font-mono text-zinc-500">Task:</span> {stageExec.taskSummary}
+            <div className="mb-1 truncate text-[11px] text-[var(--fg-secondary)]" title={stageExec.taskSummary}>
+              <span className="font-mono text-[var(--fg-tertiary)]">Task:</span> {stageExec.taskSummary}
             </div>
           )}
 
           {previewText ? (
-            <p className="line-clamp-2 text-[11px] leading-relaxed text-zinc-300">
+            <p className="line-clamp-2 text-[12px] leading-relaxed text-[var(--fg-secondary)]">
               {previewText}
             </p>
           ) : isRunning ? (
-            <p className="text-[11px] italic text-sky-300/80">
+            <p className="text-[11px] italic text-[#00D4FF]/85">
               Running worker turn…
             </p>
           ) : null}
 
           {citations.length > 0 && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-1">
+            <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-[var(--border-subtle)] pt-1.5">
               {citations.slice(0, 6).map((evKey) => {
                 const tag = formatEvTag(evKey);
                 return (
@@ -247,14 +253,14 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
                       e.stopPropagation();
                       onCitationClick(evKey);
                     }}
-                    className="rounded border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[9.5px] text-cyan-300 hover:border-cyan-400 hover:bg-cyan-500/20"
+                    className="rounded-[2px] border border-[#00D4FF]/35 bg-[#00D4FF]/10 px-1.5 py-0.5 font-mono text-[9.5px] text-[#00D4FF] hover:border-[#00D4FF] hover:bg-[#00D4FF]/20"
                   >
                     [{tag}]
                   </button>
                 );
               })}
               {citations.length > 6 && (
-                <span className="font-mono text-[9.5px] text-zinc-500">
+                <span className="wm-tabular text-[9.5px] text-[var(--fg-tertiary)]">
                   +{citations.length - 6}
                 </span>
               )}
@@ -265,10 +271,10 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
 
       {/* Expanded detail view */}
       {expanded && (
-        <div className="space-y-2 border-t border-zinc-800/80 px-3 py-2.5">
+        <div className="space-y-2 border-t border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-2.5">
           {stageExec?.taskSummary && (
-            <div className="rounded border border-zinc-800 bg-zinc-950/70 px-2 py-1 text-[11px] text-zinc-300">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
+            <div className="rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] text-[var(--fg-primary)]">
+              <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--fg-tertiary)]">
                 Task:{" "}
               </span>
               {stageExec.taskSummary}
@@ -280,23 +286,24 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
               content={message.summaryMd}
               onCitationClick={onCitationClick}
               missingCites={missingCites}
+              compact
             />
           )}
 
           {streamingDelta?.text && (!message || isRunning) && (
-            <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded border border-sky-500/30 bg-zinc-950/80 p-2 font-mono text-[11px] leading-relaxed text-zinc-200">
+            <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-[2px] border border-[#00D4FF]/35 bg-[var(--bg-default)] p-2.5 font-mono text-[11px] leading-relaxed text-[var(--fg-primary)]">
               {streamingDelta.text}
             </pre>
           )}
 
           {missingCites.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 rounded border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[10.5px] text-rose-300">
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <div className="flex flex-wrap items-center gap-1.5 rounded-[2px] border border-[#FF4757]/42 bg-[#FF4757]/12 px-2 py-1 text-[10.5px] text-[#FF9CA5]">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#FF4757]" />
               <span className="font-semibold">Missing-cite:</span>
               {missingCites.map((mc, i) => (
                 <code
                   key={i}
-                  className="rounded bg-rose-950/80 px-1 py-0.5 font-mono text-[9.5px] text-rose-200"
+                  className="rounded-[2px] bg-[var(--bg-default)] px-1 py-0.5 font-mono text-[9.5px] text-[#FF9CA5]"
                 >
                   [{mc}]
                 </code>

@@ -74,28 +74,28 @@ function rowColors(rowType: string): { left: string; right: string; badge: strin
   const t = rowType.toLowerCase();
   if (t === "add" || t === "insert" || t === "added") {
     return {
-      left: "bg-zinc-950/60 text-zinc-600",
-      right: "bg-emerald-950/40 text-emerald-200",
+      left: "bg-[var(--bg-inset)] text-[var(--fg-tertiary)]",
+      right: "bg-[var(--diff-add-bg)] text-[var(--diff-add-fg)]",
       badge: "+",
     };
   }
   if (t === "remove" || t === "delete" || t === "del" || t === "removed") {
     return {
-      left: "bg-rose-950/40 text-rose-200",
-      right: "bg-zinc-950/60 text-zinc-600",
+      left: "bg-[var(--diff-del-bg)] text-[var(--diff-del-fg)]",
+      right: "bg-[var(--bg-inset)] text-[var(--fg-tertiary)]",
       badge: "-",
     };
   }
   if (t === "change" || t === "replace" || t === "modified") {
     return {
-      left: "bg-rose-950/30 text-rose-200",
-      right: "bg-emerald-950/30 text-emerald-200",
+      left: "bg-[var(--diff-del-bg)] text-[var(--diff-del-fg)]",
+      right: "bg-[var(--diff-add-bg)] text-[var(--diff-add-fg)]",
       badge: "~",
     };
   }
   return {
-    left: "text-zinc-300",
-    right: "text-zinc-300",
+    left: "text-[var(--fg-secondary)]",
+    right: "text-[var(--fg-secondary)]",
     badge: " ",
   };
 }
@@ -474,9 +474,9 @@ export const ArtifactDiff: React.FC<ArtifactDiffProps> = ({
                       className="grid min-w-[620px] grid-cols-2 border-b border-zinc-900/80 last:border-b-0"
                     >
                       <div
-                        className={`flex border-r border-zinc-800/80 ${colors.left}`}
+                        className={`flex border-r border-[var(--border-subtle)] ${colors.left}`}
                       >
-                        <span className="w-9 shrink-0 select-none border-r border-zinc-800/60 px-1.5 py-0.5 text-right text-[10px] text-zinc-600">
+                        <span className="w-9 shrink-0 select-none border-r border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 text-right wm-tabular text-[10px] text-[var(--fg-tertiary)]">
                           {row.leftLine ?? ""}
                         </span>
                         <pre className="min-w-0 flex-1 whitespace-pre-wrap break-all px-2 py-0.5">
@@ -484,7 +484,7 @@ export const ArtifactDiff: React.FC<ArtifactDiffProps> = ({
                         </pre>
                       </div>
                       <div className={`flex ${colors.right}`}>
-                        <span className="w-9 shrink-0 select-none border-r border-zinc-800/60 px-1.5 py-0.5 text-right text-[10px] text-zinc-600">
+                        <span className="w-9 shrink-0 select-none border-r border-[var(--border-subtle)] bg-[var(--bg-inset)] px-1.5 py-0.5 text-right wm-tabular text-[10px] text-[var(--fg-tertiary)]">
                           {row.rightLine ?? ""}
                         </span>
                         <pre className="min-w-0 flex-1 whitespace-pre-wrap break-all px-2 py-0.5">

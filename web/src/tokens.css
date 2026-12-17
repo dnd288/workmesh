@@ -1,0 +1,179 @@
+/* Workmesh Mission Control — Semantic & Design Tokens
+ * Strict adherence to Mission Control Design System (DESIGN.md + tokens.css schema).
+ * Structured for 1:1 porting into React 19 + Tailwind v4 (@theme inline compatible).
+ */
+
+:root {
+  /* ==========================================================================
+     1. Mission Control Core Palette (DESIGN.md)
+     ========================================================================== */
+  --bg-default: #0B1120;
+  --bg-surface: #111827;
+  --bg-surface-hover: #1A2535;
+  --bg-surface-active: #1E3A5F;
+  --bg-elevated: #141E30;
+  --bg-inset: #080D18;
+
+  --border-default: #1E3A5F;
+  --border-subtle: #162035;
+  --border-strong: #2B4C7E;
+
+  --data-primary: #FFB800;         /* Primary telemetry amber */
+  --data-secondary: #00D4FF;       /* Active / live cyan */
+  --data-success: #26DE81;         /* Nominal green */
+  --data-alert-warning: #FF9F43;   /* Warning / HITL amber */
+  --data-alert-critical: #FF4757;  /* Critical alert red */
+
+  --fg-primary: #E8F0FE;           /* High-contrast primary copy */
+  --fg-secondary: #8BA3C7;         /* Labels & descriptors */
+  --fg-tertiary: #4A6080;          /* Non-critical timestamps & grid metadata */
+
+  /* ==========================================================================
+     2. Design System 2.0 Schema Aliases
+     ========================================================================== */
+  --bg: var(--bg-default);
+  --surface: var(--bg-surface);
+  --surface-warm: var(--bg-surface-hover);
+  --fg: var(--fg-primary);
+  --fg-2: var(--fg-secondary);
+  --muted: var(--fg-tertiary);
+  --meta: var(--data-secondary);
+  --border: var(--border-default);
+  --border-soft: var(--border-subtle);
+  --accent: var(--data-secondary);
+  --accent-on: #06101D;
+  --accent-hover: #33DFFF;
+  --accent-active: #00B8DF;
+  --success: var(--data-success);
+  --warn: var(--data-alert-warning);
+  --danger: var(--data-alert-critical);
+
+  /* ==========================================================================
+     3. Typography & Modular Scale
+     ========================================================================== */
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --font-display: var(--font-sans);
+  --font-body: var(--font-sans);
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+
+  --text-micro: 10px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-base: 14px;
+  --text-lg: 16px;
+  --text-xl: 18px;
+  --text-2xl: 24px;
+  --text-3xl: 32px;
+  --text-display: 48px;
+
+  --leading-none: 1;
+  --leading-tight: 1.2;
+  --leading-snug: 1.4;
+  --leading-body: 1.6;
+
+  --tracking-display: -0.02em;
+  --tracking-tight: -0.01em;
+  --tracking-label: 0.08em;
+  --tracking-badge: 0.05em;
+
+  /* ==========================================================================
+     4. 4px Baseline Spacing Grid
+     ========================================================================== */
+  --space-0: 0px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* ==========================================================================
+     5. Functional Radii (strictly <= 4px per Mission Control)
+     ========================================================================== */
+  --radius-xs: 2px;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 4px;
+  --radius-badge: 2px;
+  --radius-panel: 4px;
+
+  /* ==========================================================================
+     6. Elevation, Focus & Motion Curves
+     ========================================================================== */
+  --elev-flat: none;
+  --elev-ring: 0 0 0 1px var(--border-default);
+  --shadow-popover: 0 12px 32px rgba(4, 8, 18, 0.72), 0 0 0 1px var(--border-default);
+  --shadow-modal: 0 24px 64px rgba(3, 6, 15, 0.85), 0 0 0 1px var(--border-strong);
+
+  --focus-ring: 0 0 0 2px var(--bg-default), 0 0 0 4px rgba(0, 212, 255, 0.45);
+  --focus-ring-amber: 0 0 0 2px var(--bg-default), 0 0 0 4px rgba(255, 184, 0, 0.45);
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-standard: var(--ease-out);
+
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-slow: 240ms;
+
+  /* ==========================================================================
+     7. Workmesh Domain Semantic Tokens
+     ========================================================================== */
+  /* Operational statuses */
+  --status-running-fg: #00D4FF;
+  --status-running-bg: rgba(0, 212, 255, 0.12);
+  --status-running-border: rgba(0, 212, 255, 0.35);
+
+  --status-nominal-fg: #26DE81;
+  --status-nominal-bg: rgba(38, 222, 129, 0.12);
+  --status-nominal-border: rgba(38, 222, 129, 0.34);
+
+  --status-hitl-fg: #FF9F43;
+  --status-hitl-bg: rgba(255, 159, 67, 0.12);
+  --status-hitl-border: rgba(255, 159, 67, 0.38);
+
+  --status-critical-fg: #FF4757;
+  --status-critical-bg: rgba(255, 71, 87, 0.13);
+  --status-critical-border: rgba(255, 71, 87, 0.42);
+
+  --status-amber-fg: #FFB800;
+  --status-amber-bg: rgba(255, 184, 0, 0.12);
+  --status-amber-border: rgba(255, 184, 0, 0.36);
+
+  --status-muted-fg: #8BA3C7;
+  --status-muted-bg: rgba(139, 163, 199, 0.08);
+  --status-muted-border: #1E3A5F;
+
+  /* Git Diff Hunk Tokens */
+  --diff-add-bg: rgba(38, 222, 129, 0.10);
+  --diff-add-gutter: rgba(38, 222, 129, 0.18);
+  --diff-add-fg: #7EF0B4;
+
+  --diff-del-bg: rgba(255, 71, 87, 0.10);
+  --diff-del-gutter: rgba(255, 71, 87, 0.18);
+  --diff-del-fg: #FF8C97;
+
+  --diff-hunk-bg: rgba(0, 212, 255, 0.07);
+  --diff-hunk-fg: #00D4FF;
+
+  /* Layout & Layering Scale */
+  --wm-topbar-h: 46px;
+  --wm-rail-w: 264px;
+  --wm-rail-collapsed-w: 52px;
+  --wm-inspector-w: 420px;
+  --wm-thread-max-w: 768px;
+
+  --z-base: 1;
+  --z-sticky: 10;
+  --z-rail: 20;
+  --z-drawer: 30;
+  --z-topbar: 40;
+  --z-popover: 50;
+  --z-modal: 60;
+}

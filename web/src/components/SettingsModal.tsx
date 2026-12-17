@@ -103,6 +103,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
   const handleCopy = async (id: string, value: string) => {
     const ok = await copyToClipboard(value);
     if (ok) {
@@ -338,16 +348,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 shadow-2xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#03060F]/80 p-4 backdrop-blur-sm"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-[4px] border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-[var(--shadow-modal)]">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900/70 px-4 py-3">
+        <div className="flex items-center justify-between border-b border-[var(--border-default)] bg-[var(--bg-elevated)] px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <Layers className="h-4 w-4 text-sky-400" />
+            <Layers className="h-4 w-4 text-[#00D4FF]" />
             <div>
-              <h2 className="text-sm font-bold text-zinc-100">Workmesh Workbench Overview</h2>
-              <p className="text-[11px] text-zinc-400">
-                Display-first view · Configure workflows via chat in your coding harness
+              <h2 className="text-sm font-bold text-[var(--fg-primary)]">
+                Workmesh Playbooks &amp; Harness Registry
+              </h2>
+              <p className="text-[11px] text-[var(--fg-secondary)]">
+                Display-first view · Configure workflows via chat in your coding harness · Esc to close
               </p>
             </div>
           </div>
@@ -355,7 +372,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded border border-zinc-800 bg-zinc-900 p-1.5 text-zinc-400 hover:text-zinc-100"
+            className="rounded-[2px] border border-[var(--border-default)] bg-[var(--bg-inset)] p-1.5 text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--fg-primary)]"
+            aria-label="Close Settings modal"
           >
             <X className="h-4 w-4" />
           </button>
