@@ -64,9 +64,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [agyModels, setAgyModels] = useState<CLIModelOption[]>([]);
   const [refreshingAgyModels, setRefreshingAgyModels] = useState(false);
 
-  // Playbook Roles editing
+  // Playbook Agents Studio state
   const [selectedPbId, setSelectedPbId] = useState<string>("");
-  const [roleDrafts, setRoleDrafts] = useState<Record<string, string>>({});
+  const [selectedRoleId, setSelectedRoleId] = useState<string>("");
+  const [creatingRole, setCreatingRole] = useState(false);
+  const [newRoleId, setNewRoleId] = useState("");
+  const [agentLabel, setAgentLabel] = useState("");
+  const [agentMention, setAgentMention] = useState("");
+  const [agentProfile, setAgentProfile] = useState("");
+  const [agentSkills, setAgentSkills] = useState<string[]>([]);
+  const [agentArtifactsText, setAgentArtifactsText] = useState("");
+  const [agentSoulMd, setAgentSoulMd] = useState("");
+  const [agentMemoryMd, setAgentMemoryMd] = useState("");
+
+  // Inline Skill Editor drawer state
+  const [skillDrawerOpen, setSkillDrawerOpen] = useState(false);
+  const [skillDraftSlug, setSkillDraftSlug] = useState("");
+  const [skillDraftScope, setSkillDraftScope] = useState<"shared" | "role">("shared");
+  const [skillDraftContent, setSkillDraftContent] = useState("");
 
   // Save / Probe feedback
   const [saving, setSaving] = useState(false);
@@ -107,11 +122,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       res.playbooks.find((p) => p.id === selectedPbId) ?? res.playbooks[0];
     if (activePb) {
       setSelectedPbId(activePb.id);
-      const map: Record<string, string> = {};
-      for (const [roleId, role] of Object.entries(activePb.roles)) {
-        map[roleId] = role.profile;
-      }
-      setRoleDrafts(map);
+      const roleKeys = Object.keys(activePb.roles).sort();
+      const nextRole =
+        selectedRoleId && activePb.roles[selectedRoleId]
+          ? selectedRoleId
+          : roleKeys[0] ?? "";
+      setSelectedRoleId(nextRole);
     }
   };
 
@@ -140,14 +156,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     [data?.playbooks, selectedPbId]
   );
 
+  const loadAgentDraft = (pb: Playbook | undefined, roleId: string, src: SettingsResponse | null) => {
+    if (!pb || !roleId || !pb.roles[roleId]) return;
+    const role = pb.roles[roleId]!;
+    const persona = src?.playbookPersonas?.[pb.id]?.[roleId];
+    setAgentLabel(persona?.label || role.label || roleId);
+    setAgentMention(persona?.mention || role.mention || `@${roleId}`);
+    setAgentProfile(persona?.profile || role.profile || "");
+    setAgentSkills([...(persona?.skills ?? role.skills ?? [])]);
+    setAgentArtifactsText((persona?.canWriteArtifacts ?? role.canWriteArtifacts ?? []).join(", "));
+    setAgentSoulMd(persona?.soulMd ?? "");
+    setAgentMemoryMd(persona?.memoryMd ?? "");
+  };
+
   useEffect(() => {
-    if (!selectedPlaybook) return;
-    const map: Record<string, string> = {};
-    for (const [roleId, role] of Object.entries(selectedPlaybook.roles)) {
-      map[roleId] = role.profile;
+    if (!selectedPlaybook || creatingRole) return;
+    const roleKeys = Object.keys(selectedPlaybook.roles).sort();
+    const targetRole =
+      selectedRoleId && selectedPlaybook.roles[selectedRoleId]
+        ? selectedRoleId
+        : roleKeys[0] ?? "";
+    if (targetRole !== selectedRoleId) {
+      setSelectedRoleId(targetRole);
     }
-    setRoleDrafts(map);
-  }, [selectedPlaybook]);
+    if (targetRole) {
+      loadAgentDraft(selectedPlaybook, targetRole, data);
+    }
+  }, [selectedPlaybook, selectedRoleId, data, creatingRole]);
 
   const providerSettings = useMemo(
     () => (data?.settings ?? []).filter((s) => s.group === "providers"),
@@ -324,34 +359,179 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onSaved(latest);
       setBanner({
         kind: "ok",
-        text: `Saved ${Object.keys(latest.runtimeProfiles.profiles).length} profiles to ${latest.profilesPath} & hot-reloaded.`,
+        text: `Saved ${Object.keys(latest.runtimeProfiles.profiles).length} runners to ${latest.profilesPath} & hot-reloaded.`,
       });
     } catch (err) {
       setBanner({
         kind: "err",
-        text: err instanceof Error ? err.message : "Failed to save profiles",
+        text: err instanceof Error ? err.message : "Failed to save runners",
       });
     } finally {
       setSaving(false);
     }
   };
 
-  const handleSaveRoles = async () => {
+  const beginCreateRole = () => {
+    if (!rpDraft) return;
+    const firstRunner = Object.keys(rpDraft.profiles).sort()[0] ?? "";
+    setCreatingRole(true);
+    setNewRoleId("");
+    setAgentLabel("");
+    setAgentMention("");
+    setAgentProfile(firstRunner);
+    setAgentSkills(["citation-discipline"]);
+    setAgentArtifactsText("");
+    setAgentSoulMd(
+      "# Agent Soul\n\nDescribe this agent's identity, responsibilities, evidence rules, and boundaries.\n"
+    );
+    setAgentMemoryMd("## Durable Decisions & Lessons\n");
+    setBanner(null);
+  };
+
+  const handleSaveAgentRole = async () => {
     if (!selectedPlaybook) return;
+    const targetId = creatingRole
+      ? newRoleId
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]+/g, "_")
+      : selectedRoleId;
+    if (!targetId) {
+      setBanner({ kind: "err", text: "Role ID is required (lowercase letters, digits, _ or -)." });
+      return;
+    }
     setSaving(true);
     setBanner(null);
     try {
-      const latest = await api.updatePlaybookRoles(selectedPlaybook.id, roleDrafts);
+      const canWriteArtifacts = agentArtifactsText
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const latest = await api.upsertPlaybookRole(selectedPlaybook.id, targetId, {
+        label: agentLabel.trim() || targetId,
+        mention: agentMention.trim() || `@${targetId}`,
+        profile: agentProfile,
+        skills: agentSkills,
+        canWriteArtifacts,
+        soulMd: agentSoulMd,
+        memoryMd: agentMemoryMd,
+      });
+      setCreatingRole(false);
+      setSelectedRoleId(targetId);
       applySettingsPayload(latest);
+      loadAgentDraft(
+        latest.playbooks.find((p) => p.id === selectedPlaybook.id),
+        targetId,
+        latest
+      );
       onSaved(latest);
       setBanner({
         kind: "ok",
-        text: `Saved role profile mapping for ${selectedPlaybook.id} & reloaded engine.`,
+        text: `Saved agent @${targetId} (${agentProfile}) with SOUL.md, MEMORY.md & ${agentSkills.length} skill(s) → hot-reloaded.`,
       });
     } catch (err) {
       setBanner({
         kind: "err",
-        text: err instanceof Error ? err.message : "Failed to update playbook roles",
+        text: err instanceof Error ? err.message : "Failed to save playbook agent",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteAgentRole = async (roleId: string) => {
+    if (!selectedPlaybook) return;
+    setSaving(true);
+    setBanner(null);
+    try {
+      const latest = await api.deletePlaybookRole(selectedPlaybook.id, roleId);
+      const updatedPb = latest.playbooks.find((p) => p.id === selectedPlaybook.id);
+      const nextFirst = updatedPb ? Object.keys(updatedPb.roles).sort()[0] ?? "" : "";
+      setCreatingRole(false);
+      setSelectedRoleId(nextFirst);
+      applySettingsPayload(latest);
+      if (nextFirst) {
+        loadAgentDraft(updatedPb, nextFirst, latest);
+      }
+      onSaved(latest);
+      setBanner({
+        kind: "ok",
+        text: `Deleted agent @${roleId} from ${selectedPlaybook.id}.`,
+      });
+    } catch (err) {
+      setBanner({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Cannot delete agent role",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openSkillEditor = (slug = "", scope: "shared" | "role" = "shared", content = "") => {
+    setSkillDraftSlug(slug);
+    setSkillDraftScope(scope);
+    setSkillDraftContent(
+      content ||
+        `---\nname: ${slug || "my-custom-skill"}\ndescription: Reusable procedural skill loaded into the runner folder.\n---\n# Protocol\n\n1. Step-by-step instructions...\n`
+    );
+    setSkillDrawerOpen(true);
+  };
+
+  const handleSaveSkillDoc = async () => {
+    const slug = skillDraftSlug
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-");
+    if (!slug) {
+      setBanner({ kind: "err", text: "Skill slug is required." });
+      return;
+    }
+    setSaving(true);
+    setBanner(null);
+    try {
+      const payload =
+        skillDraftScope === "role" && selectedPlaybook && selectedRoleId && !creatingRole
+          ? {
+              content: skillDraftContent,
+              playbookId: selectedPlaybook.id,
+              roleId: selectedRoleId,
+            }
+          : { content: skillDraftContent };
+      const latest = await api.saveSkill(slug, payload);
+      applySettingsPayload(latest);
+      onSaved(latest);
+      if (!agentSkills.includes(slug)) {
+        setAgentSkills((prev) => [...prev, slug]);
+      }
+      setSkillDrawerOpen(false);
+      setBanner({
+        kind: "ok",
+        text: `Saved ${skillDraftScope === "role" ? "role-local" : "shared"} skill "${slug}" (${skillDraftScope === "role" ? "attach & click Save Agent Role to bind" : "ready to attach"}).`,
+      });
+    } catch (err) {
+      setBanner({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Failed to save skill",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteSkillDoc = async (slug: string) => {
+    setSaving(true);
+    setBanner(null);
+    try {
+      const latest = await api.deleteSkill(slug);
+      applySettingsPayload(latest);
+      onSaved(latest);
+      setAgentSkills((prev) => prev.filter((s) => s !== slug));
+      setBanner({ kind: "ok", text: `Deleted shared skill "${slug}".` });
+    } catch (err) {
+      setBanner({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Cannot delete skill",
       });
     } finally {
       setSaving(false);
@@ -604,11 +784,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-bold text-zinc-100">
-                Workmesh Settings &amp; Provider Center
+                Workmesh Runners, Playbook Agents &amp; System 1
               </h2>
               <p className="font-mono text-[10.5px] text-zinc-400">
-                Hot-reloads immediately without server restart · Secrets stored mode 0600 in{" "}
-                {data?.secretsPath || "data/secrets.env"}
+                Runners ({data?.profilesPath || "configs/runtime-profiles.yaml"}) · Agents (
+                {data?.agentsDir || "agents"}) · Secrets mode 0600 (
+                {data?.secretsPath || "data/secrets.env"})
               </p>
             </div>
           </div>
@@ -635,9 +816,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="grid grid-cols-4 border-b border-zinc-800 bg-zinc-900/40">
           {(
             [
+              { id: "roles", label: "Playbook Agents", icon: Workflow },
+              { id: "profiles", label: "Runners & Harnesses", icon: Cpu },
               { id: "keys", label: "System 1 & Keys", icon: KeyRound },
-              { id: "profiles", label: "Providers & Profiles", icon: Cpu },
-              { id: "roles", label: "Playbook Roles", icon: Workflow },
               { id: "integrations", label: "Integrations", icon: Plug },
             ] as const
           ).map((t) => {
@@ -1448,99 +1629,417 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   ) : (
                     <Save className="h-3.5 w-3.5" />
                   )}
-                  <span>Save Profiles &amp; Hot-Reload</span>
+                  <span>Save Runners &amp; Hot-Reload</span>
                 </button>
               </div>
             </div>
           ) : tab === "roles" ? (
             <div className="space-y-4">
-              <div className="flex flex-wrap gap-1.5">
-                {data.playbooks.map((pb) => (
-                  <button
-                    key={pb.id}
-                    type="button"
-                    onClick={() => setSelectedPbId(pb.id)}
-                    className={`rounded-md border px-3 py-1.5 text-left transition-colors ${
-                      pb.id === selectedPbId
-                        ? "border-sky-500/60 bg-sky-500/15 text-sky-200"
-                        : "border-zinc-800 bg-zinc-900/50 text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    <div className="font-mono text-[11px] font-bold">{pb.id}</div>
-                    <div className="text-[10px] opacity-80">{pb.workspaceMode}</div>
-                  </button>
-                ))}
+              {/* Playbook Selector Pills */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {data.playbooks.map((pb) => (
+                    <button
+                      key={pb.id}
+                      type="button"
+                      onClick={() => {
+                        setCreatingRole(false);
+                        setSelectedPbId(pb.id);
+                        const first = Object.keys(pb.roles).sort()[0] ?? "";
+                        setSelectedRoleId(first);
+                        loadAgentDraft(pb, first, data);
+                      }}
+                      className={`rounded-md border px-3 py-1.5 text-left transition-colors ${
+                        pb.id === selectedPbId
+                          ? "border-sky-500/60 bg-sky-500/15 text-sky-200"
+                          : "border-zinc-800 bg-zinc-900/50 text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      <div className="font-mono text-[11px] font-bold">{pb.id}</div>
+                      <div className="text-[10px] opacity-80">
+                        {Object.keys(pb.roles).length} agents · {pb.workspaceMode}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={beginCreateRole}
+                  className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>New Agent Role</span>
+                </button>
               </div>
 
               {selectedPlaybook && (
-                <div className="space-y-2.5 rounded-lg border border-zinc-800 bg-zinc-900/40 p-3.5">
-                  <div className="mb-2 border-b border-zinc-800 pb-2">
-                    <div className="text-xs font-bold text-zinc-100">
-                      {selectedPlaybook.name}
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                  {/* Left: Roles list in selected Playbook */}
+                  <div className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-900/40 p-3 lg:col-span-4">
+                    <div className="border-b border-zinc-800 pb-2">
+                      <div className="text-xs font-bold text-zinc-100">
+                        {selectedPlaybook.name}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[10px] text-zinc-400">
+                        Each role has Name, @mention, SOUL.md, MEMORY.md, Skills &amp; Runner.
+                      </div>
                     </div>
-                    <div className="font-mono text-[10.5px] text-zinc-400">
-                      Assign which runtime profile runs each Playbook role. Changes persist to
-                      YAML &amp; hot-reload immediately.
+
+                    <div className="space-y-1.5">
+                      {Object.entries(selectedPlaybook.roles)
+                        .sort(([a], [b]) => a.localeCompare(b))
+                        .map(([roleId, role]) => {
+                          const persona = data.playbookPersonas?.[selectedPlaybook.id]?.[roleId];
+                          const active = !creatingRole && selectedRoleId === roleId;
+                          const runnerProf = rpDraft.profiles[role.profile];
+                          const skillCnt =
+                            (role.skills?.length ?? 0) + (persona?.localSkills?.length ?? 0);
+                          return (
+                            <button
+                              key={roleId}
+                              type="button"
+                              onClick={() => {
+                                setCreatingRole(false);
+                                setSelectedRoleId(roleId);
+                                loadAgentDraft(selectedPlaybook, roleId, data);
+                              }}
+                              className={`w-full rounded-md border px-2.5 py-2 text-left transition-colors ${
+                                active
+                                  ? "border-sky-500/60 bg-sky-500/15 text-sky-100"
+                                  : "border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="font-mono text-[11px] font-bold text-sky-300">
+                                  {role.mention || `@${roleId}`}
+                                </span>
+                                <span className="rounded bg-zinc-900 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-400">
+                                  {role.profile}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 truncate text-xs font-semibold">
+                                {role.label}
+                              </div>
+                              <div className="mt-1 flex flex-wrap gap-1 font-mono text-[9.5px] text-zinc-500">
+                                <span>id: {roleId}</span>
+                                <span>·</span>
+                                <span>
+                                  {runnerProf?.executor || "?"}
+                                  {runnerProf?.model ? `/${runnerProf.model}` : ""}
+                                </span>
+                                <span>·</span>
+                                <span className="text-emerald-400/90">{skillCnt} skills</span>
+                                {persona?.soulMd && <span className="text-violet-300">· SOUL</span>}
+                                {persona?.memoryMd && <span className="text-amber-300">· MEM</span>}
+                              </div>
+                            </button>
+                          );
+                        })}
                     </div>
                   </div>
 
-                  {Object.entries(selectedPlaybook.roles).map(([roleId, role]) => (
-                    <div
-                      key={roleId}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-zinc-800 bg-zinc-950/80 px-3 py-2"
-                    >
+                  {/* Right: Selected / New Role Inspector */}
+                  <div className="space-y-3 rounded-lg border border-zinc-800 bg-zinc-900/40 p-3.5 lg:col-span-8">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-2">
                       <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-bold text-sky-300">
-                            {role.mention || `@${roleId}`}
-                          </span>
-                          <span className="text-xs font-semibold text-zinc-100">
-                            {role.label}
-                          </span>
-                          <span className="font-mono text-[10px] text-zinc-500">
-                            ({roleId})
-                          </span>
+                        <div className="text-xs font-bold text-zinc-100">
+                          {creatingRole
+                            ? `Create New Role in ${selectedPlaybook.id}`
+                            : `Agent Inspector — ${agentMention || `@${selectedRoleId}`} (${selectedRoleId})`}
                         </div>
-                        {role.canWriteArtifacts && role.canWriteArtifacts.length > 0 && (
-                          <div className="mt-0.5 font-mono text-[10px] text-zinc-500">
-                            artifacts: {role.canWriteArtifacts.join(", ")}
-                          </div>
-                        )}
+                        <div className="font-mono text-[10px] text-zinc-400">
+                          Persists to playbooks/{selectedPlaybook.id}.yaml &amp;{" "}
+                          {data.agentsDir || "agents"}/{selectedPlaybook.id}/
+                          {creatingRole ? newRoleId || "<role>" : selectedRoleId}/
+                        </div>
+                      </div>
+                      {!creatingRole && selectedRoleId && (
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => void handleDeleteAgentRole(selectedRoleId)}
+                          className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 font-mono text-[10.5px] text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
+                          title="Delete role (blocked if referenced by any stage)"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          <span>Delete Role</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      {creatingRole && (
+                        <label className="block sm:col-span-2">
+                          <span className="font-mono text-[9.5px] uppercase text-zinc-400">
+                            Role ID (slug, e.g. security_auditor)
+                          </span>
+                          <input
+                            type="text"
+                            value={newRoleId}
+                            onChange={(e) => setNewRoleId(e.target.value)}
+                            placeholder="security_auditor"
+                            className="mt-0.5 w-full rounded border border-sky-500/50 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:outline-none"
+                          />
+                        </label>
+                      )}
+                      <label className="block">
+                        <span className="font-mono text-[9.5px] uppercase text-zinc-400">
+                          Agent Name / Display Label
+                        </span>
+                        <input
+                          type="text"
+                          value={agentLabel}
+                          onChange={(e) => setAgentLabel(e.target.value)}
+                          placeholder="Solution Architect"
+                          className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="font-mono text-[9.5px] uppercase text-zinc-400">
+                          @mention Handle
+                        </span>
+                        <input
+                          type="text"
+                          value={agentMention}
+                          onChange={(e) => setAgentMention(e.target.value)}
+                          placeholder="@sa"
+                          className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="font-mono text-[9.5px] uppercase text-zinc-400">
+                          Runner / Harness Binding
+                        </span>
+                        <select
+                          value={agentProfile}
+                          onChange={(e) => setAgentProfile(e.target.value)}
+                          className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                        >
+                          {Object.entries(rpDraft.profiles)
+                            .sort(([a], [b]) => a.localeCompare(b))
+                            .map(([pid, prof]) => (
+                              <option key={pid} value={pid}>
+                                {pid} — [{prof.executor}
+                                {prof.model ? `/${prof.model}` : ""}]
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                      <label className="block">
+                        <span className="font-mono text-[9.5px] uppercase text-zinc-400">
+                          Allowed Artifacts (comma-separated)
+                        </span>
+                        <input
+                          type="text"
+                          value={agentArtifactsText}
+                          onChange={(e) => setAgentArtifactsText(e.target.value)}
+                          placeholder="e.g. proposal, client_qa"
+                          className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+                        />
+                      </label>
+                    </div>
+
+                    {/* Role Skills Attachment & Skill Drawer Trigger */}
+                    <div className="rounded-md border border-zinc-800 bg-zinc-950/70 p-3">
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="font-mono text-[10px] font-bold uppercase text-zinc-300">
+                            Loaded Skills (Injected into Runner Folder)
+                          </span>
+                          <p className="text-[10.5px] text-zinc-500">
+                            Materialized into <code className="font-mono">.agents/skills/</code>{" "}
+                            &amp; <code className="font-mono">.claude/skills/</code> on execution.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openSkillEditor("", "shared", "")}
+                          className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono text-[10.5px] text-sky-300 hover:border-sky-500/50"
+                        >
+                          <Plus className="h-3 w-3" />
+                          <span>Create / Edit Skill</span>
+                        </button>
                       </div>
 
-                      <select
-                        value={roleDrafts[roleId] ?? role.profile}
-                        onChange={(e) =>
-                          setRoleDrafts((prev) => ({ ...prev, [roleId]: e.target.value }))
-                        }
-                        className="w-72 rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
-                      >
-                        {Object.entries(rpDraft.profiles)
-                          .sort(([a], [b]) => a.localeCompare(b))
-                          .map(([pid, prof]) => (
-                            <option key={pid} value={pid}>
-                              {pid} — [{prof.executor}
-                              {prof.model ? `/${prof.model}` : ""}]
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-                  ))}
+                      <div className="flex flex-wrap gap-1.5">
+                        {(data.skillsCatalog ?? []).map((sk) => {
+                          const checked = agentSkills.includes(sk.slug);
+                          return (
+                            <div
+                              key={sk.slug}
+                              className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 font-mono text-[11px] ${
+                                checked
+                                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-200"
+                                  : "border-zinc-800 bg-zinc-900 text-zinc-400"
+                              }`}
+                              title={sk.description}
+                            >
+                              <label className="flex cursor-pointer items-center gap-1.5">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setAgentSkills((prev) =>
+                                        prev.includes(sk.slug) ? prev : [...prev, sk.slug]
+                                      );
+                                    } else {
+                                      setAgentSkills((prev) => prev.filter((x) => x !== sk.slug));
+                                    }
+                                  }}
+                                />
+                                <span>{sk.slug}</span>
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => openSkillEditor(sk.slug, "shared", sk.content)}
+                                className="text-[9.5px] text-sky-400 hover:underline"
+                                title="Edit SKILL.md"
+                              >
+                                edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteSkillDoc(sk.slug)}
+                                className="text-[9.5px] text-zinc-500 hover:text-rose-300"
+                                title="Delete shared skill"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          );
+                        })}
 
-                  <div className="flex justify-end pt-2">
-                    <button
-                      type="button"
-                      disabled={saving}
-                      onClick={() => void handleSaveRoles()}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/50 bg-emerald-500/20 px-4 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50"
-                    >
-                      {saving ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Save className="h-3.5 w-3.5" />
+                        {!creatingRole &&
+                          (
+                            data.playbookPersonas?.[selectedPlaybook.id]?.[selectedRoleId]
+                              ?.localSkills ?? []
+                          ).map((lsk) => (
+                            <span
+                              key={`local-${lsk}`}
+                              className="inline-flex items-center gap-1 rounded border border-violet-500/40 bg-violet-500/15 px-2 py-1 font-mono text-[11px] text-violet-200"
+                            >
+                              <span>{lsk} (role-local)</span>
+                            </span>
+                          ))}
+                      </div>
+
+                      {skillDrawerOpen && (
+                        <div className="mt-3 space-y-2 rounded-md border border-sky-500/40 bg-zinc-900/90 p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-mono text-[10.5px] font-bold text-sky-300">
+                              SKILL.md Editor
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setSkillDrawerOpen(false)}
+                              className="font-mono text-[10px] text-zinc-400 hover:text-white"
+                            >
+                              close
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <input
+                              type="text"
+                              value={skillDraftSlug}
+                              onChange={(e) => setSkillDraftSlug(e.target.value)}
+                              placeholder="skill-slug (e.g. security-audit)"
+                              className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-xs text-zinc-100"
+                            />
+                            <select
+                              value={skillDraftScope}
+                              onChange={(e) =>
+                                setSkillDraftScope(e.target.value as "shared" | "role")
+                              }
+                              className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-xs text-zinc-100"
+                            >
+                              <option value="shared">Shared (skills/&lt;slug&gt;/SKILL.md)</option>
+                              {!creatingRole && selectedRoleId && (
+                                <option value="role">
+                                  Role-Local (agents/{selectedPlaybook.id}/{selectedRoleId}/skills/)
+                                </option>
+                              )}
+                            </select>
+                          </div>
+                          <textarea
+                            rows={6}
+                            value={skillDraftContent}
+                            onChange={(e) => setSkillDraftContent(e.target.value)}
+                            className="w-full rounded border border-zinc-700 bg-zinc-950 p-2 font-mono text-[11px] text-zinc-100 focus:border-sky-500 focus:outline-none"
+                          />
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => void handleSaveSkillDoc()}
+                              className="inline-flex items-center gap-1 rounded border border-sky-500/50 bg-sky-500/20 px-3 py-1 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/30"
+                            >
+                              <Save className="h-3 w-3" />
+                              <span>Save SKILL.md</span>
+                            </button>
+                          </div>
+                        </div>
                       )}
-                      <span>Save Role Mapping</span>
-                    </button>
+                    </div>
+
+                    {/* SOUL.md & MEMORY.md Editors */}
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      <label className="block">
+                        <span className="font-mono text-[10px] font-bold uppercase text-violet-300">
+                          SOUL.md (Identity, Values &amp; Guardrails)
+                        </span>
+                        <textarea
+                          rows={7}
+                          value={agentSoulMd}
+                          onChange={(e) => setAgentSoulMd(e.target.value)}
+                          placeholder="# Role Identity & Guardrails..."
+                          className="mt-1 w-full rounded border border-zinc-700 bg-zinc-950 p-2.5 font-mono text-[11px] text-zinc-100 focus:border-violet-400 focus:outline-none"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="font-mono text-[10px] font-bold uppercase text-amber-300">
+                          MEMORY.md (Persistent Learnings · Auto-Synced)
+                        </span>
+                        <textarea
+                          rows={7}
+                          value={agentMemoryMd}
+                          onChange={(e) => setAgentMemoryMd(e.target.value)}
+                          placeholder="## Durable Decisions & Lessons..."
+                          className="mt-1 w-full rounded border border-zinc-700 bg-zinc-950 p-2.5 font-mono text-[11px] text-zinc-100 focus:border-amber-400 focus:outline-none"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex justify-end gap-2 pt-1">
+                      {creatingRole && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCreatingRole(false);
+                            if (selectedRoleId) loadAgentDraft(selectedPlaybook, selectedRoleId, data);
+                          }}
+                          className="rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-300 hover:bg-zinc-800"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void handleSaveAgentRole()}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/50 bg-emerald-500/20 px-4 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50"
+                      >
+                        {saving ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Save className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {creatingRole ? "Create Agent Role" : "Save Agent Role & Hot-Reload"}
+                        </span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}

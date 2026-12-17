@@ -10,24 +10,29 @@ roles:
     label: Domain & Web Researcher
     mention: "@researcher"
     profile: agy_flash
+    skills: [citation-discipline]
   data_extractor:
     label: Static Catalog Extractor
     mention: "@extractor"
     profile: omp_coder
+    skills: [citation-discipline]
   game_designer:
     label: Game Designer & OpenSpec Architect
     mention: "@designer"
     profile: agy_pro
+    skills: [citation-discipline]
     can_write_artifacts: [openspec_design]
   dotnet_dev:
     label: Pure .NET TDD Engineer
     mention: "@dev"
     profile: muse_coder
+    skills: [openspec-tdd-worker, citation-discipline]
     can_write_artifacts: [tdd_report]
   balance_qa:
     label: Monte Carlo Balance QA
     mention: "@qa"
     profile: omp_coder
+    skills: [openspec-tdd-worker, citation-discipline]
     can_write_artifacts: [balance_report]
 
 stages:

@@ -8,19 +8,23 @@ roles:
     label: Business Analyst
     mention: "@ba"
     profile: agy_flash
+    skills: [citation-discipline]
   sa:
     label: Solution Architect
     mention: "@sa"
     profile: agy_pro
+    skills: [citation-discipline]
   presales:
     label: Presales Lead
     mention: "@presales"
     profile: agy_pro
+    skills: [citation-discipline]
     can_write_artifacts: [proposal, client_qa]
   reviewer:
     label: Adversarial Deal Reviewer
     mention: "@reviewer"
     profile: claude_reviewer
+    skills: [adversarial-reviewer, citation-discipline]
 
 stages:
   - id: discovery

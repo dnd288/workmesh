@@ -1284,3 +1284,103 @@ func TestInProcessFallbackChainWithReviewLoopAndROI(t *testing.T) {
 		t.Fatalf("unexpected ROI matrix rows: %+v", roi)
 	}
 }
+
+func TestRolePersonaInjectionAndMemorySyncBack(t *testing.T) {
+	cfg, _ := loadRealTestConfigAndPlaybooks(t)
+	cfg.AgentsDir = filepath.Join(t.TempDir(), "agents")
+
+	pb := playbook.Playbook{
+		ID:            "persona-sync-pb",
+		Name:          "Persona Sync Playbook",
+		WorkspaceMode: domain.WorkspaceScratchRO,
+		Roles: map[string]playbook.Role{
+			"scout": {
+				Label:   "Architecture Scout",
+				Mention: "@scout",
+				Profile: "agy_pro",
+				Skills:  []string{"citation-discipline"},
+			},
+		},
+		Stages: []playbook.Stage{
+			{
+				ID:               "scout_stage",
+				Kind:             "sequential",
+				Role:             "scout",
+				ProducesArtifact: "scout_note",
+				Prompt:           "Inspect scope carefully.",
+			},
+		},
+	}
+
+	if err := playbook.SaveRolePersona(cfg.AgentsDir, pb.ID, "scout",
+		"# Scout Soul\nVerify every dependency.",
+		"## Initial Memory\nPrior constraint X.",
+	); err != nil {
+		t.Fatalf("SaveRolePersona: %v", err)
+	}
+	if err := playbook.SaveRoleLocalSkill(cfg.AgentsDir, pb.ID, "scout", "role-checklist",
+		"---\nname: role-checklist\ndescription: Local scout rule\n---\nAlways check latency.",
+	); err != nil {
+		t.Fatalf("SaveRoleLocalSkill: %v", err)
+	}
+
+	st := openTestStore(t)
+	ctx := context.Background()
+	rm := &domain.Room{
+		PlaybookID:    pb.ID,
+		Title:         "Persona Room",
+		WorkspaceMode: domain.WorkspaceScratchRO,
+	}
+	if err := st.CreateRoom(ctx, rm); err != nil {
+		t.Fatal(err)
+	}
+
+	wsMgr := executor.NewWorkspaceManager(cfg.DataDir, cfg.SkillsDir)
+	chain := executor.NewFallbackChain(cfg, st, wsMgr, nil)
+
+	var seenPrompt string
+	var hadSkillFile bool
+	chain.RegisterExecutor(&mockExecDriver{
+		execType: "agy",
+		fn: func(_ context.Context, req executor.ExecutionRequest) (executor.ExecutionResult, error) {
+			seenPrompt = req.Prompt
+			if _, err := os.Stat(filepath.Join(req.WorkDir, ".agents", "skills", "role-checklist", "SKILL.md")); err == nil {
+				hadSkillFile = true
+			}
+			// Simulate agent updating .workmesh/MEMORY.md with a newly learned lesson
+			_ = os.WriteFile(filepath.Join(req.WorkDir, ".workmesh", "MEMORY.md"),
+				[]byte("## Initial Memory\nPrior constraint X.\n\n## New Lesson\nClient requires SSE streaming."), 0o644)
+			return executor.ExecutionResult{
+				AttemptID:    req.AttemptID,
+				ProfileID:    req.ProfileID,
+				ExecutorType: "agy",
+				ModelName:    "gemini-pro-orchestrator-neon",
+				RawOutput:    "Scout summary ready.",
+			}, nil
+		},
+	})
+
+	eng := NewEngine(EngineOpts{
+		Store:        st,
+		Config:       cfg,
+		Playbooks:    map[string]playbook.Playbook{pb.ID: pb},
+		Worker:       worker.NewInProcessWorker(chain, st),
+		WorkspaceMgr: wsMgr,
+	})
+
+	run, err := eng.StartRun(ctx, rm.ID, RunOpts{})
+	if err != nil || run.Status != domain.RunCompleted {
+		t.Fatalf("StartRun failed: status=%v err=%v", run.Status, err)
+	}
+	if !strings.Contains(seenPrompt, "Verify every dependency.") || !strings.Contains(seenPrompt, "Prior constraint X.") || !strings.Contains(seenPrompt, "role-checklist") {
+		t.Fatalf("expected SOUL, MEMORY, and loaded skill injected into prompt, got:\n%s", seenPrompt)
+	}
+	if !hadSkillFile {
+		t.Fatalf("expected role-local skill materialized into .agents/skills/role-checklist/SKILL.md")
+	}
+
+	persistedMem, err := os.ReadFile(filepath.Join(cfg.AgentsDir, pb.ID, "scout", "MEMORY.md"))
+	if err != nil || !strings.Contains(string(persistedMem), "Client requires SSE streaming.") {
+		t.Fatalf("expected MEMORY.md synced back to agents dir, err=%v got=%q", err, string(persistedMem))
+	}
+}

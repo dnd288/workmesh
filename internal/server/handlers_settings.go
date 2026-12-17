@@ -171,14 +171,26 @@ func (s *Server) buildSettingsPayload() map[string]any {
 	if pbList == nil {
 		pbList = []playbook.Playbook{}
 	}
+	personasByPB := make(map[string]map[string]playbook.RolePersona, len(pbList))
+	for _, pb := range pbList {
+		roleMap := make(map[string]playbook.RolePersona, len(pb.Roles))
+		for roleID, role := range pb.Roles {
+			roleMap[roleID] = playbook.LoadRolePersona(cfg.AgentsDir, pb.ID, roleID, role)
+		}
+		personasByPB[pb.ID] = roleMap
+	}
+	skillsCatalog := playbook.ListSkills(cfg.SkillsDir)
 	return map[string]any{
-		"settings":        config.BuildSettingsStatuses(cfg),
-		"runtimeProfiles": rp,
-		"playbooks":       pbList,
-		"providerPresets": defaultProviderPresets(),
-		"cliModelCatalog": defaultCLIModelCatalog(),
-		"secretsPath":     cfg.SecretsPath,
-		"profilesPath":    cfg.ProfilesPath,
+		"settings":         config.BuildSettingsStatuses(cfg),
+		"runtimeProfiles":  rp,
+		"playbooks":        pbList,
+		"providerPresets":  defaultProviderPresets(),
+		"cliModelCatalog":  defaultCLIModelCatalog(),
+		"skillsCatalog":    skillsCatalog,
+		"playbookPersonas": personasByPB,
+		"agentsDir":        cfg.AgentsDir,
+		"secretsPath":      cfg.SecretsPath,
+		"profilesPath":     cfg.ProfilesPath,
 	}
 }
 
@@ -417,28 +429,261 @@ func (s *Server) handleUpdatePlaybookRoles(w http.ResponseWriter, r *http.Reques
 	pb.Roles = nextRoles
 
 	cfg := s.snapshotConfig()
-	if err := playbook.Validate(pb, cfg.RuntimeProfiles); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	if strings.TrimSpace(cfg.PlaybooksDir) != "" {
-		if path, ferr := playbook.FindPlaybookPath(cfg.PlaybooksDir, playbookID); ferr == nil {
-			if serr := playbook.SaveFile(path, pb, cfg.RuntimeProfiles); serr != nil {
-				writeError(w, http.StatusInternalServerError, serr.Error())
-				return
-			}
-		}
-	}
-
-	if err := s.ReloadRuntime(nil, &pb); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	if status, err := s.savePlaybookAndReload(cfg, pb); err != nil {
+		writeError(w, status, err.Error())
 		return
 	}
 
 	resp := s.buildSettingsPayload()
 	resp["playbook"] = pb
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) savePlaybookAndReload(cfg *config.Config, pb playbook.Playbook) (int, error) {
+	if err := playbook.Validate(pb, cfg.RuntimeProfiles); err != nil {
+		return http.StatusBadRequest, err
+	}
+	if strings.TrimSpace(cfg.PlaybooksDir) != "" {
+		if path, ferr := playbook.FindPlaybookPath(cfg.PlaybooksDir, pb.ID); ferr == nil {
+			if serr := playbook.SaveFile(path, pb, cfg.RuntimeProfiles); serr != nil {
+				return http.StatusInternalServerError, serr
+			}
+		}
+	}
+	if err := s.ReloadRuntime(nil, &pb); err != nil {
+		return http.StatusInternalServerError, err
+	}
+	return http.StatusOK, nil
+}
+
+func (s *Server) handleUpsertPlaybookRole(w http.ResponseWriter, r *http.Request) {
+	playbookID := r.PathValue("id")
+	roleID := strings.TrimSpace(r.PathValue("roleId"))
+	pb, ok := s.getPlaybook(playbookID)
+	if !ok {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("unknown playbook %q", playbookID))
+		return
+	}
+	if err := playbook.ValidateSlug(roleID); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var body struct {
+		Label             string   `json:"label"`
+		Mention           string   `json:"mention"`
+		Profile           string   `json:"profile"`
+		Skills            []string `json:"skills"`
+		CanWriteArtifacts []string `json:"canWriteArtifacts"`
+		SoulMD            string   `json:"soulMd"`
+		MemoryMD          string   `json:"memoryMd"`
+	}
+	if err := decodeJSONBody(r, &body, false); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON payload: "+err.Error())
+		return
+	}
+
+	cfg := s.snapshotConfig()
+	profID := strings.TrimSpace(body.Profile)
+	if profID == "" {
+		writeError(w, http.StatusBadRequest, "runner profile is required")
+		return
+	}
+	if _, exists := cfg.RuntimeProfiles.Profiles[profID]; !exists {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown runner profile %q", profID))
+		return
+	}
+
+	var cleanSkills []string
+	seenSkill := make(map[string]bool)
+	for _, sk := range body.Skills {
+		trimmed := strings.TrimSpace(sk)
+		if trimmed == "" || seenSkill[trimmed] {
+			continue
+		}
+		if err := playbook.ValidateSlug(trimmed); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		seenSkill[trimmed] = true
+		cleanSkills = append(cleanSkills, trimmed)
+	}
+
+	mention := strings.TrimSpace(body.Mention)
+	if mention == "" {
+		mention = "@" + roleID
+	} else if !strings.HasPrefix(mention, "@") {
+		mention = "@" + mention
+	}
+	label := strings.TrimSpace(body.Label)
+	if label == "" {
+		label = roleID
+	}
+
+	var cleanArtifacts []string
+	for _, art := range body.CanWriteArtifacts {
+		if t := strings.TrimSpace(art); t != "" {
+			cleanArtifacts = append(cleanArtifacts, t)
+		}
+	}
+
+	nextRoles := make(map[string]playbook.Role, len(pb.Roles)+1)
+	for k, v := range pb.Roles {
+		nextRoles[k] = v
+	}
+	nextRoles[roleID] = playbook.Role{
+		Label:             label,
+		Mention:           mention,
+		Profile:           profID,
+		Skills:            cleanSkills,
+		CanWriteArtifacts: cleanArtifacts,
+	}
+	pb.Roles = nextRoles
+
+	if err := playbook.Validate(pb, cfg.RuntimeProfiles); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(cfg.AgentsDir) != "" {
+		if err := playbook.SaveRolePersona(cfg.AgentsDir, pb.ID, roleID, body.SoulMD, body.MemoryMD); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if status, err := s.savePlaybookAndReload(cfg, pb); err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+
+	resp := s.buildSettingsPayload()
+	resp["playbook"] = pb
+	resp["role"] = playbook.LoadRolePersona(cfg.AgentsDir, pb.ID, roleID, pb.Roles[roleID])
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleDeletePlaybookRole(w http.ResponseWriter, r *http.Request) {
+	playbookID := r.PathValue("id")
+	roleID := strings.TrimSpace(r.PathValue("roleId"))
+	pb, ok := s.getPlaybook(playbookID)
+	if !ok {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("unknown playbook %q", playbookID))
+		return
+	}
+	if _, exists := pb.Roles[roleID]; !exists {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("unknown role %q in playbook %q", roleID, playbookID))
+		return
+	}
+
+	nextRoles := make(map[string]playbook.Role, len(pb.Roles))
+	for k, v := range pb.Roles {
+		if k != roleID {
+			nextRoles[k] = v
+		}
+	}
+	pb.Roles = nextRoles
+
+	cfg := s.snapshotConfig()
+	if status, err := s.savePlaybookAndReload(cfg, pb); err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+	if strings.TrimSpace(cfg.AgentsDir) != "" {
+		_ = playbook.DeleteRolePersonaDir(cfg.AgentsDir, pb.ID, roleID)
+	}
+
+	resp := s.buildSettingsPayload()
+	resp["playbook"] = pb
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleSaveSkill(w http.ResponseWriter, r *http.Request) {
+	slug := strings.TrimSpace(r.PathValue("slug"))
+	if err := playbook.ValidateSlug(slug); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var body struct {
+		Content    string `json:"content"`
+		PlaybookID string `json:"playbookId"`
+		RoleID     string `json:"roleId"`
+	}
+	if err := decodeJSONBody(r, &body, false); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON payload: "+err.Error())
+		return
+	}
+	cfg := s.snapshotConfig()
+	pbID := strings.TrimSpace(body.PlaybookID)
+	roleID := strings.TrimSpace(body.RoleID)
+	if pbID != "" && roleID != "" {
+		pb, ok := s.getPlaybook(pbID)
+		if !ok {
+			writeError(w, http.StatusNotFound, fmt.Sprintf("unknown playbook %q", pbID))
+			return
+		}
+		if _, exists := pb.Roles[roleID]; !exists {
+			writeError(w, http.StatusNotFound, fmt.Sprintf("unknown role %q in playbook %q", roleID, pbID))
+			return
+		}
+		if err := playbook.SaveRoleLocalSkill(cfg.AgentsDir, pbID, roleID, slug, body.Content); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	} else {
+		if err := playbook.SaveSkill(cfg.SkillsDir, slug, body.Content); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, s.buildSettingsPayload())
+}
+
+func (s *Server) handleDeleteSkill(w http.ResponseWriter, r *http.Request) {
+	slug := strings.TrimSpace(r.PathValue("slug"))
+	if err := playbook.ValidateSlug(slug); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	cfg := s.snapshotConfig()
+	pbID := strings.TrimSpace(r.URL.Query().Get("playbookId"))
+	roleID := strings.TrimSpace(r.URL.Query().Get("roleId"))
+	if pbID != "" && roleID != "" {
+		roleDir, err := playbook.RoleDir(cfg.AgentsDir, pbID, roleID)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := playbook.DeleteSkill(filepath.Join(roleDir, "skills"), slug); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, s.buildSettingsPayload())
+		return
+	}
+
+	_, pbList := s.snapshotPlaybooks()
+	for _, pb := range pbList {
+		for rID, role := range pb.Roles {
+			for _, sk := range role.Skills {
+				if sk == slug {
+					writeError(w, http.StatusBadRequest, fmt.Sprintf("skill %q is attached to %s/@%s; detach it before deleting", slug, pb.ID, rID))
+					return
+				}
+			}
+		}
+	}
+	for profID, prof := range cfg.RuntimeProfiles.Profiles {
+		for _, sk := range prof.Skills {
+			if sk == slug {
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("skill %q is referenced by runner %q", slug, profID))
+				return
+			}
+		}
+	}
+	if err := playbook.DeleteSkill(cfg.SkillsDir, slug); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.buildSettingsPayload())
 }
 
 func (s *Server) handleTestSetting(w http.ResponseWriter, r *http.Request) {

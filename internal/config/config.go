@@ -24,6 +24,7 @@ type Config struct {
 	ProfilesPath       string
 	PlaybooksDir       string
 	SkillsDir          string
+	AgentsDir          string
 	HMACSecret         string
 	CRMURL             string
 	CRMAPIToken        string
@@ -142,6 +143,7 @@ func Load() (*Config, error) {
 		ProfilesPath: envOr("WORKMESH_PROFILES_PATH", "configs/runtime-profiles.yaml"),
 		PlaybooksDir: envOr("WORKMESH_PLAYBOOKS_DIR", "playbooks"),
 		SkillsDir:    envOr("WORKMESH_SKILLS_DIR", "skills"),
+		AgentsDir:    envOr("WORKMESH_AGENTS_DIR", "agents"),
 		HMACSecret:   envOr("WORKMESH_HMAC_SECRET", "workmesh-dev-hmac-secret"),
 		SelfBinPath:  selfBin,
 	}

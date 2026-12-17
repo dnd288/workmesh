@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +34,12 @@ type ChainRequest struct {
 	StageExecID          string
 	StageID              string
 	RoleID               string
+	RoleLabel            string
+	RoleSoul             string
+	RoleMemory           string
+	Skills               []string
+	RoleLocalSkillsDir   string
+	InlineSkills         map[string]string
 	ProfileID            string
 	Prompt               string
 	SystemPrompt         string
@@ -173,6 +181,7 @@ func (fc *FallbackChain) Execute(ctx context.Context, req ChainRequest) (ChainRe
 		attemptID := domain.NewID("att")
 		rawToken := domain.NewSecretToken()
 
+		mergedSkills := mergeUniqueSkills(req.Skills, prof.Skills)
 		var ws PreparedWorkspace
 		if fc.wsMgr != nil {
 			ws, err = fc.wsMgr.Prepare(ctx, WorkspacePrepOpts{
@@ -181,6 +190,10 @@ func (fc *FallbackChain) Execute(ctx context.Context, req ChainRequest) (ChainRe
 				StageExecID:          req.StageExecID,
 				StageID:              req.StageID,
 				RoleID:               req.RoleID,
+				RoleLabel:            req.RoleLabel,
+				RoleSoul:             req.RoleSoul,
+				RoleMemory:           req.RoleMemory,
+				ExecutorType:         prof.Executor,
 				AttemptID:            attemptID,
 				AttemptToken:         rawToken,
 				ServerURL:            serverURL,
@@ -190,7 +203,9 @@ func (fc *FallbackChain) Execute(ctx context.Context, req ChainRequest) (ChainRe
 				Evidence:             req.Evidence,
 				Inputs:               req.Inputs,
 				Prompt:               req.Prompt,
-				Skills:               prof.Skills,
+				Skills:               mergedSkills,
+				RoleLocalSkillsDir:   req.RoleLocalSkillsDir,
+				InlineSkills:         req.InlineSkills,
 				OutputSchema:         req.OutputSchema,
 				ExtraContext:         req.ExtraContext,
 			})
@@ -276,6 +291,24 @@ func (fc *FallbackChain) Execute(ctx context.Context, req ChainRequest) (ChainRe
 			execEnv["WORKMESH_SERVER_URL"] = serverURL
 		}
 
+		effPrompt := req.Prompt
+		effSystemPrompt := req.SystemPrompt
+		if strings.TrimSpace(req.RoleSoul) != "" || strings.TrimSpace(req.RoleMemory) != "" || len(ws.LoadedSkills) > 0 {
+			if strings.EqualFold(prof.Executor, "api") {
+				effSystemPrompt = composeAPISystemPrompt(req.SystemPrompt, req.RoleID, req.RoleLabel, req.RoleSoul, req.RoleMemory, ws.WorkmeshDir, ws.LoadedSkills)
+			} else {
+				effPrompt = composeAgentPrompt(req.RoleID, req.RoleLabel, prof.Executor, req.RoleSoul, req.RoleMemory, ws.LoadedSkills, req.Prompt)
+				if ws.PromptFile != "" {
+					_ = os.WriteFile(ws.PromptFile, []byte(effPrompt), 0o644)
+				}
+			}
+		}
+
+		execSkills := ws.LoadedSkills
+		if len(execSkills) == 0 {
+			execSkills = mergedSkills
+		}
+
 		execReq := ExecutionRequest{
 			RoomID:        room.ID,
 			RunID:         req.RunID,
@@ -287,14 +320,14 @@ func (fc *FallbackChain) Execute(ctx context.Context, req ChainRequest) (ChainRe
 			ProfileID:     profID,
 			Profile:       prof,
 			WorkDir:       ws.WorkDir,
-			Prompt:        req.Prompt,
+			Prompt:        effPrompt,
 			PromptFile:    ws.PromptFile,
 			ContextFile:   ws.ContextFile,
 			OutputSchema:  req.OutputSchema,
-			SystemPrompt:  req.SystemPrompt,
+			SystemPrompt:  effSystemPrompt,
 			Timeout:       req.Timeout,
 			Env:           execEnv,
-			Skills:        prof.Skills,
+			Skills:        execSkills,
 		}
 
 		attemptStart := time.Now().UTC()
@@ -524,4 +557,95 @@ func buildFallbackReason(matchedSig string, res ExecutionResult, execErr error) 
 		return fmt.Sprintf("exit %d: %s", res.ExitCode, execErr.Error())
 	}
 	return fmt.Sprintf("exit %d", res.ExitCode)
+}
+
+func mergeUniqueSkills(a, b []string) []string {
+	seen := make(map[string]bool, len(a)+len(b))
+	var out []string
+	for _, list := range [][]string{a, b} {
+		for _, item := range list {
+			k := strings.TrimSpace(item)
+			if k == "" || seen[k] {
+				continue
+			}
+			seen[k] = true
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+func composeAgentPrompt(roleID, roleLabel, execType, soulMD, memoryMD string, loadedSkills []string, taskPrompt string) string {
+	var sb strings.Builder
+	title := strings.TrimSpace(roleLabel)
+	if title == "" {
+		title = roleID
+	}
+	if title != "" {
+		fmt.Fprintf(&sb, "# Agent Role: %s (@%s)\n\n", title, roleID)
+	}
+	if strings.TrimSpace(soulMD) != "" {
+		sb.WriteString("## Role Soul & Guardrails\n")
+		sb.WriteString(strings.TrimSpace(soulMD))
+		sb.WriteString("\n\n")
+	}
+	if strings.TrimSpace(memoryMD) != "" || strings.TrimSpace(soulMD) != "" {
+		sb.WriteString("## Persistent Role Memory (.workmesh/MEMORY.md)\n")
+		if strings.TrimSpace(memoryMD) != "" {
+			sb.WriteString(strings.TrimSpace(memoryMD))
+			sb.WriteString("\n")
+		} else {
+			sb.WriteString("(Empty — record durable lessons in .workmesh/MEMORY.md)\n")
+		}
+		sb.WriteString("\n")
+	}
+	if len(loadedSkills) > 0 {
+		sb.WriteString("## Loaded Skills\n")
+		for _, sk := range loadedSkills {
+			if strings.EqualFold(execType, "claude") {
+				fmt.Fprintf(&sb, "- `%s`: `.claude/skills/%s/SKILL.md` (mirror: `.agents/skills/%s/SKILL.md`)\n", sk, sk, sk)
+			} else {
+				fmt.Fprintf(&sb, "- `%s`: `.agents/skills/%s/SKILL.md` (mirror: `.workmesh/skills/%s/SKILL.md`)\n", sk, sk, sk)
+			}
+		}
+		sb.WriteString("\n")
+	}
+	sb.WriteString("## Stage Task\n")
+	sb.WriteString(taskPrompt)
+	return sb.String()
+}
+
+func composeAPISystemPrompt(baseSys, roleID, roleLabel, soulMD, memoryMD, workmeshDir string, loadedSkills []string) string {
+	var sb strings.Builder
+	if strings.TrimSpace(baseSys) != "" {
+		sb.WriteString(strings.TrimSpace(baseSys))
+		sb.WriteString("\n\n")
+	}
+	title := strings.TrimSpace(roleLabel)
+	if title == "" {
+		title = roleID
+	}
+	if title != "" {
+		fmt.Fprintf(&sb, "# Agent Role: %s (@%s)\n\n", title, roleID)
+	}
+	if strings.TrimSpace(soulMD) != "" {
+		sb.WriteString("## Role Soul & Guardrails\n")
+		sb.WriteString(strings.TrimSpace(soulMD))
+		sb.WriteString("\n\n")
+	}
+	if strings.TrimSpace(memoryMD) != "" {
+		sb.WriteString("## Persistent Role Memory\n")
+		sb.WriteString(strings.TrimSpace(memoryMD))
+		sb.WriteString("\n\n")
+	}
+	if len(loadedSkills) > 0 && strings.TrimSpace(workmeshDir) != "" {
+		sb.WriteString("## Loaded Skills\n")
+		for _, sk := range loadedSkills {
+			raw, err := os.ReadFile(filepath.Join(workmeshDir, "skills", sk, "SKILL.md"))
+			if err == nil && strings.TrimSpace(string(raw)) != "" {
+				fmt.Fprintf(&sb, "### Skill: %s\n%s\n\n", sk, strings.TrimSpace(string(raw)))
+			}
+		}
+	}
+	return strings.TrimSpace(sb.String())
 }

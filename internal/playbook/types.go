@@ -19,6 +19,7 @@ type Role struct {
 	Label             string   `yaml:"label" json:"label"`
 	Mention           string   `yaml:"mention" json:"mention"`
 	Profile           string   `yaml:"profile" json:"profile"`
+	Skills            []string `yaml:"skills,omitempty" json:"skills,omitempty"`
 	CanWriteArtifacts []string `yaml:"can_write_artifacts,omitempty" json:"canWriteArtifacts,omitempty"`
 }
 

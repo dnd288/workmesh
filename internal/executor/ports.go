@@ -63,6 +63,10 @@ type WorkspacePrepOpts struct {
 	StageExecID          string
 	StageID              string
 	RoleID               string
+	RoleLabel            string
+	RoleSoul             string
+	RoleMemory           string
+	ExecutorType         string
 	AttemptID            string
 	AttemptToken         string
 	ServerURL            string
@@ -73,6 +77,8 @@ type WorkspacePrepOpts struct {
 	Inputs               map[string]string
 	Prompt               string
 	Skills               []string
+	RoleLocalSkillsDir   string
+	InlineSkills         map[string]string
 	OutputSchema         string
 	ExtraContext         map[string]any
 }
@@ -88,10 +94,13 @@ type PreparedWorkspace struct {
 	WorkmeshDir     string
 	ContextFile     string
 	PromptFile      string
+	SoulFile        string
+	MemoryFile      string
 	EvidenceDir     string
 	InputsDir       string
 	SchemaFile      string
 	ValidEvKeys     []string
+	LoadedSkills    []string
 }
 
 // AttemptContextFile is serialized to .workmesh/context.json for `workmesh step` and agents.
@@ -107,7 +116,10 @@ type AttemptContextFile struct {
 	WorkDir      string         `json:"work_dir"`
 	EvidenceDir  string         `json:"evidence_dir"`
 	InputsDir    string         `json:"inputs_dir,omitempty"`
+	SoulFile     string         `json:"soul_file,omitempty"`
+	MemoryFile   string         `json:"memory_file,omitempty"`
 	ValidEvKeys  []string       `json:"valid_ev_keys"`
+	LoadedSkills []string       `json:"loaded_skills,omitempty"`
 	BranchName   string         `json:"branch_name,omitempty"`
 	BaseBranch   string         `json:"base_branch,omitempty"`
 	ChangeID     string         `json:"change_id,omitempty"`

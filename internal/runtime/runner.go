@@ -744,6 +744,7 @@ func (e *Engine) executeSequentialStage(ctx context.Context, st *execState, stag
 
 func (e *Engine) executeParallelStage(ctx context.Context, st *execState, stage playbook.Stage) (flowSignal, error) {
 	outer, inner := st.loopIndices()
+	roomID := st.getRoom().ID
 	n := len(stage.Tasks)
 	if n == 0 {
 		return flowSignal{kind: flowNext}, nil
@@ -770,7 +771,7 @@ func (e *Engine) executeParallelStage(ctx context.Context, st *execState, stage 
 			se := domain.StageExecution{
 				ID:             domain.NewID("stx"),
 				RunID:          st.run.ID,
-				RoomID:         st.room.ID,
+				RoomID:         roomID,
 				StageID:        stage.ID,
 				StageKind:      "parallel_task",
 				OuterLoopIndex: outer,
@@ -786,7 +787,7 @@ func (e *Engine) executeParallelStage(ctx context.Context, st *execState, stage 
 			}
 			e.emitEvent(domain.SSEEvent{
 				Type:   "stage.started",
-				RoomID: st.room.ID,
+				RoomID: roomID,
 				Payload: map[string]any{
 					"stageExecId": se.ID,
 					"stageId":     stage.ID,
@@ -813,7 +814,7 @@ func (e *Engine) executeParallelStage(ctx context.Context, st *execState, stage 
 			}
 			if execErr != nil {
 				_ = e.store.FinishStageExecution(context.Background(), se.ID, domain.StageFailed, "", nil, nil)
-				e.emitStageFinished(st.room.ID, se.ID, stage.ID, domain.StageFailed)
+				e.emitStageFinished(roomID, se.ID, stage.ID, domain.StageFailed)
 				outcomes[idx] = taskOutcome{roleID: t.Role, err: execErr}
 				return
 			}
@@ -1874,19 +1875,34 @@ func (e *Engine) invokeRoleAttempt(
 	}
 
 	var timeout time.Duration
+	agentsDir := ""
+	skillsDir := ""
 	if cfg != nil {
 		if prof, ok := cfg.RuntimeProfiles.Profiles[role.Profile]; ok && prof.TimeoutSec > 0 {
 			timeout = time.Duration(prof.TimeoutSec) * time.Second
 		}
+		agentsDir = strings.TrimSpace(cfg.AgentsDir)
+		skillsDir = strings.TrimSpace(cfg.SkillsDir)
 	}
 
+	persona := playbook.LoadRolePersona(agentsDir, st.playbook.ID, roleID, role)
+	mergedSkillSlugs := append([]string(nil), role.Skills...)
+	mergedSkillSlugs = append(mergedSkillSlugs, persona.LocalSkills...)
+	inlineSkills := loadInlineSkillsMap(persona.SkillsDir, skillsDir, mergedSkillSlugs)
+
 	req := executor.ChainRequest{
-		Room:         freshRoom,
-		RunID:        st.run.ID,
-		StageExecID:  se.ID,
-		StageID:      se.StageID,
-		RoleID:       roleID,
-		ProfileID:    role.Profile,
+		Room:               freshRoom,
+		RunID:              st.run.ID,
+		StageExecID:        se.ID,
+		StageID:            se.StageID,
+		RoleID:             roleID,
+		RoleLabel:          role.Label,
+		RoleSoul:           persona.SoulMD,
+		RoleMemory:         persona.MemoryMD,
+		Skills:             role.Skills,
+		RoleLocalSkillsDir: persona.SkillsDir,
+		InlineSkills:       inlineSkills,
+		ProfileID:          role.Profile,
 		ChangeID:     changeID,
 		Prompt:       prompt,
 		OutputSchema: outputSchema,
@@ -1935,6 +1951,10 @@ func (e *Engine) invokeRoleAttempt(
 	}
 
 	chainRes, dispatchErr := e.worker.DispatchAttempt(ctx, req)
+
+	if dispatchErr == nil && chainRes.Result.ExitCode == 0 && agentsDir != "" {
+		syncBackRoleMemory(agentsDir, st.playbook.ID, roleID, persona.MemoryMD, chainRes.Workspace)
+	}
 
 	if st.activeState != nil && chainRes.Workspace.WorkDir != "" {
 		st.activeState.addWorkDir(chainRes.Workspace.WorkDir)
@@ -1987,6 +2007,8 @@ func (e *Engine) persistAttemptResults(
 	if saveCtx == nil || saveCtx.Err() != nil {
 		saveCtx = context.Background()
 	}
+	roomSnapshot := st.getRoom()
+	roomID := roomSnapshot.ID
 
 	var combinedText strings.Builder
 	combinedText.WriteString(chainRes.Result.RawOutput)
@@ -2002,7 +2024,7 @@ func (e *Engine) persistAttemptResults(
 		if a.ArtifactKey == producesArtifact {
 			stepWroteTarget = true
 		}
-		e.emitEvent(domain.SSEEvent{Type: "artifact.created", RoomID: st.room.ID, Payload: a})
+		e.emitEvent(domain.SSEEvent{Type: "artifact.created", RoomID: roomID, Payload: a})
 	}
 
 	if producesArtifact != "" && !stepWroteTarget {
@@ -2010,7 +2032,7 @@ func (e *Engine) persistAttemptResults(
 		if content != "" {
 			gitSHA := e.maybeCommitWorktree(saveCtx, st, stageID, roleID, chainRes.Workspace.WorkDir)
 			art := domain.Artifact{
-				RoomID:          st.room.ID,
+				RoomID:          roomID,
 				RunID:           st.run.ID,
 				ArtifactKey:     producesArtifact,
 				Title:           humanTitle(producesArtifact),
@@ -2026,10 +2048,10 @@ func (e *Engine) persistAttemptResults(
 				st.mu.Unlock()
 				combinedText.WriteByte('\n')
 				combinedText.WriteString(art.ContentMD)
-				e.emitEvent(domain.SSEEvent{Type: "artifact.created", RoomID: st.room.ID, Payload: art})
+				e.emitEvent(domain.SSEEvent{Type: "artifact.created", RoomID: roomID, Payload: art})
 			}
 		}
-	} else if st.getRoom().WorkspaceMode == domain.WorkspaceGitWorktree && stageStatus == domain.StageSucceeded {
+	} else if roomSnapshot.WorkspaceMode == domain.WorkspaceGitWorktree && stageStatus == domain.StageSucceeded {
 		_ = e.maybeCommitWorktree(saveCtx, st, stageID, roleID, chainRes.Workspace.WorkDir)
 	}
 
@@ -2045,7 +2067,7 @@ func (e *Engine) persistAttemptResults(
 	} else {
 		outputSummary = firstNonEmpty(extracted.Summary, strings.TrimSpace(chainRes.Result.RawOutput), fmt.Sprintf("Completed stage %s", stageID))
 		msg := domain.RoomMessage{
-			RoomID:      st.room.ID,
+			RoomID:      roomID,
 			RunID:       st.run.ID,
 			StageExecID: se.ID,
 			ActorID:     actor.ID,
@@ -2054,7 +2076,7 @@ func (e *Engine) persistAttemptResults(
 			CreatedVia:  "runtime",
 		}
 		if err := e.store.AddMessage(saveCtx, &msg); err == nil {
-			e.emitEvent(domain.SSEEvent{Type: "message.created", RoomID: st.room.ID, Payload: msg})
+			e.emitEvent(domain.SSEEvent{Type: "message.created", RoomID: roomID, Payload: msg})
 		}
 		combinedText.WriteByte('\n')
 		combinedText.WriteString(outputSummary)
@@ -2069,7 +2091,7 @@ func (e *Engine) persistAttemptResults(
 
 	validCites, missingCites := debate.ExtractAndValidateCitations(combinedText.String(), st.validEvKeys)
 	_ = e.store.FinishStageExecution(saveCtx, se.ID, stageStatus, "", validCites, missingCites)
-	e.emitStageFinished(st.room.ID, se.ID, stageID, stageStatus)
+	e.emitStageFinished(roomID, se.ID, stageID, stageStatus)
 	return outputSummary
 }
 
@@ -2086,11 +2108,12 @@ func (e *Engine) persistStepExtras(
 	if len(extracted.StepMessages) == 0 && len(extracted.StepArtifacts) == 0 && len(extracted.StepFindings) == 0 {
 		return
 	}
+	roomID := st.getRoom().ID
 	for _, a := range extracted.StepArtifacts {
 		st.mu.Lock()
 		st.artifacts[a.ArtifactKey] = a.ContentMD
 		st.mu.Unlock()
-		e.emitEvent(domain.SSEEvent{Type: "artifact.created", RoomID: st.room.ID, Payload: a})
+		e.emitEvent(domain.SSEEvent{Type: "artifact.created", RoomID: roomID, Payload: a})
 	}
 	if len(extracted.StepMessages) > 0 {
 		st.mu.Lock()
@@ -2098,7 +2121,7 @@ func (e *Engine) persistStepExtras(
 		st.mu.Unlock()
 	}
 	if len(extracted.StepFindings) > 0 {
-		e.emitEvent(domain.SSEEvent{Type: "debate.updated", RoomID: st.room.ID, Payload: map[string]any{"runId": st.run.ID, "stageId": stageID}})
+		e.emitEvent(domain.SSEEvent{Type: "debate.updated", RoomID: roomID, Payload: map[string]any{"runId": st.run.ID, "stageId": stageID}})
 	}
 }
 
@@ -2878,6 +2901,58 @@ func parseFlowAction(raw, feedback string) flowSignal {
 func isFlowActionKeyword(raw string) bool {
 	sig := parseFlowAction(raw, "")
 	return sig.kind != flowGotoStage
+}
+
+func loadInlineSkillsMap(roleSkillsDir, sharedSkillsDir string, slugs []string) map[string]string {
+	if len(slugs) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(slugs))
+	for _, sk := range slugs {
+		slug := strings.TrimSpace(sk)
+		if slug == "" || playbook.ValidateSlug(slug) != nil {
+			continue
+		}
+		if _, exists := out[slug]; exists {
+			continue
+		}
+		if roleSkillsDir != "" {
+			if raw, err := os.ReadFile(filepath.Join(roleSkillsDir, slug, "SKILL.md")); err == nil {
+				out[slug] = string(raw)
+				continue
+			}
+		}
+		if sharedSkillsDir != "" {
+			if raw, err := os.ReadFile(filepath.Join(sharedSkillsDir, slug, "SKILL.md")); err == nil {
+				out[slug] = string(raw)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func syncBackRoleMemory(agentsDir, playbookID, roleID, initialMemory string, ws executor.PreparedWorkspace) {
+	var candidates []string
+	if strings.TrimSpace(ws.MemoryFile) != "" {
+		candidates = append(candidates, ws.MemoryFile)
+	}
+	if ws.Mode == domain.WorkspaceScratchRO && strings.TrimSpace(ws.WorkDir) != "" {
+		candidates = append(candidates, filepath.Join(ws.WorkDir, "MEMORY.md"))
+	}
+	for _, path := range candidates {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		updated := string(raw)
+		if strings.TrimSpace(updated) != "" && updated != initialMemory {
+			_ = playbook.SaveRoleMemory(agentsDir, playbookID, roleID, updated)
+			return
+		}
+	}
 }
 
 func orderTopLevelStages(stages []playbook.Stage) []playbook.Stage {

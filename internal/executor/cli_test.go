@@ -991,3 +991,103 @@ func initTestGitRepo(t *testing.T, dir string, withCommit bool) {
 		run("commit", "-m", "init")
 	}
 }
+
+func TestWorkspaceMaterializesSoulMemoryAndNativeSkills(t *testing.T) {
+	tmp := t.TempDir()
+	dataDir := filepath.Join(tmp, "data")
+	sharedSkillsDir := filepath.Join(tmp, "shared-skills")
+	roleSkillsDir := filepath.Join(tmp, "role-skills")
+
+	_ = os.MkdirAll(filepath.Join(sharedSkillsDir, "citation-discipline"), 0o755)
+	_ = os.WriteFile(filepath.Join(sharedSkillsDir, "citation-discipline", "SKILL.md"), []byte("# Shared Citation"), 0o644)
+	_ = os.MkdirAll(filepath.Join(sharedSkillsDir, "override-me"), 0o755)
+	_ = os.WriteFile(filepath.Join(sharedSkillsDir, "override-me", "SKILL.md"), []byte("# Shared Old"), 0o644)
+
+	_ = os.MkdirAll(filepath.Join(roleSkillsDir, "override-me"), 0o755)
+	_ = os.WriteFile(filepath.Join(roleSkillsDir, "override-me", "SKILL.md"), []byte("# Role Local Override"), 0o644)
+	_ = os.MkdirAll(filepath.Join(roleSkillsDir, "role-only"), 0o755)
+	_ = os.WriteFile(filepath.Join(roleSkillsDir, "role-only", "SKILL.md"), []byte("# Role Specific"), 0o644)
+
+	wm := NewWorkspaceManager(dataDir, sharedSkillsDir)
+
+	// 1. scratch_ro: mirrors SOUL.md, MEMORY.md, AGENTS.md, .workmesh/skills, .agents/skills, .claude/skills
+	ws1, err := wm.Prepare(context.Background(), WorkspacePrepOpts{
+		Room:               domain.Room{ID: "rm_soul_1", WorkspaceMode: domain.WorkspaceScratchRO},
+		RunID:              "run_1",
+		StageExecID:        "stx_1",
+		StageID:            "discovery",
+		RoleID:             "sa",
+		RoleLabel:          "Solution Architect",
+		RoleSoul:           "# Soul SA\nKeep scopes crisp.",
+		RoleMemory:         "## Lessons\nPrefer Postgres.",
+		ExecutorType:       "agy",
+		AttemptID:          "att_1",
+		Skills:             []string{"citation-discipline", "override-me"},
+		RoleLocalSkillsDir: roleSkillsDir,
+	})
+	if err != nil {
+		t.Fatalf("Prepare scratch_ro failed: %v", err)
+	}
+	for _, mustFile := range []string{
+		filepath.Join(ws1.WorkDir, "SOUL.md"),
+		filepath.Join(ws1.WorkDir, "MEMORY.md"),
+		filepath.Join(ws1.WorkDir, "AGENTS.md"),
+		filepath.Join(ws1.WorkDir, ".agents", "skills", "citation-discipline", "SKILL.md"),
+		filepath.Join(ws1.WorkDir, ".claude", "skills", "role-only", "SKILL.md"),
+		filepath.Join(ws1.WorkmeshDir, "SOUL.md"),
+		filepath.Join(ws1.WorkmeshDir, "MEMORY.md"),
+	} {
+		if _, err := os.Stat(mustFile); err != nil {
+			t.Fatalf("expected materialized file %s: %v", mustFile, err)
+		}
+	}
+	overridden, _ := os.ReadFile(filepath.Join(ws1.WorkDir, ".agents", "skills", "override-me", "SKILL.md"))
+	if string(overridden) != "# Role Local Override" {
+		t.Fatalf("expected role-local skill to override shared skill, got %q", string(overridden))
+	}
+
+	// 2. git_worktree: respects tracked skills and excludes injected ones from git status
+	repoDir := filepath.Join(tmp, "repo")
+	initTestGitRepo(t, repoDir, true)
+	trackedSkillDir := filepath.Join(repoDir, ".agents", "skills", "override-me")
+	_ = os.MkdirAll(trackedSkillDir, 0o755)
+	_ = os.WriteFile(filepath.Join(trackedSkillDir, "SKILL.md"), []byte("TRACKED REPO SKILL"), 0o644)
+	cmdAdd := exec.Command("git", "-C", repoDir, "add", ".")
+	if out, err := cmdAdd.CombinedOutput(); err != nil {
+		t.Fatalf("git add tracked skill: %v\n%s", err, string(out))
+	}
+	cmdCommit := exec.Command("git", "-C", repoDir, "commit", "-m", "add tracked skill")
+	if out, err := cmdCommit.CombinedOutput(); err != nil {
+		t.Fatalf("git commit tracked skill: %v\n%s", err, string(out))
+	}
+
+	ws2, err := wm.Prepare(context.Background(), WorkspacePrepOpts{
+		Room:               domain.Room{ID: "rm_wt_1", WorkspaceMode: domain.WorkspaceGitWorktree, RepoPath: repoDir, BaseBranch: "main"},
+		RunID:              "run_2",
+		StageExecID:        "stx_2",
+		StageID:            "implement_tdd",
+		RoleID:             "dotnet_dev",
+		RoleSoul:           "# Dev Soul",
+		RoleMemory:         "# Dev Memory",
+		ExecutorType:       "claude",
+		AttemptID:          "att_2",
+		ChangeID:           "iss-99",
+		Skills:             []string{"citation-discipline", "override-me"},
+		RoleLocalSkillsDir: roleSkillsDir,
+	})
+	if err != nil {
+		t.Fatalf("Prepare git_worktree failed: %v", err)
+	}
+	trackedBytes, _ := os.ReadFile(filepath.Join(ws2.WorkDir, ".agents", "skills", "override-me", "SKILL.md"))
+	if string(trackedBytes) != "TRACKED REPO SKILL" {
+		t.Fatalf("expected existing tracked skill in worktree NOT to be overwritten, got %q", string(trackedBytes))
+	}
+	if _, err := os.Stat(filepath.Join(ws2.WorkDir, ".claude", "skills", "citation-discipline", "SKILL.md")); err != nil {
+		t.Fatalf("expected claude skill injected for claude runner: %v", err)
+	}
+	statusCmd := exec.Command("git", "-C", ws2.WorkDir, "status", "--porcelain")
+	statusOut, err := statusCmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(statusOut)) != "" {
+		t.Fatalf("expected clean git status after skill injection, err=%v out=%q", err, string(statusOut))
+	}
+}

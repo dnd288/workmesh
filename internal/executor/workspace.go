@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -251,25 +252,89 @@ func (wm *WorkspaceManager) populateWorkmeshDir(ws *PreparedWorkspace, opts Work
 		ws.SchemaFile = schemaPath
 	}
 
-	for _, sk := range opts.Skills {
+	if strings.TrimSpace(opts.RoleSoul) != "" {
+		soulPath := filepath.Join(ws.WorkmeshDir, "SOUL.md")
+		if err := os.WriteFile(soulPath, []byte(opts.RoleSoul), 0o644); err != nil {
+			return fmt.Errorf("write .workmesh/SOUL.md: %w", err)
+		}
+		ws.SoulFile = soulPath
+	}
+	if strings.TrimSpace(opts.RoleMemory) != "" || strings.TrimSpace(opts.RoleSoul) != "" {
+		memPath := filepath.Join(ws.WorkmeshDir, "MEMORY.md")
+		if err := os.WriteFile(memPath, []byte(opts.RoleMemory), 0o644); err != nil {
+			return fmt.Errorf("write .workmesh/MEMORY.md: %w", err)
+		}
+		ws.MemoryFile = memPath
+	}
+
+	skillOrder := collectWorkspaceSkills(opts.Skills, opts.RoleLocalSkillsDir, opts.InlineSkills)
+	var excludePatterns []string
+
+	for _, sk := range skillOrder {
 		skClean := safeSegment(sk, "")
-		if skClean == "" || wm.skillsDir == "" {
+		if skClean == "" {
 			continue
 		}
-		src := filepath.Join(wm.skillsDir, sk, "SKILL.md")
-		raw, err := os.ReadFile(src)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
+
+		srcDir := ""
+		inlineContent := ""
+		if strings.TrimSpace(opts.RoleLocalSkillsDir) != "" {
+			cand := filepath.Join(opts.RoleLocalSkillsDir, sk)
+			if _, serr := os.Stat(filepath.Join(cand, "SKILL.md")); serr == nil {
+				srcDir = cand
 			}
-			return fmt.Errorf("read skill %s: %w", src, err)
 		}
-		dstDir := filepath.Join(ws.WorkmeshDir, "skills", skClean)
-		if err := os.MkdirAll(dstDir, 0o755); err != nil {
-			return fmt.Errorf("mkdir skill dir %s: %w", dstDir, err)
+		if srcDir == "" && strings.TrimSpace(wm.skillsDir) != "" {
+			cand := filepath.Join(wm.skillsDir, sk)
+			if _, serr := os.Stat(filepath.Join(cand, "SKILL.md")); serr == nil {
+				srcDir = cand
+			}
 		}
-		if err := os.WriteFile(filepath.Join(dstDir, "SKILL.md"), raw, 0o644); err != nil {
-			return fmt.Errorf("write skill %s: %w", skClean, err)
+		if srcDir == "" && len(opts.InlineSkills) > 0 {
+			if txt, ok := opts.InlineSkills[sk]; ok && strings.TrimSpace(txt) != "" {
+				inlineContent = txt
+			}
+		}
+		if srcDir == "" && inlineContent == "" {
+			continue
+		}
+
+		wmSkillDir := filepath.Join(ws.WorkmeshDir, "skills", skClean)
+		if err := writeSkillBundle(wmSkillDir, srcDir, inlineContent); err != nil {
+			return fmt.Errorf("materialize skill %s into .workmesh: %w", skClean, err)
+		}
+
+		// Mirror skills into runner-native directories in the working folder.
+		nativeTargets := []string{".agents/skills/" + skClean}
+		if ws.Mode == domain.WorkspaceScratchRO || strings.EqualFold(opts.ExecutorType, "claude") {
+			nativeTargets = append(nativeTargets, ".claude/skills/"+skClean)
+		}
+		for _, relTarget := range nativeTargets {
+			dstDir := filepath.Join(ws.WorkDir, filepath.FromSlash(relTarget))
+			if ws.Mode == domain.WorkspaceGitWorktree {
+				// Never clobber an existing tracked skill folder in a git worktree repo.
+				if _, serr := os.Stat(dstDir); serr == nil {
+					continue
+				}
+				excludePatterns = append(excludePatterns, relTarget+"/")
+			}
+			if err := writeSkillBundle(dstDir, srcDir, inlineContent); err != nil {
+				return fmt.Errorf("materialize skill %s into %s: %w", skClean, relTarget, err)
+			}
+		}
+
+		ws.LoadedSkills = append(ws.LoadedSkills, skClean)
+	}
+
+	if ws.Mode == domain.WorkspaceGitWorktree && len(excludePatterns) > 0 {
+		if err := addGitInfoExclude(ws.WorkDir, excludePatterns...); err != nil {
+			return fmt.Errorf("exclude injected skills in git info/exclude: %w", err)
+		}
+	}
+
+	if ws.Mode == domain.WorkspaceScratchRO && (ws.SoulFile != "" || ws.MemoryFile != "" || len(ws.LoadedSkills) > 0) {
+		if err := writeScratchPersonaFiles(ws, opts); err != nil {
+			return err
 		}
 	}
 
@@ -285,7 +350,10 @@ func (wm *WorkspaceManager) populateWorkmeshDir(ws *PreparedWorkspace, opts Work
 		WorkDir:      ws.WorkDir,
 		EvidenceDir:  ws.EvidenceDir,
 		InputsDir:    ws.InputsDir,
+		SoulFile:     ws.SoulFile,
+		MemoryFile:   ws.MemoryFile,
 		ValidEvKeys:  ws.ValidEvKeys,
+		LoadedSkills: ws.LoadedSkills,
 		BranchName:   ws.BranchName,
 		BaseBranch:   ws.BaseBranch,
 		ChangeID:     changeID,
@@ -676,4 +744,114 @@ func slugFromURL(raw string) string {
 	s = strings.TrimPrefix(s, "file://")
 	s = strings.ReplaceAll(s, ":", "-")
 	return safeSegment(s, "repo")
+}
+
+func collectWorkspaceSkills(explicit []string, localDir string, inline map[string]string) []string {
+	seen := make(map[string]bool)
+	var out []string
+	add := func(sk string) {
+		k := strings.TrimSpace(sk)
+		if k == "" || seen[k] {
+			return
+		}
+		seen[k] = true
+		out = append(out, k)
+	}
+	for _, sk := range explicit {
+		add(sk)
+	}
+	if strings.TrimSpace(localDir) != "" {
+		if entries, err := os.ReadDir(localDir); err == nil {
+			sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+			for _, e := range entries {
+				if !e.IsDir() {
+					continue
+				}
+				if _, err := os.Stat(filepath.Join(localDir, e.Name(), "SKILL.md")); err == nil {
+					add(e.Name())
+				}
+			}
+		}
+	}
+	if len(inline) > 0 {
+		var keys []string
+		for k := range inline {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			add(k)
+		}
+	}
+	return out
+}
+
+func writeSkillBundle(dstDir, srcDir, inlineContent string) error {
+	if srcDir != "" {
+		return copyDirRecursive(srcDir, dstDir)
+	}
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dstDir, "SKILL.md"), []byte(inlineContent), 0o644)
+}
+
+func copyDirRecursive(src, dst string) error {
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		srcPath := filepath.Join(src, e.Name())
+		dstPath := filepath.Join(dst, e.Name())
+		if e.IsDir() {
+			if err := copyDirRecursive(srcPath, dstPath); err != nil {
+				return err
+			}
+			continue
+		}
+		raw, err := os.ReadFile(srcPath)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(dstPath, raw, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeScratchPersonaFiles(ws *PreparedWorkspace, opts WorkspacePrepOpts) error {
+	if strings.TrimSpace(opts.RoleSoul) != "" {
+		if err := os.WriteFile(filepath.Join(ws.WorkDir, "SOUL.md"), []byte(opts.RoleSoul), 0o644); err != nil {
+			return fmt.Errorf("write workspace SOUL.md: %w", err)
+		}
+	}
+	if ws.MemoryFile != "" {
+		if err := os.WriteFile(filepath.Join(ws.WorkDir, "MEMORY.md"), []byte(opts.RoleMemory), 0o644); err != nil {
+			return fmt.Errorf("write workspace MEMORY.md: %w", err)
+		}
+	}
+	var sb strings.Builder
+	label := strings.TrimSpace(opts.RoleLabel)
+	if label == "" {
+		label = opts.RoleID
+	}
+	fmt.Fprintf(&sb, "# Role Agent Workspace: %s (`%s`)\n\n", label, opts.RoleID)
+	if ws.SoulFile != "" {
+		sb.WriteString("- Read `SOUL.md` (`.workmesh/SOUL.md`) for role identity and guardrails.\n")
+	}
+	if ws.MemoryFile != "" {
+		sb.WriteString("- Read `MEMORY.md` (`.workmesh/MEMORY.md`) for persistent role knowledge; updates written to `.workmesh/MEMORY.md` sync back after completion.\n")
+	}
+	if len(ws.LoadedSkills) > 0 {
+		sb.WriteString("- Loaded skills materialized in `.agents/skills/` and `.claude/skills/`:\n")
+		for _, sk := range ws.LoadedSkills {
+			fmt.Fprintf(&sb, "  - `.agents/skills/%s/SKILL.md`\n", sk)
+		}
+	}
+	return os.WriteFile(filepath.Join(ws.WorkDir, "AGENTS.md"), []byte(sb.String()), 0o644)
 }

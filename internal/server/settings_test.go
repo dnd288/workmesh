@@ -41,11 +41,15 @@ func newSettingsTestServer(t *testing.T) (*Server, *httptest.Server, string) {
 	secPath := filepath.Join(dataDir, "secrets.env")
 	profPath := filepath.Join(tmp, "configs", "runtime-profiles.yaml")
 	pbDir := filepath.Join(tmp, "playbooks")
-	skillsDir := filepath.Join("..", "..", "skills")
+	skillsDir := filepath.Join(tmp, "skills")
+	agentsDir := filepath.Join(tmp, "agents")
 
 	copyDirFile(t, filepath.Join("..", "..", "configs", "runtime-profiles.yaml"), profPath)
 	for _, fname := range []string{"project-deal-proposal.yaml", "resource-cv-enrich.yaml", "spec-driven-code-factory.yaml"} {
 		copyDirFile(t, filepath.Join("..", "..", "playbooks", fname), filepath.Join(pbDir, fname))
+	}
+	for _, sk := range []string{"adversarial-reviewer", "citation-discipline", "openspec-tdd-worker"} {
+		copyDirFile(t, filepath.Join("..", "..", "skills", sk, "SKILL.md"), filepath.Join(skillsDir, sk, "SKILL.md"))
 	}
 
 	rp, err := config.LoadRuntimeProfiles(profPath, skillsDir)
@@ -71,6 +75,7 @@ func newSettingsTestServer(t *testing.T) (*Server, *httptest.Server, string) {
 		ProfilesPath:    profPath,
 		PlaybooksDir:    pbDir,
 		SkillsDir:       skillsDir,
+		AgentsDir:       agentsDir,
 		CRMMockMode:     true,
 		RuntimeProfiles: rp,
 	}
@@ -380,4 +385,80 @@ func TestGeminiDecisionSettingsProbeAndHotReload(t *testing.T) {
 	if prim.Name() != "gemini_decision" {
 		t.Fatalf("expected hot-reloaded primary evaluator gemini_decision, got %s", prim.Name())
 	}
+}
+
+func TestPlaybookRolePersonaAndSkillsCRUD(t *testing.T) {
+	srv, httpSrv, _ := newSettingsTestServer(t)
+
+	// 1. Create a shared skill via PUT /api/settings/skills/security-audit
+	skBody, _ := json.Marshal(map[string]string{
+		"content": "---\nname: security-audit\ndescription: Threat modeling checklist.\n---\n# Security Audit\n",
+	})
+	skReq, _ := http.NewRequest(http.MethodPut, httpSrv.URL+"/api/settings/skills/security-audit", bytes.NewReader(skBody))
+	skReq.Header.Set("Content-Type", "application/json")
+	skResp, err := http.DefaultClient.Do(skReq)
+	if err != nil || skResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT skill failed: err=%v status=%v", err, skResp.StatusCode)
+	}
+	skResp.Body.Close()
+
+	// 2. Create a brand new role inside project-deal-proposal with custom Soul, Memory, Skills & Runner
+	roleBody, _ := json.Marshal(map[string]any{
+		"label":             "Security Auditor",
+		"mention":           "@security",
+		"profile":           "agy_neon",
+		"skills":            []string{"security-audit", "citation-discipline"},
+		"canWriteArtifacts": []string{"security_notes"},
+		"soulMd":            "# Security Soul\nChallenge every external integration.",
+		"memoryMd":          "## Lessons\nAlways verify SSO claims.",
+	})
+	roleReq, _ := http.NewRequest(http.MethodPut, httpSrv.URL+"/api/settings/playbooks/project-deal-proposal/roles/security_auditor", bytes.NewReader(roleBody))
+	roleReq.Header.Set("Content-Type", "application/json")
+	roleResp, err := http.DefaultClient.Do(roleReq)
+	if err != nil || roleResp.StatusCode != http.StatusOK {
+		rawErr, _ := io.ReadAll(roleResp.Body)
+		t.Fatalf("PUT upsert role failed: err=%v status=%d body=%s", err, roleResp.StatusCode, string(rawErr))
+	}
+	rawRoleResp, _ := io.ReadAll(roleResp.Body)
+	roleResp.Body.Close()
+
+	if !strings.Contains(string(rawRoleResp), "Challenge every external integration.") || !strings.Contains(string(rawRoleResp), `"security-audit"`) {
+		t.Fatalf("expected saved SOUL and skills in settings response, got: %s", string(rawRoleResp))
+	}
+
+	// 3. Deleting attached skill must return 400
+	delSkReq, _ := http.NewRequest(http.MethodDelete, httpSrv.URL+"/api/settings/skills/security-audit", nil)
+	delSkResp, err := http.DefaultClient.Do(delSkReq)
+	if err != nil || delSkResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 blocking delete of attached skill, got status=%d err=%v", delSkResp.StatusCode, err)
+	}
+	delSkResp.Body.Close()
+
+	// 4. Deleting a stage-referenced role (`ba`) must return 400
+	delBaReq, _ := http.NewRequest(http.MethodDelete, httpSrv.URL+"/api/settings/playbooks/project-deal-proposal/roles/ba", nil)
+	delBaResp, err := http.DefaultClient.Do(delBaReq)
+	if err != nil || delBaResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 blocking delete of referenced role ba, got status=%d err=%v", delBaResp.StatusCode, err)
+	}
+	delBaResp.Body.Close()
+
+	// 5. Deleting unused role `security_auditor` succeeds and cleans up agents dir; then deleting skill succeeds
+	delRoleReq, _ := http.NewRequest(http.MethodDelete, httpSrv.URL+"/api/settings/playbooks/project-deal-proposal/roles/security_auditor", nil)
+	delRoleResp, err := http.DefaultClient.Do(delRoleReq)
+	if err != nil || delRoleResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 deleting unused role, got status=%d err=%v", delRoleResp.StatusCode, err)
+	}
+	delRoleResp.Body.Close()
+
+	cfgSnap := srv.snapshotConfig()
+	if _, err := os.Stat(filepath.Join(cfgSnap.AgentsDir, "project-deal-proposal", "security_auditor")); !os.IsNotExist(err) {
+		t.Fatalf("expected security_auditor persona directory removed, got err=%v", err)
+	}
+
+	delSk2Req, _ := http.NewRequest(http.MethodDelete, httpSrv.URL+"/api/settings/skills/security-audit", nil)
+	delSk2Resp, err := http.DefaultClient.Do(delSk2Req)
+	if err != nil || delSk2Resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 deleting unreferenced skill, got status=%d err=%v", delSk2Resp.StatusCode, err)
+	}
+	delSk2Resp.Body.Close()
 }

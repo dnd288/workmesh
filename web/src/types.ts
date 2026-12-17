@@ -351,6 +351,7 @@ export interface PlaybookRole {
   label: string;
   mention: string;
   profile: string;
+  skills?: string[];
   canWriteArtifacts?: string[];
 }
 
@@ -536,6 +537,31 @@ export interface ProviderPreset {
   timeoutSec: number;
 }
 
+export interface RolePersona {
+  playbookId: string;
+  roleId: string;
+  label: string;
+  mention: string;
+  profile: string;
+  skills?: string[];
+  localSkills?: string[];
+  canWriteArtifacts?: string[];
+  soulMd: string;
+  memoryMd: string;
+  soulPath?: string;
+  memoryPath?: string;
+  skillsDir?: string;
+}
+
+export interface SkillDoc {
+  slug: string;
+  name: string;
+  description: string;
+  content: string;
+  path?: string;
+  scope: "shared" | "role" | string;
+}
+
 export interface CLIModelOption {
   id: string;
   label: string;
@@ -547,6 +573,9 @@ export interface SettingsResponse {
   playbooks: Playbook[];
   providerPresets: ProviderPreset[];
   cliModelCatalog?: Record<string, CLIModelOption[]>;
+  skillsCatalog?: SkillDoc[];
+  playbookPersonas?: Record<string, Record<string, RolePersona>>;
+  agentsDir?: string;
   secretsPath: string;
   profilesPath: string;
   health?: HealthReport;

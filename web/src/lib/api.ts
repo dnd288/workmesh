@@ -9,6 +9,7 @@ import type {
   HitlDecision,
   ModelROIRow,
   Playbook,
+  RolePersona,
   Room,
   RoomDetail,
   RoomMessage,
@@ -222,6 +223,55 @@ export const api = {
         body: JSON.stringify({ roles }),
       }
     ),
+
+  upsertPlaybookRole: (
+    playbookId: string,
+    roleId: string,
+    payload: {
+      label: string;
+      mention: string;
+      profile: string;
+      skills: string[];
+      canWriteArtifacts: string[];
+      soulMd: string;
+      memoryMd: string;
+    }
+  ) =>
+    requestJson<SettingsResponse & { playbook: Playbook; role: RolePersona }>(
+      `/api/settings/playbooks/${encodeURIComponent(playbookId)}/roles/${encodeURIComponent(roleId)}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  deletePlaybookRole: (playbookId: string, roleId: string) =>
+    requestJson<SettingsResponse & { playbook: Playbook }>(
+      `/api/settings/playbooks/${encodeURIComponent(playbookId)}/roles/${encodeURIComponent(roleId)}`,
+      { method: "DELETE" }
+    ),
+
+  saveSkill: (
+    slug: string,
+    payload: { content: string; playbookId?: string; roleId?: string }
+  ) =>
+    requestJson<SettingsResponse>(`/api/settings/skills/${encodeURIComponent(slug)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  deleteSkill: (slug: string, params?: { playbookId?: string; roleId?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.playbookId) sp.set("playbookId", params.playbookId);
+    if (params?.roleId) sp.set("roleId", params.roleId);
+    const qs = sp.toString();
+    return requestJson<SettingsResponse>(
+      `/api/settings/skills/${encodeURIComponent(slug)}${qs ? `?${qs}` : ""}`,
+      { method: "DELETE" }
+    );
+  },
 
   testConnection: (payload: {
     target: "jev" | "gemini_decision" | "profile" | "crm" | "github" | "mework";

@@ -50,6 +50,11 @@ type wireChainRequest struct {
 	StageExecID          string                `json:"stageExecId"`
 	StageID              string                `json:"stageId"`
 	RoleID               string                `json:"roleId"`
+	RoleLabel            string                `json:"roleLabel,omitempty"`
+	RoleSoul             string                `json:"roleSoul,omitempty"`
+	RoleMemory           string                `json:"roleMemory,omitempty"`
+	Skills               []string              `json:"skills,omitempty"`
+	InlineSkills         map[string]string     `json:"inlineSkills,omitempty"`
 	ProfileID            string                `json:"profileId"`
 	Prompt               string                `json:"prompt"`
 	SystemPrompt         string                `json:"systemPrompt,omitempty"`
@@ -73,6 +78,11 @@ func toWireChainRequest(req executor.ChainRequest) wireChainRequest {
 		StageExecID:          req.StageExecID,
 		StageID:              req.StageID,
 		RoleID:               req.RoleID,
+		RoleLabel:            req.RoleLabel,
+		RoleSoul:             req.RoleSoul,
+		RoleMemory:           req.RoleMemory,
+		Skills:               req.Skills,
+		InlineSkills:         req.InlineSkills,
 		ProfileID:            req.ProfileID,
 		Prompt:               req.Prompt,
 		SystemPrompt:         req.SystemPrompt,
@@ -97,6 +107,11 @@ func fromWireChainRequest(w wireChainRequest) executor.ChainRequest {
 		StageExecID:          w.StageExecID,
 		StageID:              w.StageID,
 		RoleID:               w.RoleID,
+		RoleLabel:            w.RoleLabel,
+		RoleSoul:             w.RoleSoul,
+		RoleMemory:           w.RoleMemory,
+		Skills:               w.Skills,
+		InlineSkills:         w.InlineSkills,
 		ProfileID:            w.ProfileID,
 		Prompt:               w.Prompt,
 		SystemPrompt:         w.SystemPrompt,

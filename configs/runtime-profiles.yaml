@@ -38,32 +38,24 @@ profiles:
         binary: /home/mrdnd/.local/bin/agy
         permissions: worktree_coder
         timeout_sec: 900
-        skills:
-            - citation-discipline
     agy_flash:
         executor: agy
         model: gemini-4-hydrogen-medium
         binary: /home/mrdnd/.local/bin/agy
         permissions: read_only_scratch
         timeout_sec: 300
-        skills:
-            - citation-discipline
     agy_neon:
         executor: agy
         model: gemini-4-neon-high
         binary: /home/mrdnd/.local/bin/agy
         permissions: worktree_coder
         timeout_sec: 900
-        skills:
-            - citation-discipline
     agy_pro:
         executor: agy
         model: gemini-pro-orchestrator-neon
         binary: /home/mrdnd/.local/bin/agy
         permissions: worktree_coder
         timeout_sec: 900
-        skills:
-            - citation-discipline
     claude_reviewer:
         executor: claude
         model: sonnet
@@ -81,9 +73,6 @@ profiles:
             - codex_reviewer
             - agy_flash
             - deepseek_flash
-        skills:
-            - adversarial-reviewer
-            - citation-discipline
     codex_reviewer:
         executor: codex
         binary: /home/mrdnd/.local/state/omarchy/agent-accounts/bin/codex
@@ -92,9 +81,6 @@ profiles:
         fallback:
             - agy_flash
             - deepseek_flash
-        skills:
-            - adversarial-reviewer
-            - citation-discipline
     deepseek_flash:
         executor: api
         provider: openai_compatible
@@ -103,8 +89,6 @@ profiles:
         model: deepseek-chat
         permissions: read_only_scratch
         timeout_sec: 300
-        skills:
-            - citation-discipline
     muse_coder:
         executor: muse
         binary: /home/mrdnd/.local/share/mise/shims/muse
@@ -123,16 +107,12 @@ profiles:
             - timeout
         fallback:
             - omp_coder
-        skills:
-            - openspec-tdd-worker
     omp_coder:
         executor: omp
         binary: /home/mrdnd/.local/share/mise/shims/omp
         permissions: worktree_coder
         timeout_sec: 1500
         max_time: 25m
-        skills:
-            - openspec-tdd-worker
     opencode_matcher:
         executor: opencode
         binary: /usr/bin/opencode
@@ -142,12 +122,8 @@ profiles:
             - pi_fast
             - agy_flash
             - deepseek_flash
-        skills:
-            - citation-discipline
     pi_fast:
         executor: pi
         binary: /usr/bin/pi
         permissions: read_only_scratch
         timeout_sec: 480
-        skills:
-            - citation-discipline

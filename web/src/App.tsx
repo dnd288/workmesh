@@ -550,7 +550,7 @@ export function App() {
 
           <button
             type="button"
-            onClick={() => openSettings("keys")}
+            onClick={() => openSettings("roles")}
             className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 font-mono text-[11px] transition-colors ${
               readyCLICount === 0 && configuredKeysCount === 0
                 ? "border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
@@ -558,12 +558,12 @@ export function App() {
             }`}
           >
             <Sliders className="h-3 w-3" />
-            <span>Settings &amp; Models</span>
+            <span>Runners &amp; Agents</span>
             <span className="rounded bg-zinc-950/80 px-1 py-0.2 text-[9.5px]">
               {readyCLICount > 0 || configuredKeysCount > 0
                 ? configuredKeysCount > 0
-                  ? `${readyCLICount} CLIs · ${configuredKeysCount} keys`
-                  : `${readyCLICount} CLIs`
+                  ? `${readyCLICount} runners · ${configuredKeysCount} keys`
+                  : `${readyCLICount} runners`
                 : "setup"}
             </span>
           </button>
@@ -658,7 +658,7 @@ export function App() {
                   <div>
                     <div className="mb-1 flex items-center justify-between font-mono text-[10px] uppercase text-zinc-400">
                       <span>
-                        Profiles &amp; Fallback Chains (
+                        Runners &amp; Harnesses (
                         {Object.keys(runtimeProfiles.profiles).length})
                       </span>
                       <button
@@ -666,7 +666,7 @@ export function App() {
                         onClick={() => openSettings("profiles")}
                         className="text-sky-400 hover:underline"
                       >
-                        Edit Providers →
+                        Edit Runners →
                       </button>
                     </div>
                     <div className="max-h-40 space-y-1 overflow-y-auto pr-1">
@@ -736,11 +736,11 @@ export function App() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => openSettings("keys")}
+                    onClick={() => openSettings("roles")}
                     className="inline-flex items-center gap-2 rounded-md border border-sky-500/50 bg-sky-500/15 px-3.5 py-2 text-xs font-bold text-sky-200 hover:bg-sky-500/25"
                   >
                     <KeyRound className="h-4 w-4" />
-                    <span>Settings, Models &amp; System 1</span>
+                    <span>Runners, Agents &amp; System 1</span>
                   </button>
                 </div>
 
@@ -796,7 +796,7 @@ export function App() {
                     onClick={() => openSettings("roles")}
                     className="font-mono text-[11px] text-sky-400 hover:underline"
                   >
-                    Customize Role → Profile Mapping
+                    Edit Playbook Agents (Soul, Memory, Skills, Runner) →
                   </button>
                 </div>
 
@@ -825,8 +825,14 @@ export function App() {
                             <span
                               key={rid}
                               className="rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-400"
+                              title={
+                                (r.skills?.length ?? 0) > 0
+                                  ? `Runner: ${r.profile} | Skills: ${r.skills!.join(", ")}`
+                                  : `Runner: ${r.profile}`
+                              }
                             >
                               {r.mention || `@${rid}`}→{r.profile}
+                              {(r.skills?.length ?? 0) > 0 ? ` · ${r.skills!.length}s` : ""}
                             </span>
                           ))}
                         </div>
