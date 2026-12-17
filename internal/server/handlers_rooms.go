@@ -905,10 +905,6 @@ func (s *Server) handleAddEvidence(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 	roomID := r.PathValue("id")
-	if _, err := s.store.GetRoom(r.Context(), roomID); err != nil {
-		writeStoreErr(w, err, "room")
-		return
-	}
 	var body struct {
 		StageID       string `json:"stageId"`
 		StageIDSnake  string `json:"stage_id"`
@@ -918,41 +914,51 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON payload: "+err.Error())
 		return
 	}
-	if s.engine == nil {
-		writeError(w, http.StatusInternalServerError, "runtime engine not configured")
-		return
-	}
 
 	stageID := firstNonEmpty(body.StageID, body.StageIDSnake)
+	run, statusCode, err := s.startRoomRun(r.Context(), roomID, stageID, body.TriggerPrompt)
+	if err != nil {
+		writeError(w, statusCode, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"run": run})
+}
+
+func (s *Server) startRoomRun(ctx context.Context, roomID, stageID, triggerPrompt string) (domain.Run, int, error) {
+	if _, err := s.store.GetRoom(ctx, roomID); err != nil {
+		return domain.Run{}, http.StatusNotFound, fmt.Errorf("room %q not found: %w", roomID, err)
+	}
+	if s.engine == nil {
+		return domain.Run{}, http.StatusInternalServerError, fmt.Errorf("runtime engine not configured")
+	}
+
 	if stageID == "" {
-		if children, err := s.store.ListChildRooms(r.Context(), roomID); err == nil && len(children) > 0 && s.batchRunner != nil {
+		if children, err := s.store.ListChildRooms(ctx, roomID); err == nil && len(children) > 0 && s.batchRunner != nil {
 			go func() {
 				_ = s.batchRunner.StartBatch(context.Background(), roomID)
 			}()
 			var run domain.Run
 			deadline := time.Now().Add(100 * time.Millisecond)
 			for time.Now().Before(deadline) {
-				if runs, rerr := s.store.ListRuns(r.Context(), roomID); rerr == nil && len(runs) > 0 {
+				if runs, rerr := s.store.ListRuns(ctx, roomID); rerr == nil && len(runs) > 0 {
 					run = runs[len(runs)-1]
 					break
 				}
 				time.Sleep(5 * time.Millisecond)
 			}
-			writeJSON(w, http.StatusCreated, map[string]any{"run": run})
-			return
+			return run, http.StatusCreated, nil
 		}
 	}
 
-	run, err := s.engine.StartRun(r.Context(), roomID, runtime.RunOpts{
+	run, err := s.engine.StartRun(ctx, roomID, runtime.RunOpts{
 		StageID:       stageID,
-		TriggerPrompt: body.TriggerPrompt,
+		TriggerPrompt: triggerPrompt,
 		Async:         true,
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+		return domain.Run{}, http.StatusBadRequest, err
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"run": run})
+	return run, http.StatusCreated, nil
 }
 
 func (s *Server) handleResumeRun(w http.ResponseWriter, r *http.Request) {

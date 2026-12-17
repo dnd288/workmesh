@@ -126,6 +126,11 @@
     - **Isolation khi Fallback:** `FallbackChain.Execute` chỉ áp dụng `req.ModelOverride` ở lượt primary (`idx == 0`), tuyệt đối không làm rò chuỗi model của `agy` sang runner fallback khác họ (`omp`, `codex`, `deepseek_api`...).
     - **UI Agent Inspector:** Bổ sung ô **Model (Agent Override)** ngay cạnh **Runner / Harness Binding** trong tab **`Playbook Agents`** (dạng dropdown `agy models` kèm nút `Refresh` khi chọn `agy`, tự reset override khi đổi sang harness khác họ, và hiển thị `<mention>→<runner>/<model>` trên Quick-Start card).
 
+26. **Workmesh Studio & Control-Plane MCP Server (Streamable HTTP `/mcp` + Zero-CWD Stdio + Host Skills Discovery):**
+    - **Host Skills Auto-Discovery (`DiscoverHostSkills` / `ImportHostSkill`):** Quét có thứ tự các kho skill có sẵn trên máy (`~/.claude/skills/synced/*`, `~/.claude/skills`, `~/.gemini/config/skills`, `~/.agents/skills`, `~/.codex/skills`, `~/.gemini/config/plugins/*/skills`) qua `os.Stat` hỗ trợ symlink và kiểm soát bảo mật chỉ đọc file tên `SKILL.md` (`256KB` cap). Cho phép import thành shared skill (`skills/<slug>/`) hoặc role-local (`agents/<pb>/<role>/skills/<slug>/`) và gắn tự động vào Role.
+    - **23 MCP Tools, 6 Resources & 2 Prompts (`internal/mcp`):** Nâng cấp `internal/mcp` với 14 Studio & Orchestration tools mới (`workmesh_list_runners`, `workmesh_list_skills`, `workmesh_read_skill`, `workmesh_upsert_skill`, `workmesh_import_host_skill`, `workmesh_delete_skill`, `workmesh_list_playbooks`, `workmesh_get_playbook`, `workmesh_upsert_playbook`, `workmesh_delete_playbook`, `workmesh_upsert_role`, `workmesh_delete_role`, `workmesh_create_room`, `workmesh_start_run`), resource schema `workmesh://schema/playbook` và prompts `design_playbook` / `tune_agent_role`.
+    - **Streamable HTTP `/mcp` & Zero-CWD `workmesh mcp`:** Mount trực tiếp `POST /mcp` trên `workmesh serve` (in-process hot-reload ngay lập tức khi chat với `agy`/`claude`/`codex`), kèm cải tiến `cmd/workmesh/mcp.go` tự nhận diện workspace root từ binary (`resolveWorkmeshRoot`), best-effort gọi `POST /api/settings/reload`, và lệnh tiện ích `workmesh mcp config`. Thêm companion skill [`skills/workmesh-architect/SKILL.md`](../skills/workmesh-architect/SKILL.md) và khung Host Skills + Copy MCP Config trên Web UI.
+
 ---
 
 ## 5. Kết quả Kiểm chứng Tự động (Verified Test & Build Summary)

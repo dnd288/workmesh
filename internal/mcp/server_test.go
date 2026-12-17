@@ -2,13 +2,21 @@ package mcp
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"workmesh/internal/config"
 	"workmesh/internal/domain"
+	"workmesh/internal/playbook"
 	"workmesh/internal/store"
 )
 
@@ -148,11 +156,11 @@ func TestMCPServer_StdioSessionToolsAndResources(t *testing.T) {
 	}
 	callRPC(nil, "notifications/initialized", map[string]any{})
 
-	// 2. tools/list contains all 9 tools
+	// 2. tools/list contains all 23 tools (9 room/debate + 14 studio/orchestration)
 	listResp := callRPC(2, "tools/list", map[string]any{})
 	tools := listResp["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 9 {
-		t.Fatalf("expected 9 MCP tools, got %d", len(tools))
+	if len(tools) != 23 {
+		t.Fatalf("expected 23 MCP tools, got %d", len(tools))
 	}
 	toolNames := map[string]bool{}
 	for _, tl := range tools {
@@ -168,6 +176,13 @@ func TestMCPServer_StdioSessionToolsAndResources(t *testing.T) {
 		"workmesh_write_artifact",
 		"workmesh_resolve_finding",
 		"workmesh_get_model_roi",
+		"workmesh_list_runners",
+		"workmesh_list_skills",
+		"workmesh_import_host_skill",
+		"workmesh_upsert_playbook",
+		"workmesh_upsert_role",
+		"workmesh_create_room",
+		"workmesh_start_run",
 	} {
 		if !toolNames[expected] {
 			t.Fatalf("missing tool %q in tools/list", expected)
@@ -297,4 +312,243 @@ func TestMCPServer_StdioSessionToolsAndResources(t *testing.T) {
 	if err := <-serveDone; err != nil {
 		t.Fatalf("Serve returned error: %v", err)
 	}
+}
+
+func TestMCPServer_StudioCRUDHostSkillsAndHTTPTransport(t *testing.T) {
+	tmp := t.TempDir()
+	profilesPath := filepath.Join(tmp, "configs", "runtime-profiles.yaml")
+	playbooksDir := filepath.Join(tmp, "playbooks")
+	skillsDir := filepath.Join(tmp, "skills")
+	agentsDir := filepath.Join(tmp, "agents")
+	hostDir := filepath.Join(tmp, "host-skills")
+	_ = os.MkdirAll(filepath.Dir(profilesPath), 0o755)
+	_ = os.MkdirAll(playbooksDir, 0o755)
+	_ = os.MkdirAll(skillsDir, 0o755)
+	_ = os.MkdirAll(agentsDir, 0o755)
+
+	// Host skill (including symlinked dir)
+	linkedTarget := filepath.Join(tmp, "linked-docx")
+	_ = os.MkdirAll(linkedTarget, 0o755)
+	_ = os.WriteFile(filepath.Join(linkedTarget, "SKILL.md"), []byte("---\nname: docx\ndescription: Docx formatter\n---\n# Docx\n"), 0o644)
+	_ = os.MkdirAll(hostDir, 0o755)
+	_ = os.Symlink(linkedTarget, filepath.Join(hostDir, "docx"))
+
+	rpYAML := `permission_presets:
+  worktree_coder:
+    read: auto
+    write_worktree: auto
+    external_write: confirm
+    destructive: deny
+profiles:
+  agy:
+    executor: agy
+    model: gemini-pro-orchestrator-neon
+    permissions: worktree_coder
+    timeout_sec: 900
+  claude:
+    executor: claude
+    model: sonnet
+    permissions: worktree_coder
+    timeout_sec: 600
+`
+	if err := os.WriteFile(profilesPath, []byte(rpYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var reloadCount atomic.Int32
+	var createdRoom bool
+	var startedRun bool
+
+	srv := NewServerWithOptions(ServerOptions{
+		ProfilesPath:  profilesPath,
+		PlaybooksDir:  playbooksDir,
+		SkillsDir:     skillsDir,
+		AgentsDir:     agentsDir,
+		HostSkillDirs: []string{hostDir},
+		OnReload: func(_ context.Context) error {
+			reloadCount.Add(1)
+			return nil
+		},
+		OnCreateRoom: func(_ context.Context, payload map[string]any) (any, error) {
+			createdRoom = true
+			return map[string]any{"room": map[string]any{"id": "rm_mcp_1", "playbookId": payload["playbookId"]}}, nil
+		},
+		OnStartRun: func(_ context.Context, roomID, stageID, _ string) (any, error) {
+			startedRun = true
+			return map[string]any{"run": map[string]any{"id": "run_mcp_1", "roomId": roomID, "stageId": stageID}}, nil
+		},
+		ListCLIModels: func(_ context.Context, _ string) any {
+			return map[string]any{"source": "catalog", "models": []map[string]string{{"id": "gemini-4-neon-high", "label": "Neon"}}}
+		},
+	})
+
+	httpSrv := httptest.NewServer(srv)
+	defer httpSrv.Close()
+
+	postMCP := func(body any) (int, map[string]any) {
+		raw, _ := json.Marshal(body)
+		req, _ := http.NewRequest(http.MethodPost, httpSrv.URL+"/mcp", bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("POST /mcp failed: %v", err)
+		}
+		defer resp.Body.Close()
+		outRaw, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode == http.StatusAccepted {
+			return resp.StatusCode, nil
+		}
+		var out map[string]any
+		if err := json.Unmarshal(outRaw, &out); err != nil {
+			t.Fatalf("decode MCP HTTP JSON (%d): %v raw=%s", resp.StatusCode, err, string(outRaw))
+		}
+		return resp.StatusCode, out
+	}
+
+	callStudioTool := func(id int, name string, args map[string]any) (string, bool) {
+		code, resp := postMCP(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      id,
+			"method":  "tools/call",
+			"params":  map[string]any{"name": name, "arguments": args},
+		})
+		if code != http.StatusOK || resp["error"] != nil {
+			t.Fatalf("HTTP MCP tool %s failed: code=%d resp=%#v", name, code, resp)
+		}
+		res := resp["result"].(map[string]any)
+		isErr, _ := res["isError"].(bool)
+		txt := res["content"].([]any)[0].(map[string]any)["text"].(string)
+		return txt, isErr
+	}
+
+	// GET /mcp -> 405 Method Not Allowed
+	getResp, err := http.Get(httpSrv.URL + "/mcp")
+	if err != nil || getResp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 on GET /mcp, got %v err=%v", getResp.StatusCode, err)
+	}
+	getResp.Body.Close()
+
+	// initialize & notification -> 202
+	_, initOut := postMCP(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{}})
+	if initOut["result"] == nil {
+		t.Fatalf("expected initialize result, got %#v", initOut)
+	}
+	notifCode, _ := postMCP(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"})
+	if notifCode != http.StatusAccepted {
+		t.Fatalf("expected 202 Accepted for notification, got %d", notifCode)
+	}
+
+	// Resource workmesh://schema/playbook & prompt design_playbook
+	_, resRead := postMCP(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "resources/read", "params": map[string]any{"uri": "workmesh://schema/playbook"}})
+	schemaText := resRead["result"].(map[string]any)["contents"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(schemaText, "Workmesh Playbook Schema Reference") {
+		t.Fatalf("unexpected playbook schema resource: %s", schemaText)
+	}
+	_, promptOut := postMCP(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "prompts/get", "params": map[string]any{"name": "design_playbook", "arguments": map[string]string{"goal": "PR review"}}})
+	if promptOut["result"] == nil {
+		t.Fatalf("expected prompts/get result: %#v", promptOut)
+	}
+
+	// List runners & skills (host skill discovery)
+	runTxt, isErr := callStudioTool(4, "workmesh_list_runners", map[string]any{})
+	if isErr || !strings.Contains(runTxt, "gemini-4-neon-high") {
+		t.Fatalf("workmesh_list_runners unexpected: %s", runTxt)
+	}
+	skTxt, isErr := callStudioTool(5, "workmesh_list_skills", map[string]any{})
+	if isErr || !strings.Contains(skTxt, `"slug": "docx"`) {
+		t.Fatalf("expected discovered host docx skill, got: %s", skTxt)
+	}
+
+	// Upsert playbook + personas
+	pbYAML := `id: go-pr-review
+name: Go PR Review
+workspace_mode: git_worktree
+roles:
+  arch:
+    label: Architect
+    mention: "@arch"
+    profile: agy
+    model: gemini-4-neon-high
+stages:
+  - id: review
+    kind: sequential
+    role: arch
+    prompt: "Review diff cleanly."
+`
+	upPbTxt, isErr := callStudioTool(6, "workmesh_upsert_playbook", map[string]any{
+		"id":   "go-pr-review",
+		"yaml": pbYAML,
+		"personas": map[string]any{
+			"arch": map[string]any{
+				"soulMd":   "# Arch Soul\nVerify error handling.",
+				"memoryMd": "## Mem\nInitial lesson.",
+			},
+		},
+	})
+	if isErr || !strings.Contains(upPbTxt, `"reloaded": true`) {
+		t.Fatalf("workmesh_upsert_playbook failed: isErr=%v txt=%s", isErr, upPbTxt)
+	}
+
+	// Cycle check rejected cleanly
+	_, cycleErr := callStudioTool(7, "workmesh_upsert_playbook", map[string]any{
+		"id": "bad-cycle",
+		"yaml": "id: bad-cycle\nname: Bad\nworkspace_mode: scratch_ro\nroles:\n  a:\n    profile: agy\nstages:\n  - id: s1\n    kind: sequential\n    role: a\n    depends_on: [s2]\n  - id: s2\n    kind: sequential\n    role: a\n    depends_on: [s1]\n",
+	})
+	if !cycleErr {
+		t.Fatalf("expected cycle playbook rejection")
+	}
+
+	// Import host skill `docx` & attach to `@arch`, then update role WITHOUT touching SOUL.md
+	impTxt, isErr := callStudioTool(8, "workmesh_import_host_skill", map[string]any{
+		"slug":         "docx",
+		"scope":        "shared",
+		"playbookId":   "go-pr-review",
+		"roleId":       "arch",
+		"attachToRole": true,
+	})
+	if isErr || !strings.Contains(impTxt, `"attachedRole": true`) {
+		t.Fatalf("workmesh_import_host_skill failed: isErr=%v txt=%s", isErr, impTxt)
+	}
+
+	roleTxt, isErr := callStudioTool(9, "workmesh_upsert_role", map[string]any{
+		"playbookId": "go-pr-review",
+		"roleId":     "arch",
+		"model":      "gemini-4-carbon-high",
+	})
+	if isErr || !strings.Contains(roleTxt, "Verify error handling.") || !strings.Contains(roleTxt, "gemini-4-carbon-high") {
+		t.Fatalf("expected workmesh_upsert_role to preserve SOUL.md & set model, got: %s", roleTxt)
+	}
+
+	// Cannot delete stage-referenced role `arch`
+	_, delRefErr := callStudioTool(10, "workmesh_delete_role", map[string]any{
+		"playbookId": "go-pr-review",
+		"roleId":     "arch",
+	})
+	if !delRefErr {
+		t.Fatalf("expected error deleting referenced role arch")
+	}
+
+	// Create room & start run hooks
+	rmTxt, isErr := callStudioTool(11, "workmesh_create_room", map[string]any{"playbookId": "go-pr-review", "title": "PR #1"})
+	if isErr || !createdRoom || !strings.Contains(rmTxt, "rm_mcp_1") {
+		t.Fatalf("workmesh_create_room failed: isErr=%v txt=%s", isErr, rmTxt)
+	}
+	srTxt, isErr := callStudioTool(12, "workmesh_start_run", map[string]any{"roomId": "rm_mcp_1"})
+	if isErr || !startedRun || !strings.Contains(srTxt, "run_mcp_1") {
+		t.Fatalf("workmesh_start_run failed: isErr=%v txt=%s", isErr, srTxt)
+	}
+
+	// Delete playbook cleanly & verify reload fired
+	_, isErr = callStudioTool(13, "workmesh_delete_playbook", map[string]any{"playbookId": "go-pr-review"})
+	if isErr {
+		t.Fatalf("workmesh_delete_playbook failed")
+	}
+	if _, err := os.Stat(filepath.Join(playbooksDir, "go-pr-review.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("expected playbook YAML deleted")
+	}
+	if reloadCount.Load() < 3 {
+		t.Fatalf("expected OnReload fired multiple times, got %d", reloadCount.Load())
+	}
+	_ = config.ProfileConfig{}
+	_ = playbook.Role{}
 }

@@ -61,7 +61,7 @@ Commands:
   serve       Start the Workmesh HTTP/SSE control plane & embedded UI
   worker      Start a remote Tailscale worker agent polling the control plane
   step        Attempt-scoped helper CLI (post-message, add-finding, write-artifact, resolve-finding, list-evidence, assert-json, validate-openspec, merge-worktree)
-  mcp         Start the stdio MCP JSON-RPC 2.0 server backed by SQLite
+  mcp         Start the stdio MCP server (or 'workmesh mcp config' for setup JSON)
   doctor      Verify DB writability, git/dotnet/gh/libreoffice/pdftotext, 7 CLIs, and API env flags
   validate    Validate configs/runtime-profiles.yaml and all playbooks/*.yaml
   export      Export an artifact version from SQLite to .docx, .pdf, or .md

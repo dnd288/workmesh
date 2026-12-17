@@ -561,7 +561,8 @@ export interface SkillDoc {
   description: string;
   content: string;
   path?: string;
-  scope: "shared" | "role" | string;
+  scope: "shared" | "role" | "host" | string;
+  source?: string;
 }
 
 export interface CLIModelOption {
@@ -576,6 +577,7 @@ export interface SettingsResponse {
   providerPresets: ProviderPreset[];
   cliModelCatalog?: Record<string, CLIModelOption[]>;
   skillsCatalog?: SkillDoc[];
+  hostSkills?: SkillDoc[];
   playbookPersonas?: Record<string, Record<string, RolePersona>>;
   agentsDir?: string;
   secretsPath: string;

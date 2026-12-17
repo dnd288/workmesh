@@ -465,3 +465,101 @@ func TestPlaybookRolePersonaAndSkillsCRUD(t *testing.T) {
 	}
 	delSk2Resp.Body.Close()
 }
+
+func TestStudioPlaybookCRUDHostImportAndLiveMCP(t *testing.T) {
+	srv, httpSrv, _ := newSettingsTestServer(t)
+
+	// 1. PUT /api/settings/playbooks/{id} creates a new Playbook & hot-reloads
+	pbBody, _ := json.Marshal(map[string]any{
+		"name":          "Live MCP Playbook",
+		"workspaceMode": "scratch_ro",
+		"roles": map[string]any{
+			"scout": map[string]any{
+				"label":   "Scout",
+				"mention": "@scout",
+				"profile": "agy",
+				"model":   "gemini-4-neon-high",
+			},
+		},
+		"stages": []map[string]any{
+			{"id": "scan", "kind": "sequential", "role": "scout", "prompt": "Scan workspace."},
+		},
+		"personas": map[string]any{
+			"scout": map[string]any{"soulMd": "# Scout\nFast triage."},
+		},
+	})
+	pbReq, _ := http.NewRequest(http.MethodPut, httpSrv.URL+"/api/settings/playbooks/live-mcp-pb", bytes.NewReader(pbBody))
+	pbReq.Header.Set("Content-Type", "application/json")
+	pbResp, err := http.DefaultClient.Do(pbReq)
+	if err != nil || pbResp.StatusCode != http.StatusOK {
+		rawErr, _ := io.ReadAll(pbResp.Body)
+		t.Fatalf("PUT /api/settings/playbooks/live-mcp-pb failed: err=%v status=%d body=%s", err, pbResp.StatusCode, string(rawErr))
+	}
+	pbResp.Body.Close()
+
+	// 2. Import a host skill via POST /api/settings/skills/import-host
+	hostSkillDir := filepath.Join(t.TempDir(), "custom-host-skill")
+	_ = os.MkdirAll(hostSkillDir, 0o755)
+	_ = os.WriteFile(filepath.Join(hostSkillDir, "SKILL.md"), []byte("---\nname: custom-host-skill\ndescription: Imported from host\n---\n# Host\n"), 0o644)
+
+	impBody, _ := json.Marshal(map[string]any{
+		"slug":         "custom-host-skill",
+		"sourcePath":   hostSkillDir,
+		"scope":        "shared",
+		"playbookId":   "live-mcp-pb",
+		"roleId":       "scout",
+		"attachToRole": true,
+	})
+	impReq, _ := http.NewRequest(http.MethodPost, httpSrv.URL+"/api/settings/skills/import-host", bytes.NewReader(impBody))
+	impReq.Header.Set("Content-Type", "application/json")
+	impResp, err := http.DefaultClient.Do(impReq)
+	if err != nil || impResp.StatusCode != http.StatusOK {
+		rawErr, _ := io.ReadAll(impResp.Body)
+		t.Fatalf("POST import-host failed: err=%v status=%d body=%s", err, impResp.StatusCode, string(rawErr))
+	}
+	impResp.Body.Close()
+
+	// 3. Call live POST /mcp to update @scout model -> must hot-reload GET /api/settings immediately
+	mcpBody, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "workmesh_upsert_role",
+			"arguments": map[string]any{
+				"playbookId": "live-mcp-pb",
+				"roleId":     "scout",
+				"model":      "gemini-4-carbon-high",
+			},
+		},
+	})
+	mcpReq, _ := http.NewRequest(http.MethodPost, httpSrv.URL+"/mcp", bytes.NewReader(mcpBody))
+	mcpReq.Header.Set("Content-Type", "application/json")
+	mcpResp, err := http.DefaultClient.Do(mcpReq)
+	if err != nil || mcpResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /mcp failed: err=%v status=%d", err, mcpResp.StatusCode)
+	}
+	mcpResp.Body.Close()
+
+	// Reload endpoint also works cleanly
+	relResp, err := http.Post(httpSrv.URL+"/api/settings/reload", "application/json", bytes.NewReader([]byte("{}")))
+	if err != nil || relResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/settings/reload failed: err=%v status=%v", err, relResp.StatusCode)
+	}
+	rawSettings, _ := io.ReadAll(relResp.Body)
+	relResp.Body.Close()
+	if !strings.Contains(string(rawSettings), "gemini-4-carbon-high") || !strings.Contains(string(rawSettings), "custom-host-skill") {
+		t.Fatalf("expected MCP update + imported host skill live in /api/settings, got: %s", string(rawSettings))
+	}
+
+	// 4. DELETE /api/settings/playbooks/{id}
+	delReq, _ := http.NewRequest(http.MethodDelete, httpSrv.URL+"/api/settings/playbooks/live-mcp-pb", nil)
+	delResp, err := http.DefaultClient.Do(delReq)
+	if err != nil || delResp.StatusCode != http.StatusOK {
+		t.Fatalf("DELETE playbook failed: err=%v status=%d", err, delResp.StatusCode)
+	}
+	delResp.Body.Close()
+	if _, ok := srv.getPlaybook("live-mcp-pb"); ok {
+		t.Fatalf("expected live-mcp-pb removed after DELETE")
+	}
+}

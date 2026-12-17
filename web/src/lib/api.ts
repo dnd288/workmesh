@@ -17,6 +17,7 @@ import type {
   RuntimeProfilesResponse,
   SSEEventName,
   SettingsResponse,
+  SkillDoc,
   TestConnectionResponse,
   Worker,
 } from "../types";
@@ -259,6 +260,20 @@ export const api = {
   ) =>
     requestJson<SettingsResponse>(`/api/settings/skills/${encodeURIComponent(slug)}`, {
       method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  importHostSkill: (payload: {
+    slug: string;
+    sourcePath?: string;
+    scope?: "shared" | "role";
+    playbookId?: string;
+    roleId?: string;
+    attachToRole?: boolean;
+  }) =>
+    requestJson<SettingsResponse & { skill: SkillDoc }>("/api/settings/skills/import-host", {
+      method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),

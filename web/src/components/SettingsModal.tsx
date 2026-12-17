@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  Check,
   CheckCircle2,
+  Copy,
   Cpu,
+  Download,
   Eye,
   EyeOff,
   KeyRound,
@@ -78,11 +81,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [agentSoulMd, setAgentSoulMd] = useState("");
   const [agentMemoryMd, setAgentMemoryMd] = useState("");
 
-  // Inline Skill Editor drawer state
+  // Inline Skill Editor drawer & Host Skills state
   const [skillDrawerOpen, setSkillDrawerOpen] = useState(false);
   const [skillDraftSlug, setSkillDraftSlug] = useState("");
   const [skillDraftScope, setSkillDraftScope] = useState<"shared" | "role">("shared");
   const [skillDraftContent, setSkillDraftContent] = useState("");
+  const [showHostSkills, setShowHostSkills] = useState(false);
+  const [hostSkillFilter, setHostSkillFilter] = useState("");
+  const [mcpCopied, setMcpCopied] = useState(false);
 
   // Save / Probe feedback
   const [saving, setSaving] = useState(false);
@@ -543,6 +549,56 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleImportHostSkill = async (slug: string, sourcePath?: string) => {
+    setSaving(true);
+    setBanner(null);
+    try {
+      const attach = !!selectedPlaybook && !!selectedRoleId && !creatingRole;
+      const latest = await api.importHostSkill({
+        slug,
+        sourcePath,
+        scope: "shared",
+        playbookId: attach ? selectedPlaybook.id : undefined,
+        roleId: attach ? selectedRoleId : undefined,
+        attachToRole: attach,
+      });
+      applySettingsPayload(latest);
+      onSaved(latest);
+      setAgentSkills((prev) => (prev.includes(slug) ? prev : [...prev, slug]));
+      setBanner({
+        kind: "ok",
+        text: attach
+          ? `Imported host skill "${slug}" & attached to @${selectedRoleId} → hot-reloaded.`
+          : `Imported host skill "${slug}" into shared skills/.`,
+      });
+    } catch (err) {
+      setBanner({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Failed to import host skill",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCopyMCPConfig = () => {
+    const mcpUrl = `${window.location.origin}/mcp`;
+    const snippet = JSON.stringify(
+      {
+        mcpServers: {
+          workmesh: {
+            url: mcpUrl,
+          },
+        },
+      },
+      null,
+      2
+    );
+    void navigator.clipboard?.writeText(snippet);
+    setMcpCopied(true);
+    window.setTimeout(() => setMcpCopied(false), 2000);
   };
 
   const handleTest = async (
@@ -1642,6 +1698,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           ) : tab === "roles" ? (
             <div className="space-y-4">
+              {/* Chat via MCP Banner */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-500/30 bg-sky-950/20 px-3 py-2">
+                <div className="min-w-0 text-[11px] text-zinc-300">
+                  <span className="font-semibold text-sky-200">
+                    Chat to Design Playbooks, Agents &amp; Skills via Workmesh MCP:
+                  </span>{" "}
+                  <code className="rounded bg-zinc-950 px-1.5 py-0.5 font-mono text-[10.5px] text-sky-300">
+                    {window.location.origin}/mcp
+                  </code>{" "}
+                  <span className="text-zinc-500">
+                    (or CLI stdio <code className="font-mono">workmesh mcp</code> · companion{" "}
+                    <code className="font-mono">workmesh-architect</code>)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCopyMCPConfig}
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 font-mono text-[10.5px] text-sky-200 hover:bg-sky-500/25"
+                >
+                  {mcpCopied ? (
+                    <Check className="h-3 w-3 text-emerald-300" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                  <span>{mcpCopied ? "Copied MCP JSON" : "Copy MCP Config"}</span>
+                </button>
+              </div>
+
               {/* Playbook Selector Pills */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap gap-1.5">
@@ -2054,7 +2138,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             onChange={(e) => setSkillDraftContent(e.target.value)}
                             className="w-full rounded border border-zinc-700 bg-zinc-950 p-2 font-mono text-[11px] text-zinc-100 focus:border-sky-500 focus:outline-none"
                           />
-                          <div className="flex justify-end">
+                              <div className="flex justify-end">
                             <button
                               type="button"
                               disabled={saving}
@@ -2065,6 +2149,92 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               <span>Save SKILL.md</span>
                             </button>
                           </div>
+                        </div>
+                      )}
+
+                      {/* Auto-Discovered Host Skills Import Bar */}
+                      {(data.hostSkills?.length ?? 0) > 0 && (
+                        <div className="mt-3 border-t border-zinc-800/80 pt-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setShowHostSkills((v) => !v)}
+                              className="font-mono text-[10.5px] font-semibold text-sky-300 hover:underline"
+                            >
+                              {showHostSkills ? "▼" : "▶"} Host Skills on Machine (
+                              {data.hostSkills!.length} discovered — ~/.claude, ~/.gemini, ~/.agents,
+                              plugins)
+                            </button>
+                            {showHostSkills && (
+                              <input
+                                type="text"
+                                value={hostSkillFilter}
+                                onChange={(e) => setHostSkillFilter(e.target.value)}
+                                placeholder="Filter host skills..."
+                                className="w-44 rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 font-mono text-[10.5px] text-zinc-100 placeholder:text-zinc-600 focus:border-sky-500 focus:outline-none"
+                              />
+                            )}
+                          </div>
+
+                          {showHostSkills && (
+                            <div className="mt-2 grid max-h-44 grid-cols-1 gap-1.5 overflow-y-auto sm:grid-cols-2">
+                              {data.hostSkills!
+                                .filter((hs) => {
+                                  const q = hostSkillFilter.trim().toLowerCase();
+                                  if (!q) return true;
+                                  return (
+                                    hs.slug.toLowerCase().includes(q) ||
+                                    hs.description.toLowerCase().includes(q) ||
+                                    (hs.source ?? "").toLowerCase().includes(q)
+                                  );
+                                })
+                                .map((hs) => {
+                                  const alreadyShared = (data.skillsCatalog ?? []).some(
+                                    (s) => s.slug === hs.slug
+                                  );
+                                  return (
+                                    <div
+                                      key={`${hs.source}-${hs.slug}`}
+                                      className="flex items-center justify-between gap-2 rounded border border-zinc-800 bg-zinc-900/70 px-2 py-1.5"
+                                      title={`${hs.path || ""}\n${hs.description}`}
+                                    >
+                                      <div className="min-w-0">
+                                        <div className="flex items-center gap-1.5 font-mono text-[10.5px] text-zinc-200">
+                                          <span className="truncate font-semibold">{hs.slug}</span>
+                                          {hs.source && (
+                                            <span className="rounded bg-zinc-950 px-1 py-0.2 text-[9px] text-zinc-500">
+                                              {hs.source}
+                                            </span>
+                                          )}
+                                        </div>
+                                        {hs.description && (
+                                          <div className="truncate text-[10px] text-zinc-500">
+                                            {hs.description}
+                                          </div>
+                                        )}
+                                      </div>
+                                      <button
+                                        type="button"
+                                        disabled={saving}
+                                        onClick={() => void handleImportHostSkill(hs.slug, hs.path)}
+                                        className="inline-flex shrink-0 items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                                      >
+                                        <Download className="h-2.5 w-2.5" />
+                                        <span>
+                                          {alreadyShared
+                                            ? creatingRole || !selectedRoleId
+                                              ? "Re-import"
+                                              : "Attach"
+                                            : creatingRole || !selectedRoleId
+                                              ? "Import"
+                                              : "Import & Attach"}
+                                        </span>
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

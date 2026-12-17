@@ -142,6 +142,18 @@ func SaveFile(path string, pb Playbook, rp config.RuntimeProfilesConfig) error {
 	return nil
 }
 
+// DeleteFile removes the YAML file for playbookID inside dir.
+func DeleteFile(dir, playbookID string) error {
+	path, err := FindPlaybookPath(dir, playbookID)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil {
+		return fmt.Errorf("delete playbook %s: %w", playbookID, err)
+	}
+	return nil
+}
+
 func Validate(pb Playbook, rp config.RuntimeProfilesConfig) error {
 	if strings.TrimSpace(pb.ID) == "" {
 		return fmt.Errorf("playbook id is required")

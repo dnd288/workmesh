@@ -111,3 +111,53 @@ func TestSaveFileAndFindPlaybookPath(t *testing.T) {
 		t.Fatalf("LoadFile after SaveFile failed: err=%v loaded=%+v", err, loaded)
 	}
 }
+
+func TestDiscoverAndImportHostSkills(t *testing.T) {
+	tmp := t.TempDir()
+	hostDir1 := filepath.Join(tmp, "host1")
+	hostDir2 := filepath.Join(tmp, "host2")
+	linkedTarget := filepath.Join(tmp, "real-skill-target")
+	_ = os.MkdirAll(filepath.Join(hostDir1, "presales-estimate"), 0o755)
+	_ = os.MkdirAll(linkedTarget, 0o755)
+	_ = os.MkdirAll(hostDir2, 0o755)
+
+	_ = os.WriteFile(filepath.Join(hostDir1, "presales-estimate", "SKILL.md"),
+		[]byte("---\nname: presales-estimate\ndescription: Presales estimation rules\n---\n# Presales\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(linkedTarget, "SKILL.md"),
+		[]byte("---\nname: mello-board\ndescription: Symlinked skill\n---\n# Mello\n"), 0o644)
+	if err := os.Symlink(linkedTarget, filepath.Join(hostDir2, "mello-board")); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+
+	discovered := DiscoverHostSkills(hostDir1, hostDir2)
+	if len(discovered) != 2 {
+		t.Fatalf("expected 2 discovered host skills (including symlink), got %d: %+v", len(discovered), discovered)
+	}
+
+	skillsDir := filepath.Join(tmp, "workmesh-skills")
+	agentsDir := filepath.Join(tmp, "workmesh-agents")
+
+	// Import shared skill by slug
+	doc, err := ImportHostSkill(skillsDir, agentsDir, "", "", "presales-estimate", "", hostDir1, hostDir2)
+	if err != nil || doc.Scope != "shared" || !fileExistsSimple(doc.Path) {
+		t.Fatalf("ImportHostSkill shared failed: doc=%+v err=%v", doc, err)
+	}
+
+	// Import role-local symlinked skill
+	docRole, err := ImportHostSkill(skillsDir, agentsDir, "project-deal-proposal", "ba", "mello-board", "", hostDir1, hostDir2)
+	if err != nil || docRole.Scope != "role" || !fileExistsSimple(docRole.Path) {
+		t.Fatalf("ImportHostSkill role failed: doc=%+v err=%v", docRole, err)
+	}
+
+	// Guard: reject sourcePath not pointing to SKILL.md
+	badFile := filepath.Join(tmp, "secret.txt")
+	_ = os.WriteFile(badFile, []byte("secret"), 0o644)
+	if _, err := ImportHostSkill(skillsDir, agentsDir, "", "", "bad-secret", badFile); err == nil {
+		t.Fatalf("expected rejection for non-SKILL.md file")
+	}
+}
+
+func fileExistsSimple(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && !info.IsDir()
+}

@@ -2,6 +2,7 @@ package playbook
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,7 +12,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const maxRoleMemoryBytes = 64 * 1024
+const (
+	maxRoleMemoryBytes = 64 * 1024
+	maxSkillFileBytes  = 256 * 1024
+)
 
 var validSlugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
@@ -43,14 +47,15 @@ type RolePersona struct {
 	SkillsDir         string   `json:"skillsDir,omitempty"`
 }
 
-// SkillDoc represents a reusable SKILL.md module (either shared in skills/ or role-local).
+// SkillDoc represents a reusable SKILL.md module (shared in skills/, role-local, or host-discovered).
 type SkillDoc struct {
 	Slug        string `json:"slug"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Content     string `json:"content"`
 	Path        string `json:"path,omitempty"`
-	Scope       string `json:"scope"` // "shared" or "role"
+	Scope       string `json:"scope"`            // "shared", "role", or "host"
+	Source      string `json:"source,omitempty"` // "workmesh", "role-local", "claude-synced", "claude", "gemini", "agents", "codex", "gemini-plugin:<name>"
 }
 
 // RoleDir returns <agentsDir>/<playbookID>/<roleID> after validating path safety.
@@ -170,6 +175,17 @@ func ListRoleLocalSkills(agentsDir, playbookID, roleID string) []SkillDoc {
 }
 
 func listSkillsInDir(dir, scope string) []SkillDoc {
+	source := scope
+	switch scope {
+	case "shared":
+		source = "workmesh"
+	case "role":
+		source = "role-local"
+	}
+	return listSkillsInDirWithSource(dir, scope, source)
+}
+
+func listSkillsInDirWithSource(dir, scope, source string) []SkillDoc {
 	if strings.TrimSpace(dir) == "" {
 		return []SkillDoc{}
 	}
@@ -180,15 +196,20 @@ func listSkillsInDir(dir, scope string) []SkillDoc {
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	out := make([]SkillDoc, 0, len(entries))
 	for _, e := range entries {
-		if !e.IsDir() {
+		slug := e.Name()
+		if strings.HasPrefix(slug, ".") {
 			continue
 		}
-		slug := e.Name()
 		if ValidateSlug(slug) != nil {
 			continue
 		}
-		skillFile := filepath.Join(dir, slug, "SKILL.md")
-		raw, err := os.ReadFile(skillFile)
+		entryPath := filepath.Join(dir, slug)
+		info, serr := os.Stat(entryPath)
+		if serr != nil || !info.IsDir() {
+			continue
+		}
+		skillFile := filepath.Join(entryPath, "SKILL.md")
+		raw, err := readCappedSkillFile(skillFile)
 		if err != nil {
 			continue
 		}
@@ -204,9 +225,185 @@ func listSkillsInDir(dir, scope string) []SkillDoc {
 			Content:     content,
 			Path:        skillFile,
 			Scope:       scope,
+			Source:      source,
 		})
 	}
 	return out
+}
+
+func readCappedSkillFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxSkillFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxSkillFileBytes {
+		return nil, fmt.Errorf("SKILL.md at %s exceeds %d bytes", path, maxSkillFileBytes)
+	}
+	return data, nil
+}
+
+// DiscoverHostSkills scans standard host skill directories (Claude, Gemini, Agents, Codex, plugins)
+// or explicit overrideDirs (when provided, primarily for tests). Deduplicates by slug in priority order.
+func DiscoverHostSkills(overrideDirs ...string) []SkillDoc {
+	seen := make(map[string]bool)
+	var out []SkillDoc
+
+	appendFromDir := func(dir, source string) {
+		for _, sd := range listSkillsInDirWithSource(dir, "host", source) {
+			if seen[sd.Slug] {
+				continue
+			}
+			seen[sd.Slug] = true
+			out = append(out, sd)
+		}
+	}
+
+	if len(overrideDirs) > 0 {
+		for _, d := range overrideDirs {
+			trimmed := strings.TrimSpace(d)
+			if trimmed != "" {
+				appendFromDir(trimmed, "host")
+			}
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].Slug < out[j].Slug })
+		return out
+	}
+
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return []SkillDoc{}
+	}
+
+	// 1. <home>/.claude/skills/synced/* (bucket subdirectories)
+	syncedRoot := filepath.Join(home, ".claude", "skills", "synced")
+	if buckets, berr := os.ReadDir(syncedRoot); berr == nil {
+		sort.Slice(buckets, func(i, j int) bool { return buckets[i].Name() < buckets[j].Name() })
+		for _, b := range buckets {
+			if strings.HasPrefix(b.Name(), ".") {
+				continue
+			}
+			bPath := filepath.Join(syncedRoot, b.Name())
+			if info, serr := os.Stat(bPath); serr == nil && info.IsDir() {
+				appendFromDir(bPath, "claude-synced")
+			}
+		}
+	}
+
+	// 2. <home>/.claude/skills (listSkillsInDirWithSource skips non-skill dirs like "synced" lacking SKILL.md)
+	appendFromDir(filepath.Join(home, ".claude", "skills"), "claude")
+
+	// 3. <home>/.gemini/config/skills
+	appendFromDir(filepath.Join(home, ".gemini", "config", "skills"), "gemini")
+
+	// 4. <home>/.agents/skills
+	appendFromDir(filepath.Join(home, ".agents", "skills"), "agents")
+
+	// 5. <home>/.codex/skills
+	appendFromDir(filepath.Join(home, ".codex", "skills"), "codex")
+
+	// 6. <home>/.gemini/config/plugins/*/skills
+	pluginsRoot := filepath.Join(home, ".gemini", "config", "plugins")
+	if plugins, perr := os.ReadDir(pluginsRoot); perr == nil {
+		sort.Slice(plugins, func(i, j int) bool { return plugins[i].Name() < plugins[j].Name() })
+		for _, p := range plugins {
+			if strings.HasPrefix(p.Name(), ".") {
+				continue
+			}
+			skillsSub := filepath.Join(pluginsRoot, p.Name(), "skills")
+			if info, serr := os.Stat(skillsSub); serr == nil && info.IsDir() {
+				appendFromDir(skillsSub, "gemini-plugin:"+p.Name())
+			}
+		}
+	}
+
+	sort.Slice(out, func(i, j int) bool { return out[i].Slug < out[j].Slug })
+	if out == nil {
+		out = []SkillDoc{}
+	}
+	return out
+}
+
+// ImportHostSkill resolves a SKILL.md from sourcePath (must resolve strictly to a SKILL.md file or
+// skill directory) or via DiscoverHostSkills by slug, and persists it into shared skills/ or a role's skills/.
+func ImportHostSkill(skillsDir, agentsDir, playbookID, roleID, slug, sourcePath string, overrideHostDirs ...string) (SkillDoc, error) {
+	cleanSlug := strings.TrimSpace(slug)
+	if err := ValidateSlug(cleanSlug); err != nil {
+		return SkillDoc{}, fmt.Errorf("invalid skill slug: %w", err)
+	}
+
+	var resolvedPath string
+	if sp := strings.TrimSpace(sourcePath); sp != "" {
+		cleaned := filepath.Clean(sp)
+		info, err := os.Stat(cleaned)
+		if err != nil {
+			return SkillDoc{}, fmt.Errorf("inspect sourcePath %s: %w", cleaned, err)
+		}
+		if info.IsDir() {
+			cleaned = filepath.Join(cleaned, "SKILL.md")
+		}
+		if filepath.Base(cleaned) != "SKILL.md" {
+			return SkillDoc{}, fmt.Errorf("sourcePath must point to a SKILL.md file or skill directory")
+		}
+		resolvedPath = cleaned
+	} else {
+		for _, hs := range DiscoverHostSkills(overrideHostDirs...) {
+			if hs.Slug == cleanSlug {
+				resolvedPath = hs.Path
+				break
+			}
+		}
+		if resolvedPath == "" {
+			return SkillDoc{}, fmt.Errorf("host skill %q not found on this machine", cleanSlug)
+		}
+	}
+
+	raw, err := readCappedSkillFile(resolvedPath)
+	if err != nil {
+		return SkillDoc{}, fmt.Errorf("read host skill %s: %w", resolvedPath, err)
+	}
+	content := string(raw)
+	if strings.TrimSpace(content) == "" {
+		return SkillDoc{}, fmt.Errorf("host skill %s is empty", resolvedPath)
+	}
+
+	pbTrim := strings.TrimSpace(playbookID)
+	roleTrim := strings.TrimSpace(roleID)
+	targetScope := "shared"
+	targetSource := "workmesh"
+	var targetPath string
+	if pbTrim != "" && roleTrim != "" {
+		if err := SaveRoleLocalSkill(agentsDir, pbTrim, roleTrim, cleanSlug, content); err != nil {
+			return SkillDoc{}, err
+		}
+		targetScope = "role"
+		targetSource = "role-local"
+		rDir, _ := RoleDir(agentsDir, pbTrim, roleTrim)
+		targetPath = filepath.Join(rDir, "skills", cleanSlug, "SKILL.md")
+	} else {
+		if err := SaveSkill(skillsDir, cleanSlug, content); err != nil {
+			return SkillDoc{}, err
+		}
+		targetPath = filepath.Join(skillsDir, cleanSlug, "SKILL.md")
+	}
+
+	name, desc := parseSkillFrontmatter(content)
+	if name == "" {
+		name = cleanSlug
+	}
+	return SkillDoc{
+		Slug:        cleanSlug,
+		Name:        name,
+		Description: desc,
+		Content:     content,
+		Path:        targetPath,
+		Scope:       targetScope,
+		Source:      targetSource,
+	}, nil
 }
 
 // SaveSkill writes a shared skill SKILL.md atomically to <skillsDir>/<slug>/SKILL.md.

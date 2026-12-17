@@ -26,6 +26,7 @@ import (
 	"workmesh/internal/executor"
 	"workmesh/internal/export"
 	"workmesh/internal/gate"
+	"workmesh/internal/mcp"
 	"workmesh/internal/playbook"
 	"workmesh/internal/runtime"
 	"workmesh/internal/store"
@@ -80,6 +81,7 @@ type Server struct {
 	normalizer     *adapter.DocNormalizer
 	exporter       *export.Exporter
 	otlp           *telemetry.Client
+	mcpServer      *mcp.Server
 	mux            *http.ServeMux
 	distFS         fs.FS
 
@@ -220,6 +222,46 @@ func NewServer(deps Deps) *Server {
 		})
 	}
 
+	s.mcpServer = mcp.NewServerWithOptions(mcp.ServerOptions{
+		Store:     deps.Store,
+		GetConfig: s.snapshotConfig,
+		OnReload: func(_ context.Context) error {
+			return s.ReloadRuntime(nil, nil)
+		},
+		OnCreateRoom: func(ctx context.Context, payload map[string]any) (any, error) {
+			raw, err := json.Marshal(payload)
+			if err != nil {
+				return nil, err
+			}
+			var req createRoomIntake
+			if err := json.Unmarshal(raw, &req); err != nil {
+				return nil, err
+			}
+			room, children, run, _, err := s.createRoomFromIntake(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			resp := map[string]any{"room": room}
+			if len(children) > 0 {
+				resp["childRooms"] = children
+			}
+			if run != nil {
+				resp["run"] = run
+			}
+			return resp, nil
+		},
+		OnStartRun: func(ctx context.Context, roomID, stageID, triggerPrompt string) (any, error) {
+			run, _, err := s.startRoomRun(ctx, roomID, stageID, triggerPrompt)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"run": run}, nil
+		},
+		ListCLIModels: func(ctx context.Context, executor string) any {
+			return s.listCLIModelCatalog(ctx, executor)
+		},
+	})
+
 	s.registerRoutes()
 	return s
 }
@@ -232,12 +274,16 @@ func (s *Server) registerRoutes() {
 	m.HandleFunc("GET /api/runtime-profiles", s.handleRuntimeProfiles)
 	m.HandleFunc("GET /api/playbooks", s.handlePlaybooks)
 	m.HandleFunc("GET /api/settings", s.handleGetSettings)
+	m.HandleFunc("POST /api/settings/reload", s.handleReloadSettings)
 	m.HandleFunc("PUT /api/settings/secrets", s.handleSaveSecrets)
 	m.HandleFunc("PUT /api/settings/profiles", s.handleSaveProfiles)
+	m.HandleFunc("PUT /api/settings/playbooks/{id}", s.handleUpsertPlaybook)
+	m.HandleFunc("DELETE /api/settings/playbooks/{id}", s.handleDeletePlaybook)
 	m.HandleFunc("PUT /api/settings/playbooks/{id}/roles", s.handleUpdatePlaybookRoles)
 	m.HandleFunc("PUT /api/settings/playbooks/{id}/roles/{roleId}", s.handleUpsertPlaybookRole)
 	m.HandleFunc("DELETE /api/settings/playbooks/{id}/roles/{roleId}", s.handleDeletePlaybookRole)
 	m.HandleFunc("PUT /api/settings/skills/{slug}", s.handleSaveSkill)
+	m.HandleFunc("POST /api/settings/skills/import-host", s.handleImportHostSkill)
 	m.HandleFunc("DELETE /api/settings/skills/{slug}", s.handleDeleteSkill)
 	m.HandleFunc("POST /api/settings/test", s.handleTestSetting)
 	m.HandleFunc("GET /api/settings/cli-models", s.handleListCLIModels)
@@ -270,8 +316,11 @@ func (s *Server) registerRoutes() {
 	m.HandleFunc("POST /api/rooms/{id}/step/resolve", s.handleStepResolve)
 	m.HandleFunc("GET /api/rooms/{id}/step/evidence", s.handleStepEvidence)
 
-	// Webhooks
+	// Webhooks & MCP Streamable HTTP
 	m.HandleFunc("POST /api/webhooks/mework", s.handleMeworkWebhook)
+	if s.mcpServer != nil {
+		m.Handle("/mcp", s.mcpServer)
+	}
 
 	// SSE stream
 	m.HandleFunc("GET /api/rooms/{id}/stream", s.handleRoomStream)

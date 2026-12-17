@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"workmesh/internal/config"
 	"workmesh/internal/domain"
 	"workmesh/internal/store"
 )
@@ -24,16 +25,41 @@ const (
 	serverVersion   = "0.1.0"
 )
 
-// Server implements a Phase 3 Model Context Protocol (MCP) stdio JSON-RPC 2.0
-// server backed directly by Workmesh's SQLite store.
+// ServerOptions configures an MCP Server instance for stdio or HTTP transport.
+type ServerOptions struct {
+	Store         *store.Store
+	GetConfig     func() *config.Config
+	ProfilesPath  string
+	PlaybooksDir  string
+	SkillsDir     string
+	AgentsDir     string
+	ServerURL     string
+	HostSkillDirs []string
+	OnReload      func(ctx context.Context) error
+	OnCreateRoom  func(ctx context.Context, payload map[string]any) (any, error)
+	OnStartRun    func(ctx context.Context, roomID string, stageID, triggerPrompt string) (any, error)
+	ListCLIModels func(ctx context.Context, executor string) any
+}
+
+// Server implements a Model Context Protocol (MCP) JSON-RPC 2.0
+// server backed by Workmesh's SQLite store and Playbook/Agent/Skill Studio.
 type Server struct {
 	store *store.Store
+	opts  ServerOptions
 	outMu sync.Mutex
 }
 
 // NewServer constructs an MCP Server backed by st.
 func NewServer(st *store.Store) *Server {
-	return &Server{store: st}
+	return NewServerWithOptions(ServerOptions{Store: st})
+}
+
+// NewServerWithOptions constructs a full Workmesh Studio & Control-Plane MCP Server.
+func NewServerWithOptions(opts ServerOptions) *Server {
+	return &Server{
+		store: opts.Store,
+		opts:  opts,
+	}
 }
 
 type rpcRequest struct {
@@ -159,11 +185,29 @@ func (s *Server) HandleRequest(ctx context.Context, raw []byte) ([]byte, bool) {
 			"capabilities": map[string]any{
 				"tools":     map[string]any{"listChanged": false},
 				"resources": map[string]any{"subscribe": false, "listChanged": false},
+				"prompts":   map[string]any{"listChanged": false},
 			},
 			"serverInfo": map[string]any{
 				"name":    serverName,
 				"version": serverVersion,
 			},
+		}
+		return marshalResult(req.ID, res)
+
+	case "prompts/list":
+		return marshalResult(req.ID, map[string]any{"prompts": s.promptSpecs()})
+
+	case "prompts/get":
+		var params struct {
+			Name      string            `json:"name"`
+			Arguments map[string]string `json:"arguments"`
+		}
+		if err := json.Unmarshal(req.Params, &params); err != nil || strings.TrimSpace(params.Name) == "" {
+			return marshalError(req.ID, -32602, "Invalid params: name is required")
+		}
+		res, rpcErr := s.getPrompt(strings.TrimSpace(params.Name), params.Arguments)
+		if rpcErr != nil {
+			return marshalError(req.ID, rpcErr.Code, rpcErr.Message)
 		}
 		return marshalResult(req.ID, res)
 
@@ -243,7 +287,7 @@ func marshalError(id json.RawMessage, code int, msg string) ([]byte, bool) {
 }
 
 func (s *Server) toolSpecs() []toolSpec {
-	return []toolSpec{
+	specs := []toolSpec{
 		{
 			Name:        "workmesh_list_rooms",
 			Description: "List Workmesh rooms, optionally filtered by status, playbookId, or parentRoomId.",
@@ -377,14 +421,18 @@ func (s *Server) toolSpecs() []toolSpec {
 			},
 		},
 	}
+	return append(specs, s.studioToolSpecs()...)
 }
 
 func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.RawMessage) (toolCallResult, *rpcError) {
-	if s.store == nil {
-		return toolErr("Workmesh store is not initialized"), nil
-	}
 	if len(rawArgs) == 0 {
 		rawArgs = json.RawMessage("{}")
+	}
+	if s.isStudioTool(name) {
+		return s.dispatchStudioTool(ctx, name, rawArgs)
+	}
+	if s.store == nil {
+		return toolErr("Workmesh store is not initialized"), nil
 	}
 
 	switch name {
@@ -690,28 +738,29 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 }
 
 func (s *Server) listResources(ctx context.Context) ([]resourceSpec, error) {
+	out := append([]resourceSpec{}, s.studioResources()...)
 	if s.store == nil {
-		return nil, fmt.Errorf("Workmesh store is not initialized")
+		return out, nil
 	}
 	rooms, err := s.store.ListRooms(ctx, "", "", "")
 	if err != nil {
 		return nil, err
 	}
 
-	out := []resourceSpec{
-		{
+	out = append(out,
+		resourceSpec{
 			URI:         "workmesh://rooms",
 			Name:        "All Workmesh Rooms",
 			Description: "JSON list of all rooms in SQLite.",
 			MimeType:    "application/json",
 		},
-		{
+		resourceSpec{
 			URI:         "workmesh://analytics/model-roi",
 			Name:        "Model Friction & ROI Matrix",
 			Description: "Cross-room model ROI analytics from v_model_friction_roi.",
 			MimeType:    "application/json",
 		},
-	}
+	)
 
 	for _, r := range rooms {
 		out = append(out, resourceSpec{
@@ -759,6 +808,9 @@ func (s *Server) listResources(ctx context.Context) ([]resourceSpec, error) {
 }
 
 func (s *Server) readResource(ctx context.Context, rawURI string) ([]resourceContent, *rpcError) {
+	if contents, handled, rpcErr := s.readStudioResource(ctx, rawURI); handled {
+		return contents, rpcErr
+	}
 	if s.store == nil {
 		return nil, &rpcError{Code: -32603, Message: "Workmesh store is not initialized"}
 	}
