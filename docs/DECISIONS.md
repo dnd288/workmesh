@@ -131,6 +131,11 @@
     - **23 MCP Tools, 6 Resources & 2 Prompts (`internal/mcp`):** Nâng cấp `internal/mcp` với 14 Studio & Orchestration tools mới (`workmesh_list_runners`, `workmesh_list_skills`, `workmesh_read_skill`, `workmesh_upsert_skill`, `workmesh_import_host_skill`, `workmesh_delete_skill`, `workmesh_list_playbooks`, `workmesh_get_playbook`, `workmesh_upsert_playbook`, `workmesh_delete_playbook`, `workmesh_upsert_role`, `workmesh_delete_role`, `workmesh_create_room`, `workmesh_start_run`), resource schema `workmesh://schema/playbook` và prompts `design_playbook` / `tune_agent_role`.
     - **Streamable HTTP `/mcp` & Zero-CWD `workmesh mcp`:** Mount trực tiếp `POST /mcp` trên `workmesh serve` (in-process hot-reload ngay lập tức khi chat với `agy`/`claude`/`codex`), kèm cải tiến `cmd/workmesh/mcp.go` tự nhận diện workspace root từ binary (`resolveWorkmeshRoot`), best-effort gọi `POST /api/settings/reload`, và lệnh tiện ích `workmesh mcp config`. Thêm companion skill [`skills/workmesh-architect/SKILL.md`](../skills/workmesh-architect/SKILL.md) và khung Host Skills + Copy MCP Config trên Web UI.
 
+27. **`workmesh-builder` Custom Antigravity Agent & `workmesh-brainstorm` Interactive Skill:**
+    - Tạo dedicated interactive architect agent tại [`.agents/agents/workmesh-builder/agent.md`](../.agents/agents/workmesh-builder/agent.md) (`mainAgent: true`, `subagent: true`, `model: pro`, omit `tools:` để dùng trọn bộ tool mặc định gồm `ask_question` và MCP `workmesh_*` tools) gắn kèm [`skills/workmesh-brainstorm/SKILL.md`](../skills/workmesh-brainstorm/SKILL.md) & [`skills/workmesh-architect/SKILL.md`](../skills/workmesh-architect/SKILL.md).
+    - `workmesh-brainstorm` chuẩn hóa quy trình 4 pha: (0) đọc live Workmesh MCP trước khi hỏi → (1) phỏng vấn từng quyết định theo kiểu `/grill-me` (`(Recommended)` đầu tiên) → (2) brainstorm 2 phương án kiến trúc (Lean/Fast vs Thorough/Adversarial + Mermaid DAG) → (3) deploy & hot-reload qua Workmesh MCP kèm `SOUL.md`/`MEMORY.md` chi tiết cho từng role.
+    - Symlink toàn cục ra `~/.gemini/config/agents/workmesh-builder` và `~/.gemini/config/skills/{workmesh-brainstorm,workmesh-architect}` để gọi `agy --agent workmesh-builder` từ mọi workspace.
+
 ---
 
 ## 5. Kết quả Kiểm chứng Tự động (Verified Test & Build Summary)

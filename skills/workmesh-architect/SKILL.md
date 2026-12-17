@@ -4,7 +4,7 @@ description: Design and manage Workmesh Playbooks, Agents (SOUL.md/MEMORY.md/run
 ---
 # Workmesh Studio & Control-Plane Protocol (via MCP)
 
-Use the Workmesh MCP server (`http://127.0.0.1:3090/mcp` or `workmesh mcp`) to inspect, build, and live-reload Playbooks, Agents, and Skills instead of editing YAML files manually.
+Use the Workmesh MCP server (`http://127.0.0.1:3090/mcp` or `workmesh mcp`) to inspect, build, and live-reload Playbooks, Agents, and Skills instead of editing YAML files manually. For interactive `/grill-me` + brainstorming Playbook design from scratch, also load [workmesh-brainstorm](../workmesh-brainstorm/SKILL.md) (or launch `agy --agent workmesh-builder`).
 
 ## Recommended Conversational Workflow
 
