@@ -18,6 +18,7 @@ import type {
   SSEEventName,
   SettingsResponse,
   SkillDoc,
+  SyncHostRunnersResponse,
   TestConnectionResponse,
   Worker,
 } from "../types";
@@ -200,6 +201,24 @@ export const api = {
   getWorkers: () => requestJson<{ workers: Worker[] }>("/api/workers"),
 
   getSettings: () => requestJson<SettingsResponse>("/api/settings"),
+
+  reloadSettings: () =>
+    requestJson<SettingsResponse>("/api/settings/reload", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    }),
+
+  syncHostRunners: (payload?: {
+    runners?: string[];
+    removeUnready?: boolean;
+    rebindPlaybooks?: boolean;
+  }) =>
+    requestJson<SyncHostRunnersResponse>("/api/settings/sync-host-runners", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload ?? {}),
+    }),
 
   saveSecrets: (payload: { values: Record<string, string>; clearKeys?: string[] }) =>
     requestJson<SettingsResponse>("/api/settings/secrets", {

@@ -203,3 +203,68 @@ func TestCheckRunnerStatusAuthDetection(t *testing.T) {
 		t.Fatalf("expected authenticated muse Ready=true, got %+v", museSt)
 	}
 }
+
+func TestSyncRuntimeProfilesAcyclicAndPreservesCustomizations(t *testing.T) {
+	existing := RuntimeProfilesConfig{
+		Evaluators: map[string]EvaluatorConfig{
+			"gemini_decision": {
+				Kind:            "gemini_decision",
+				BaseURL:         "https://generativelanguage.googleapis.com/v1beta",
+				Model:           "gemini-decision-2",
+				APIKeyEnv:       "GEMINI_API_KEY",
+				FallbackProfile: "codex", // will become missing after removal -> must repair!
+			},
+		},
+		PermissionPresets: map[string]PermissionPreset{
+			"read_only_scratch": {Read: "auto", WriteWorktree: "deny", ExternalWrite: "deny", Destructive: "deny"},
+			"worktree_coder":    {Read: "auto", WriteWorktree: "auto", ExternalWrite: "confirm", Destructive: "deny"},
+		},
+		Profiles: map[string]ProfileConfig{
+			"agy": {
+				Executor:    "agy",
+				Model:       "custom-user-model",
+				Permissions: "worktree_coder",
+				TimeoutSec:  1234,
+				Skills:      []string{"custom-skill"},
+				Fallback:    []string{"omp"},
+			},
+			"omp": {
+				Executor:    "omp",
+				Permissions: "worktree_coder",
+				TimeoutSec:  1500,
+				Fallback:    []string{"agy"}, // old cycle in existing -> must be rebuilt acyclic!
+			},
+			"codex": {
+				Executor:    "codex",
+				Permissions: "worktree_coder",
+				TimeoutSec:  900,
+			},
+		},
+	}
+
+	next, report, err := SyncRuntimeProfiles(existing, []string{"agy", "omp", "muse", "deepseek_api"}, true)
+	if err != nil {
+		t.Fatalf("SyncRuntimeProfiles failed: %v", err)
+	}
+	if next.Profiles["agy"].Model != "custom-user-model" || next.Profiles["agy"].TimeoutSec != 1234 {
+		t.Fatalf("expected custom agy settings preserved, got %+v", next.Profiles["agy"])
+	}
+	if _, ok := next.Profiles["codex"]; ok {
+		t.Fatalf("expected unselected codex removed")
+	}
+	if _, ok := next.Profiles["muse"]; !ok {
+		t.Fatalf("expected muse added")
+	}
+	if _, ok := next.Profiles["deepseek_api"]; !ok {
+		t.Fatalf("expected deepseek_api added")
+	}
+	if next.Evaluators["gemini_decision"].FallbackProfile != "deepseek_api" {
+		t.Fatalf("expected evaluator fallback repaired to deepseek_api, got %q", next.Evaluators["gemini_decision"].FallbackProfile)
+	}
+	if len(report.Added) != 2 || len(report.Kept) != 2 || len(report.Removed) != 1 || report.Removed[0] != "codex" {
+		t.Fatalf("unexpected sync report: %+v", report)
+	}
+	if err := ValidateRuntimeProfiles(next, ""); err != nil {
+		t.Fatalf("synced profiles must validate cleanly: %v", err)
+	}
+}

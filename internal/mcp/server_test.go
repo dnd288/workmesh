@@ -156,11 +156,11 @@ func TestMCPServer_StdioSessionToolsAndResources(t *testing.T) {
 	}
 	callRPC(nil, "notifications/initialized", map[string]any{})
 
-	// 2. tools/list contains all 23 tools (9 room/debate + 14 studio/orchestration)
+	// 2. tools/list contains all 24 tools (9 room/debate + 15 studio/orchestration)
 	listResp := callRPC(2, "tools/list", map[string]any{})
 	tools := listResp["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 23 {
-		t.Fatalf("expected 23 MCP tools, got %d", len(tools))
+	if len(tools) != 24 {
+		t.Fatalf("expected 24 MCP tools, got %d", len(tools))
 	}
 	toolNames := map[string]bool{}
 	for _, tl := range tools {
@@ -177,6 +177,7 @@ func TestMCPServer_StdioSessionToolsAndResources(t *testing.T) {
 		"workmesh_resolve_finding",
 		"workmesh_get_model_roi",
 		"workmesh_list_runners",
+		"workmesh_sync_host_runners",
 		"workmesh_list_skills",
 		"workmesh_import_host_skill",
 		"workmesh_upsert_playbook",
@@ -517,6 +518,16 @@ stages:
 	})
 	if isErr || !strings.Contains(roleTxt, "Verify error handling.") || !strings.Contains(roleTxt, "gemini-4-carbon-high") {
 		t.Fatalf("expected workmesh_upsert_role to preserve SOUL.md & set model, got: %s", roleTxt)
+	}
+
+	// Sync host runners with explicit selection & reload cleanly
+	syncTxt, isErr := callStudioTool(10, "workmesh_sync_host_runners", map[string]any{
+		"runners":         []string{"agy", "deepseek_api"},
+		"removeUnready":   false,
+		"rebindPlaybooks": false,
+	})
+	if isErr || !strings.Contains(syncTxt, `"reloaded": true`) || !strings.Contains(syncTxt, `"agy"`) {
+		t.Fatalf("workmesh_sync_host_runners failed: isErr=%v txt=%s", isErr, syncTxt)
 	}
 
 	// Cannot delete stage-referenced role `arch`

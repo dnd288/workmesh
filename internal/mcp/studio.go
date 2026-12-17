@@ -108,6 +108,7 @@ func (s *Server) triggerReload(ctx context.Context) (bool, string) {
 func (s *Server) isStudioTool(name string) bool {
 	switch name {
 	case "workmesh_list_runners",
+		"workmesh_sync_host_runners",
 		"workmesh_list_skills",
 		"workmesh_read_skill",
 		"workmesh_upsert_skill",
@@ -135,6 +136,18 @@ func (s *Server) studioToolSpecs() []toolSpec {
 			InputSchema: map[string]any{
 				"type":       "object",
 				"properties": map[string]any{},
+			},
+		},
+		{
+			Name:        "workmesh_sync_host_runners",
+			Description: "Sync Workmesh configs/runtime-profiles.yaml with host-detected ready runners (one runner per logged-in CLI or configured API key), optionally pruning unready runners, rebinding orphaned Playbook roles, and hot-reloading Workmesh.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"runners":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional explicit runner IDs to sync; defaults to all ready CLIs & configured API runners on the host."},
+					"removeUnready":   map[string]any{"type": "boolean", "description": "Prune existing runners absent from the synced set (default true)."},
+					"rebindPlaybooks": map[string]any{"type": "boolean", "description": "Rebind Playbook roles pointing to removed runners onto active runners (default true)."},
+				},
 			},
 		},
 		{
@@ -358,6 +371,58 @@ func (s *Server) dispatchStudioTool(ctx context.Context, name string, rawArgs js
 			"runnerStatus":      statusMap,
 			"detectedHostCLIs":  hostCLIs,
 			"agyModels":         agyModels,
+		}), nil
+
+	case "workmesh_sync_host_runners":
+		var args struct {
+			Runners         []string `json:"runners"`
+			RemoveUnready   *bool    `json:"removeUnready"`
+			RebindPlaybooks *bool    `json:"rebindPlaybooks"`
+		}
+		if len(bytes.TrimSpace(rawArgs)) > 0 {
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				return toolCallResult{}, &rpcError{Code: -32602, Message: "invalid arguments: " + err.Error()}
+			}
+		}
+		removeUnready := true
+		if args.RemoveUnready != nil {
+			removeUnready = *args.RemoveUnready
+		}
+		rebindPlaybooks := true
+		if args.RebindPlaybooks != nil {
+			rebindPlaybooks = *args.RebindPlaybooks
+		}
+		selected := args.Runners
+		if len(selected) == 0 {
+			for _, cand := range config.DiscoverHostCandidates() {
+				if cand.Ready && cand.ProfileID != "" {
+					selected = append(selected, cand.ProfileID)
+				}
+			}
+		}
+		synced, report, err := config.SyncRuntimeProfiles(sc.rp, selected, removeUnready)
+		if err != nil {
+			return toolErr(err.Error()), nil
+		}
+		if err := config.SaveRuntimeProfiles(sc.profilesPath, synced, sc.skillsDir); err != nil {
+			return toolErr(fmt.Sprintf("save runtime profiles: %v", err)), nil
+		}
+		var rebound []playbook.ReboundRole
+		if rebindPlaybooks {
+			rebound, err = playbook.RebindOrphanedRoles(sc.playbooksDir, synced)
+			if err != nil {
+				return toolErr(fmt.Sprintf("rebind orphaned playbook roles: %v", err)), nil
+			}
+		}
+		reloaded, reloadDetail := s.triggerReload(ctx)
+		return toolJSON(map[string]any{
+			"syncedRunners": report.Active,
+			"added":         report.Added,
+			"kept":          report.Kept,
+			"removed":       report.Removed,
+			"reboundRoles":  rebound,
+			"reloaded":      reloaded,
+			"reloadDetail":  reloadDetail,
 		}), nil
 
 	case "workmesh_list_skills":

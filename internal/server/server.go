@@ -275,6 +275,7 @@ func (s *Server) registerRoutes() {
 	m.HandleFunc("GET /api/playbooks", s.handlePlaybooks)
 	m.HandleFunc("GET /api/settings", s.handleGetSettings)
 	m.HandleFunc("POST /api/settings/reload", s.handleReloadSettings)
+	m.HandleFunc("POST /api/settings/sync-host-runners", s.handleSyncHostRunners)
 	m.HandleFunc("PUT /api/settings/secrets", s.handleSaveSecrets)
 	m.HandleFunc("PUT /api/settings/profiles", s.handleSaveProfiles)
 	m.HandleFunc("PUT /api/settings/playbooks/{id}", s.handleUpsertPlaybook)

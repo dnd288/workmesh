@@ -1,0 +1,36 @@
+---
+name: workmesh-run
+description: Offload a task, PR, code review, or research brief from any workspace into Workmesh War-Room via MCP and return the live Web UI link.
+---
+# Workmesh Run — Launch & Monitor War-Rooms from Chat
+
+Use this skill when the user wants to delegate a task, PR review, bug hunt, feature build, or proposal/research brief from their current coding session to Workmesh's multi-agent War-Room.
+
+## Workflow
+
+1. **Gather Minimal Context Silently:**
+   - Identify the current repository path (`pwd`), git branch, and any key prompt/issue/PR/files the user referenced.
+   - Call `workmesh_list_playbooks` to see available pipelines on this host.
+
+2. **Match or Propose Playbook (Zero Jargon):**
+   - Pick the clearest matching Playbook (or ask 1 short question if ambiguous).
+   - If no existing Playbook fits well, offer to design one quickly via `workmesh-brainstorm` (or `agy --agent workmesh-builder`).
+
+3. **Launch War-Room via MCP:**
+   - Call `workmesh_create_room`:
+     - `playbookId`: chosen Playbook ID
+     - `title`: crisp human-readable title for the task
+     - `sourceType`: `"local_repo"` (when working on a local git repository), `"github_pr"`, `"github_issue"`, `"crm_deal"`, or `"manual"`
+     - `repoPath` / `baseBranch`: current repo root and branch when applicable
+     - `prompt`: structured goal, acceptance criteria, and file pointers
+     - `autoStart: true`
+
+4. **Return Direct Browser Link (Web UI = Display & HITL):**
+   - Immediately reply with the clickable link so the user can watch the live DAG, multi-agent debate, and side-by-side diffs:
+     `http://127.0.0.1:3090/?room=<roomId>`
+   - Mention concisely that when agents reach the approval gate (`WAITING_HITL`), the user only needs to review and click **Approve** in the browser.
+
+5. **Follow-Up on Demand:**
+   - If the user asks *"tới đâu rồi?"*, *"sửa đoạn này"*, or *"nudge agent"*:
+     - Call `workmesh_get_room(roomId)` to summarize stage status, key debate findings, and latest artifact summary.
+     - Use `workmesh_post_message(roomId, text)` (with `@mention` if targeting a role) to steer revisions.

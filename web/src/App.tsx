@@ -25,7 +25,7 @@ import { DebateMatrix } from "./components/DebateMatrix";
 import { EvidenceContext } from "./components/EvidenceContext";
 import { RoomFeed } from "./components/RoomFeed";
 import { RoomTree, type IntakeLaunchRequest, type IntakeTab } from "./components/RoomTree";
-import { SettingsModal } from "./components/SettingsModal";
+import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import { api, openRoomStream } from "./lib/api";
 import { copyToClipboard } from "./lib/clipboard";
 import { extractHitlApprovalActions, statusPillClass } from "./lib/format";
@@ -53,7 +53,10 @@ export function App() {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [roomsLoading, setRoomsLoading] = useState(false);
 
-  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(() => {
+    const sp = new URLSearchParams(window.location.search);
+    return sp.get("room")?.trim() || null;
+  });
   const [roomDetail, setRoomDetail] = useState<RoomDetail | null>(null);
   const [roomLoading, setRoomLoading] = useState(false);
   const [roomError, setRoomError] = useState<string | null>(null);
@@ -68,11 +71,10 @@ export function App() {
 
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<
-    "keys" | "profiles" | "roles" | "integrations"
-  >("keys");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("playbooks");
   const [launchIntake, setLaunchIntake] = useState<IntakeLaunchRequest | null>(null);
   const [copiedPath, setCopiedPath] = useState(false);
+  const [copiedHomeCmd, setCopiedHomeCmd] = useState<string | null>(null);
 
   // Bottom HITL bar state
   const [selectedActions, setSelectedActions] = useState<string[]>([]);
@@ -135,6 +137,16 @@ export function App() {
     void loadBootstrap();
     void loadRooms(true);
   }, [loadBootstrap, loadRooms]);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (selectedRoomId) {
+      url.searchParams.set("room", selectedRoomId);
+    } else {
+      url.searchParams.delete("room");
+    }
+    window.history.replaceState({}, "", url.pathname + url.search);
+  }, [selectedRoomId]);
 
   useEffect(() => {
     if (!selectedRoomId) {
@@ -407,6 +419,14 @@ export function App() {
     }
   };
 
+  const handleCopyHomeCmd = async (key: string, cmd: string) => {
+    const ok = await copyToClipboard(cmd);
+    if (ok) {
+      setCopiedHomeCmd(key);
+      window.setTimeout(() => setCopiedHomeCmd((c) => (c === key ? null : c)), 1500);
+    }
+  };
+
   const openCriticalCount = useMemo(() => {
     if (!roomDetail) return 0;
     return roomDetail.debateFindings.filter(
@@ -465,7 +485,7 @@ export function App() {
     return { ready: false, label: "UNSET (Fallback / Offline Gate)" };
   }, [health]);
 
-  const openSettings = (tab: "keys" | "profiles" | "roles" | "integrations" = "keys") => {
+  const openSettings = (tab: SettingsTab = "playbooks") => {
     setToolsMenuOpen(false);
     setSettingsTab(tab);
     setSettingsOpen(true);
@@ -550,7 +570,7 @@ export function App() {
 
           <button
             type="button"
-            onClick={() => openSettings("roles")}
+            onClick={() => openSettings("playbooks")}
             className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 font-mono text-[11px] transition-colors ${
               readyCLICount === 0 && configuredKeysCount === 0
                 ? "border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
@@ -558,7 +578,7 @@ export function App() {
             }`}
           >
             <Sliders className="h-3 w-3" />
-            <span>Runners &amp; Agents</span>
+            <span>Playbooks &amp; Harness</span>
             <span className="rounded bg-zinc-950/80 px-1 py-0.2 text-[9.5px]">
               {readyCLICount > 0 || configuredKeysCount > 0
                 ? configuredKeysCount > 0
@@ -663,10 +683,10 @@ export function App() {
                       </span>
                       <button
                         type="button"
-                        onClick={() => openSettings("profiles")}
+                        onClick={() => openSettings("harness")}
                         className="text-sky-400 hover:underline"
                       >
-                        Edit Runners →
+                        Harness Setup &amp; Sync →
                       </button>
                     </div>
                     <div className="max-h-40 space-y-1 overflow-y-auto pr-1">
@@ -729,18 +749,50 @@ export function App() {
                       </h2>
                     </div>
                     <p className="mt-1 max-w-xl text-xs text-zinc-400">
-                      Local CLI agents (agy, muse, claude, codex, omp, opencode, pi) use your
-                      logged-in machine accounts with zero API keys needed. Optionally configure
-                      Gemini Decision / Jev for System 1 gates or remap agent models below.
+                      Plug skills &amp; <span className="font-mono">workmesh-builder</span> into
+                      your coding harness to create/edit Playbooks via chat, then watch the live
+                      DAG, multi-agent debates, diffs, and HITL approve bar right here.
                     </p>
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyHomeCmd("setup", "workmesh setup")}
+                        className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-[10.5px] text-zinc-200 hover:border-sky-500/50"
+                      >
+                        {copiedHomeCmd === "setup" ? (
+                          <Check className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3 w-3 text-zinc-400" />
+                        )}
+                        <span>{copiedHomeCmd === "setup" ? "Copied!" : "workmesh setup"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopyHomeCmd("builder", "agy --agent workmesh-builder")
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-950 px-2 py-1 font-mono text-[10.5px] text-zinc-200 hover:border-sky-500/50"
+                      >
+                        {copiedHomeCmd === "builder" ? (
+                          <Check className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3 w-3 text-zinc-400" />
+                        )}
+                        <span>
+                          {copiedHomeCmd === "builder"
+                            ? "Copied!"
+                            : "agy --agent workmesh-builder"}
+                        </span>
+                      </button>
+                    </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => openSettings("roles")}
+                    onClick={() => openSettings("harness")}
                     className="inline-flex items-center gap-2 rounded-md border border-sky-500/50 bg-sky-500/15 px-3.5 py-2 text-xs font-bold text-sky-200 hover:bg-sky-500/25"
                   >
                     <KeyRound className="h-4 w-4" />
-                    <span>Runners, Agents &amp; System 1</span>
+                    <span>Harness Setup &amp; Sync</span>
                   </button>
                 </div>
 
@@ -793,10 +845,10 @@ export function App() {
                   </h3>
                   <button
                     type="button"
-                    onClick={() => openSettings("roles")}
+                    onClick={() => openSettings("playbooks")}
                     className="font-mono text-[11px] text-sky-400 hover:underline"
                   >
-                    Edit Playbook Agents (Soul, Memory, Skills, Runner) →
+                    Inspect Team &amp; Skills →
                   </button>
                 </div>
 

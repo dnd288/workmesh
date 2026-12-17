@@ -1,26 +1,29 @@
 ---
 name: workmesh-architect
-description: Design and manage Workmesh Playbooks, Agents (SOUL.md/MEMORY.md/runner/model), Host Skills, and War-Rooms conversationally via Workmesh MCP.
+description: Design and manage Workmesh Playbooks, Agents (SOUL.md/MEMORY.md/runner/model), Host Skills, Runner Sync, and War-Rooms conversationally via Workmesh MCP.
 ---
 # Workmesh Studio & Control-Plane Protocol (via MCP)
 
-Use the Workmesh MCP server (`http://127.0.0.1:3090/mcp` or `workmesh mcp`) to inspect, build, and live-reload Playbooks, Agents, and Skills instead of editing YAML files manually. For interactive `/grill-me` + brainstorming Playbook design from scratch, also load [workmesh-brainstorm](../workmesh-brainstorm/SKILL.md) (or launch `agy --agent workmesh-builder`).
+Because the Workmesh Web UI (`:3090`) focuses on displaying War-Rooms, diffs, and HITL approvals, use Workmesh MCP (`http://127.0.0.1:3090/mcp` or `workmesh mcp`) directly from your coding harness to inspect, build, sync, and live-reload workflows.
+- For interactive zero-jargon `/grill-me` + brainstorming a new Playbook: load [workmesh-brainstorm](../workmesh-brainstorm/SKILL.md) (or launch `agy --agent workmesh-builder`).
+- To quickly offload a task/PR from any codebase into a running War-Room: load [workmesh-run](../workmesh-run/SKILL.md).
 
 ## Recommended Conversational Workflow
 
-1. **Inspect Environment & Host Capabilities First:**
-   - Call `workmesh_list_runners` to inspect `readyRunners`, `detectedHostCLIs`, and live `agy` model IDs (only assign runners with `ready: true` on the current host).
-   - Call `workmesh_list_skills` to view Workmesh shared skills and auto-discovered host machine skills (`~/.claude/skills`, `~/.gemini/config/skills`, `~/.agents/skills`, `~/.codex/skills`, plugins).
-   - Call `workmesh_list_playbooks` or `workmesh_get_playbook` before modifying existing workflows.
-   - Read resource `workmesh://schema/playbook` whenever creating a new Playbook from scratch.
+1. **Inspect Live Environment First:**
+   - Call `workmesh_list_runners` to inspect `readyRunners`, `detectedHostCLIs`, and live `agy` model IDs (**only assign runners with `ready: true` on the current host**).
+   - Call `workmesh_sync_host_runners` whenever the user logs into a new CLI harness and wants `configs/runtime-profiles.yaml` + orphaned Playbook roles synced cleanly.
+   - Call `workmesh_list_skills` (`includeHost: true`) to view Workmesh shared skills and auto-discovered host machine skills (`~/.claude/skills`, `~/.gemini/config/skills`, `~/.agents/skills`, `~/.codex/skills`, plugins).
+   - Call `workmesh_list_playbooks` / `workmesh_get_playbook` and read `workmesh://schema/playbook` silently before authoring Playbooks (keep internal YAML jargon hidden from non-technical prompts).
 
 2. **Import or Author Skills:**
    - Reuse existing machine skills via `workmesh_import_host_skill(slug, scope="shared", playbookId, roleId, attachToRole=true)`.
    - Write new custom procedural skills via `workmesh_upsert_skill(slug, content, ...)`.
 
 3. **Create or Tune Playbooks & Agents:**
-   - Use `workmesh_upsert_playbook` (YAML or structured JSON + `personas` for `SOUL.md`/`MEMORY.md`) for full pipelines. Remember `max_loops` MUST be between `1` and `3`, and `depends_on` must be acyclic.
+   - Use `workmesh_upsert_playbook` (YAML or structured JSON + concrete `personas` `SOUL.md`/`MEMORY.md` per role). Remember `max_loops` MUST be `1..3` and `depends_on` must be acyclic.
    - Use `workmesh_upsert_role` for targeted tweaks (runner, per-agent `model` override, `skills`, `soulMd`, `memoryMd`). Omitted fields preserve existing persona files.
 
-4. **Launch & Monitor Runs:**
-   - Start a War-Room immediately with `workmesh_create_room(playbookId=..., autoStart=true)` and inspect state via `workmesh_get_room`.
+4. **Launch & Share Display Link:**
+   - Start a War-Room immediately with `workmesh_create_room(playbookId=..., autoStart=true)`.
+   - Reply with the direct War-Room URL `http://127.0.0.1:3090/?room=<roomId>` so the user can monitor DAG progress, debates, diffs, and click HITL Approve in the browser.

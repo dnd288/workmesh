@@ -562,4 +562,16 @@ func TestStudioPlaybookCRUDHostImportAndLiveMCP(t *testing.T) {
 	if _, ok := srv.getPlaybook("live-mcp-pb"); ok {
 		t.Fatalf("expected live-mcp-pb removed after DELETE")
 	}
+
+	// 5. POST /api/settings/sync-host-runners returns mcpUrl & synced runners
+	syncReqBody := bytes.NewReader([]byte(`{"runners":["agy","omp"],"removeUnready":false,"rebindPlaybooks":true}`))
+	syncResp, err := http.Post(httpSrv.URL+"/api/settings/sync-host-runners", "application/json", syncReqBody)
+	if err != nil || syncResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/settings/sync-host-runners failed: err=%v status=%v", err, syncResp.StatusCode)
+	}
+	rawSync, _ := io.ReadAll(syncResp.Body)
+	syncResp.Body.Close()
+	if !strings.Contains(string(rawSync), `"mcpUrl"`) || !strings.Contains(string(rawSync), `"syncedRunners"`) {
+		t.Fatalf("unexpected sync-host-runners payload: %s", string(rawSync))
+	}
 }

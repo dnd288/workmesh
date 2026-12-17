@@ -26,6 +26,8 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 	switch sub {
 	case "serve":
 		return runServe(rest, stdout, stderr)
+	case "setup", "init":
+		return runSetup(rest, stdout, stderr)
 	case "worker":
 		return runWorker(rest, stdout, stderr)
 	case "step":
@@ -58,6 +60,7 @@ Usage:
   workmesh <command> [flags]
 
 Commands:
+  setup       Interactive TUI installer: plug MCP, Skills & Agent into your coding harnesses and sync host runners
   serve       Start the Workmesh HTTP/SSE control plane & embedded UI
   worker      Start a remote Tailscale worker agent polling the control plane
   step        Attempt-scoped helper CLI (post-message, add-finding, write-artifact, resolve-finding, list-evidence, assert-json, validate-openspec, merge-worktree)

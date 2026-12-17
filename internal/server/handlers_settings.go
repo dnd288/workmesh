@@ -185,7 +185,11 @@ func (s *Server) buildSettingsPayload() map[string]any {
 	hostSkills := playbook.DiscoverHostSkills()
 	runnerStatus := config.EvaluateAllRunners(rp)
 	detectedHostCLIs := config.DiscoverHostCLIs()
-	return map[string]any{
+	port := cfg.Port
+	if port <= 0 {
+		port = 3090
+	}
+	payload := map[string]any{
 		"settings":         config.BuildSettingsStatuses(cfg),
 		"runtimeProfiles":  rp,
 		"runnerStatus":     runnerStatus,
@@ -199,7 +203,12 @@ func (s *Server) buildSettingsPayload() map[string]any {
 		"agentsDir":        cfg.AgentsDir,
 		"secretsPath":      cfg.SecretsPath,
 		"profilesPath":     cfg.ProfilesPath,
+		"mcpUrl":           fmt.Sprintf("http://127.0.0.1:%d/mcp", port),
 	}
+	if cfg.Tailscale && strings.TrimSpace(cfg.TailscaleIP) != "" {
+		payload["tailscaleMcpUrl"] = fmt.Sprintf("http://%s:%d/mcp", strings.TrimSpace(cfg.TailscaleIP), port)
+	}
+	return payload
 }
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
@@ -710,6 +719,73 @@ func (s *Server) handleReloadSettings(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	payload := s.buildSettingsPayload()
+	payload["health"] = s.snapshotConfig().BuildHealthReport(true)
+	writeJSON(w, http.StatusOK, payload)
+}
+
+func (s *Server) handleSyncHostRunners(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Runners         []string `json:"runners"`
+		RemoveUnready   *bool    `json:"removeUnready"`
+		RebindPlaybooks *bool    `json:"rebindPlaybooks"`
+	}
+	rawBody, _ := io.ReadAll(io.LimitReader(r.Body, 256*1024))
+	if len(bytes.TrimSpace(rawBody)) > 0 {
+		if err := json.Unmarshal(rawBody, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid json body")
+			return
+		}
+	}
+
+	removeUnready := true
+	if req.RemoveUnready != nil {
+		removeUnready = *req.RemoveUnready
+	}
+	rebindPlaybooks := true
+	if req.RebindPlaybooks != nil {
+		rebindPlaybooks = *req.RebindPlaybooks
+	}
+
+	selected := req.Runners
+	if len(selected) == 0 {
+		for _, cand := range config.DiscoverHostCandidates() {
+			if cand.Ready && cand.ProfileID != "" {
+				selected = append(selected, cand.ProfileID)
+			}
+		}
+	}
+
+	cfg := s.snapshotConfig()
+	synced, report, err := config.SyncRuntimeProfiles(cfg.RuntimeProfiles, selected, removeUnready)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := config.SaveRuntimeProfiles(cfg.ProfilesPath, synced, cfg.SkillsDir); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var rebound []playbook.ReboundRole
+	if rebindPlaybooks {
+		rebound, err = playbook.RebindOrphanedRoles(cfg.PlaybooksDir, synced)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+
+	if err := s.ReloadRuntime(nil, nil); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	payload := s.buildSettingsPayload()
+	payload["syncedRunners"] = report.Active
+	payload["added"] = report.Added
+	payload["kept"] = report.Kept
+	payload["removed"] = report.Removed
+	payload["reboundRoles"] = rebound
 	payload["health"] = s.snapshotConfig().BuildHealthReport(true)
 	writeJSON(w, http.StatusOK, payload)
 }

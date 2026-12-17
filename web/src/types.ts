@@ -594,7 +594,22 @@ export interface SettingsResponse {
   agentsDir?: string;
   secretsPath: string;
   profilesPath: string;
+  mcpUrl?: string;
+  tailscaleMcpUrl?: string;
   health?: HealthReport;
+}
+
+export interface SyncHostRunnersResponse extends SettingsResponse {
+  syncedRunners?: string[];
+  added?: string[];
+  kept?: string[];
+  removed?: string[];
+  reboundRoles?: Array<{
+    playbookId: string;
+    roleId: string;
+    from: string;
+    to: string;
+  }>;
 }
 
 export interface TestConnectionResponse {

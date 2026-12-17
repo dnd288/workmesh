@@ -307,3 +307,36 @@ func TestCLIValidateDoctorExportAndVersion(t *testing.T) {
 		t.Fatalf("exported docx not valid zip: %v", zerr)
 	}
 }
+
+func TestCLISetupPlainDryRun(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errBuf bytes.Buffer
+	in := strings.NewReader("\n\n\nn\n")
+	code := runSetupWithIO([]string{"--plain", "--dry-run", "--root", root}, in, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d stderr=%s stdout=%s", code, errBuf.String(), out.String())
+	}
+	if !strings.Contains(out.String(), "[1/4]") || !strings.Contains(out.String(), "[4/4]") || !strings.Contains(out.String(), "Đã hủy") {
+		t.Fatalf("unexpected setup TUI output:\n%s", out.String())
+	}
+
+	// Verify --yes --harnesses agy,universal installs cleanly into temp HOME
+	out.Reset()
+	errBuf.Reset()
+	code = runSetupWithIO([]string{"--yes", "--harnesses", "agy,universal", "--sync-runners=false", "--root", root}, strings.NewReader(""), &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("expected exit 0 on --yes install, got %d stderr=%s", code, errBuf.String())
+	}
+	if _, err := os.Stat(filepath.Join(home, ".gemini", "config", "mcp_config.json")); err != nil {
+		t.Fatalf("expected agy mcp_config.json created: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".agents", "skills", "workmesh-run", "SKILL.md")); err != nil {
+		t.Fatalf("expected universal workmesh-run skill installed: %v", err)
+	}
+}
