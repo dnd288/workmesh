@@ -19,7 +19,7 @@ import (
 
 const (
 	defaultLeadHarnessMaxRounds = 8
-	hardCapLeadHarnessMaxRounds = 16
+	hardCapLeadHarnessMaxRounds = 32
 )
 
 // LeadToolSpec defines a single native JSON-schema tool exposed to the Go Lead Harness.
@@ -92,6 +92,7 @@ type LeadHarnessRequest struct {
 	Tools           []LeadToolSpec
 	MaxRounds       int
 	Timeout         time.Duration
+	TurnTimeout     time.Duration
 	OnDelta         func(string)
 	OnTool          LeadToolHandler
 	OnRoundComplete func(LeadRoundTelemetry)
@@ -157,15 +158,16 @@ func (h *LeadHarness) Run(ctx context.Context, req LeadHarnessRequest) (LeadHarn
 	started := time.Now()
 	res := LeadHarnessResult{ModelName: strings.TrimSpace(req.Profile.Model)}
 
-	timeout := req.Timeout
-	if timeout <= 0 && req.Profile.TimeoutSec > 0 {
-		timeout = time.Duration(req.Profile.TimeoutSec) * time.Second
+	execCtx := ctx
+	if req.Timeout > 0 {
+		var cancel context.CancelFunc
+		execCtx, cancel = context.WithTimeout(ctx, req.Timeout)
+		defer cancel()
+	} else if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		execCtx, cancel = context.WithTimeout(ctx, 30*time.Minute)
+		defer cancel()
 	}
-	if timeout <= 0 {
-		timeout = 10 * time.Minute
-	}
-	execCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 
 	apiKey := strings.TrimSpace(req.APIKey)
 	if apiKey == "" {
@@ -388,6 +390,14 @@ func (h *LeadHarness) callTurnWithRetry(
 		maxRetries = 0
 	}
 
+	turnTimeout := req.TurnTimeout
+	if turnTimeout <= 0 && req.Profile.TimeoutSec > 0 {
+		turnTimeout = time.Duration(req.Profile.TimeoutSec) * time.Second
+	}
+	if turnTimeout <= 0 {
+		turnTimeout = 5 * time.Minute
+	}
+
 	var out leadTurnOutput
 	var err error
 	for attempt := 0; attempt <= maxRetries; attempt++ {
@@ -404,11 +414,13 @@ func (h *LeadHarness) callTurnWithRetry(
 			}
 		}
 
+		turnCtx, turnCancel := context.WithTimeout(ctx, turnTimeout)
 		if provider == "anthropic" {
-			out, err = h.streamAnthropicTurn(ctx, baseURL, apiKey, req, messages)
+			out, err = h.streamAnthropicTurn(turnCtx, baseURL, apiKey, req, messages)
 		} else {
-			out, err = h.streamOpenAITurn(ctx, baseURL, apiKey, req, messages)
+			out, err = h.streamOpenAITurn(turnCtx, baseURL, apiKey, req, messages)
 		}
+		turnCancel()
 		if err == nil {
 			return out, nil
 		}

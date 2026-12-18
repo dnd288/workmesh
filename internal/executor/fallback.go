@@ -282,7 +282,7 @@ func (fc *FallbackChain) Execute(ctx context.Context, req ChainRequest) (ChainRe
 			ea.ErrorMessage = execErr.Error()
 			ea.FinishedAt = domain.NowRFC3339()
 			if fc.store != nil {
-				_ = fc.store.FinishAttempt(ctx, &ea)
+				_ = fc.store.FinishAttempt(detachedPersistCtx(ctx), &ea)
 			}
 			out.AttemptHistory = append(out.AttemptHistory, ea)
 			return out, execErr
@@ -373,7 +373,7 @@ func (fc *FallbackChain) Execute(ctx context.Context, req ChainRequest) (ChainRe
 		if succeeded {
 			ea.Status = domain.AttemptSucceeded
 			if fc.store != nil {
-				if err := fc.store.FinishAttempt(ctx, &ea); err != nil {
+				if err := fc.store.FinishAttempt(detachedPersistCtx(ctx), &ea); err != nil {
 					return out, fmt.Errorf("finish attempt: %w", err)
 				}
 			}
@@ -389,7 +389,7 @@ func (fc *FallbackChain) Execute(ctx context.Context, req ChainRequest) (ChainRe
 		}
 
 		switch {
-		case res.TimedOut:
+		case res.TimedOut || errors.Is(ctx.Err(), context.DeadlineExceeded):
 			ea.Status = domain.AttemptTimedOut
 		case errors.Is(ctx.Err(), context.Canceled):
 			ea.Status = domain.AttemptCancelled
@@ -403,14 +403,14 @@ func (fc *FallbackChain) Execute(ctx context.Context, req ChainRequest) (ChainRe
 		lastErr = execErr
 
 		hasNext := idx+1 < len(chain)
-		parentCancelled := errors.Is(ctx.Err(), context.Canceled)
-		shouldFallback := hasNext && !parentCancelled && (res.ExitCode != 0 || res.TimedOut || execErr != nil || matchedSig != "")
+		parentDone := ctx.Err() != nil
+		shouldFallback := hasNext && !parentDone && (res.ExitCode != 0 || res.TimedOut || execErr != nil || matchedSig != "")
 
 		if shouldFallback {
 			reason := buildFallbackReason(matchedSig, res, execErr)
 			ea.FallbackReason = reason
 			if fc.store != nil {
-				if err := fc.store.FinishAttempt(ctx, &ea); err != nil {
+				if err := fc.store.FinishAttempt(detachedPersistCtx(ctx), &ea); err != nil {
 					return out, fmt.Errorf("finish failed attempt: %w", err)
 				}
 			}
@@ -437,7 +437,7 @@ func (fc *FallbackChain) Execute(ctx context.Context, req ChainRequest) (ChainRe
 		}
 
 		if fc.store != nil {
-			_ = fc.store.FinishAttempt(ctx, &ea)
+			_ = fc.store.FinishAttempt(detachedPersistCtx(ctx), &ea)
 		}
 		fc.emitAttemptSpan(ctx, room.ID, req, execReq, ea, res, attemptStart, attemptEnd, execErr)
 		out.AttemptHistory = append(out.AttemptHistory, ea)
@@ -479,6 +479,13 @@ func (fc *FallbackChain) resolveChain(cfg *config.Config, primary string) ([]str
 	}
 	walk(primary)
 	return order, nil
+}
+
+func detachedPersistCtx(ctx context.Context) context.Context {
+	if ctx == nil || ctx.Err() != nil {
+		return context.Background()
+	}
+	return ctx
 }
 
 func (fc *FallbackChain) emitAttemptSpan(

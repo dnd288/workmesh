@@ -507,19 +507,23 @@ func (e *Engine) executeSupervisorNativeLead(
 	tools := buildNativeLeadTools(workers, stage.ProducesArtifact)
 
 	harness := executor.NewLeadHarness(e.leadHTTPClient)
-	maxRounds := sess.maxTurns + 4
-	if maxRounds < 6 {
-		maxRounds = 6
+	maxRounds := sess.maxTurns*2 + 6
+	if maxRounds < 10 {
+		maxRounds = 10
 	}
-	if maxRounds > 16 {
-		maxRounds = 16
+	if maxRounds > 32 {
+		maxRounds = 32
 	}
 
 	routerEnabled, routerCfg, _, _ := e.resolveSupervisorRouter(stage)
 
-	var timeout time.Duration
+	sessionTimeout := time.Duration(stage.TimeoutSec) * time.Second
+	if sessionTimeout <= 0 {
+		sessionTimeout = defaultSupervisorTimeout
+	}
+	var turnTimeout time.Duration
 	if prof.TimeoutSec > 0 {
-		timeout = time.Duration(prof.TimeoutSec) * time.Second
+		turnTimeout = time.Duration(prof.TimeoutSec) * time.Second
 	}
 
 	var traceMu sync.Mutex
@@ -534,7 +538,8 @@ func (e *Engine) executeSupervisorNativeLead(
 		InitialUser:  userPrompt,
 		Tools:        tools,
 		MaxRounds:    maxRounds,
-		Timeout:      timeout,
+		Timeout:      sessionTimeout,
+		TurnTimeout:  turnTimeout,
 		OnRoundComplete: func(rt executor.LeadRoundTelemetry) {
 			if e.tracer == nil {
 				return

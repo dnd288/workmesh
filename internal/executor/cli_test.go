@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -1347,5 +1348,128 @@ echo '{"type":"message_end","message":{"role":"assistant","model":"omp-sonnet","
 		if !strings.Contains(joined, want) {
 			t.Fatalf("expected %q in live stream chunks, got:\n%s", want, joined)
 		}
+	}
+}
+
+func TestFallbackChainParentDeadlineSkipsFallbackAndPersistsFinish(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("open memory store: %v", err)
+	}
+	defer st.Close()
+	bgCtx := context.Background()
+
+	tmp := t.TempDir()
+	skillsDir := filepath.Join(tmp, "skills")
+	if err := os.MkdirAll(skillsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repoDir := filepath.Join(tmp, "repo")
+	initTestGitRepo(t, repoDir, true)
+
+	rm := &domain.Room{
+		PlaybookID:    "spec-driven-code-factory",
+		Title:         "Parent Deadline",
+		Status:        domain.RoomRunning,
+		WorkspaceMode: domain.WorkspaceGitWorktree,
+		RepoPath:      repoDir,
+		BaseBranch:    "main",
+	}
+	if err := st.CreateRoom(bgCtx, rm); err != nil {
+		t.Fatal(err)
+	}
+	run := &domain.Run{
+		RoomID:      rm.ID,
+		TriggerKind: domain.TriggerInitialDAG,
+		Status:      domain.RunRunning,
+	}
+	if err := st.CreateRun(bgCtx, run); err != nil {
+		t.Fatal(err)
+	}
+	se := &domain.StageExecution{
+		RunID:     run.ID,
+		RoomID:    rm.ID,
+		StageID:   "implement_tdd",
+		StageKind: "supervisor",
+		RoleID:    "tech_architect",
+		ActorID:   "act_sys_workmesh",
+		Status:    domain.StageRunning,
+	}
+	if err := st.CreateStageExecution(bgCtx, se); err != nil {
+		t.Fatal(err)
+	}
+
+	wsMgr := NewWorkspaceManager(filepath.Join(tmp, "data"), skillsDir)
+	cfg := &config.Config{
+		Port: 3090,
+		RuntimeProfiles: config.RuntimeProfilesConfig{
+			Profiles: map[string]config.ProfileConfig{
+				"primary_cli": {
+					Executor:       "agy",
+					Model:          "gemini-test",
+					RetryOnSignals: []string{"timeout"},
+					Fallback:       []string{"backup_cli"},
+				},
+				"backup_cli": {
+					Executor: "omp",
+					Model:    "omp-test",
+				},
+			},
+		},
+	}
+
+	var backupCalled atomic.Bool
+	fc := NewFallbackChain(cfg, st, wsMgr, nil)
+	fc.RegisterExecutor(&stubRoleExecutor{
+		typ: "agy",
+		fn: func(ctx context.Context, req ExecutionRequest, _ func(string)) (ExecutionResult, error) {
+			<-ctx.Done()
+			return ExecutionResult{
+				AttemptID:    req.AttemptID,
+				ProfileID:    req.ProfileID,
+				ExecutorType: "agy",
+				ExitCode:     1,
+				Stderr:       "timeout: cancelled by parent deadline",
+				ErrorMessage: ctx.Err().Error(),
+			}, ctx.Err()
+		},
+	})
+	fc.RegisterExecutor(&stubRoleExecutor{
+		typ: "omp",
+		fn: func(ctx context.Context, req ExecutionRequest, _ func(string)) (ExecutionResult, error) {
+			backupCalled.Store(true)
+			return ExecutionResult{AttemptID: req.AttemptID, ProfileID: req.ProfileID, ExecutorType: "omp"}, nil
+		},
+	})
+
+	parentCtx, cancel := context.WithTimeout(bgCtx, 120*time.Millisecond)
+	defer cancel()
+
+	res, err := fc.Execute(parentCtx, ChainRequest{
+		Room:        *rm,
+		RunID:       run.ID,
+		StageExecID: se.ID,
+		StageID:     "implement_tdd",
+		RoleID:      "tech_architect",
+		ProfileID:   "primary_cli",
+		ChangeID:    "dl-1",
+		Prompt:      "Design architecture",
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded, got %v", err)
+	}
+	if backupCalled.Load() {
+		t.Fatalf("expected parent deadline to skip fallback profile")
+	}
+	if len(res.AttemptHistory) != 1 || res.Attempt.Status != domain.AttemptTimedOut {
+		t.Fatalf("expected 1 TIMED_OUT attempt, got count=%d status=%s", len(res.AttemptHistory), res.Attempt.Status)
+	}
+
+	persisted, err := st.ListAttempts(bgCtx, rm.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(persisted) != 1 || persisted[0].Status != domain.AttemptTimedOut || persisted[0].FinishedAt == "" {
+		t.Fatalf("expected TIMED_OUT persisted in SQLite with FinishedAt, got %+v", persisted)
 	}
 }

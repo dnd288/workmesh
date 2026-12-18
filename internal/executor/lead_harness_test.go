@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"workmesh/internal/config"
 )
@@ -230,5 +232,97 @@ func TestLeadHarnessMaxRoundsCapAndErrorPropagation(t *testing.T) {
 	}
 	if res.Rounds != 2 || res.ToolCallsCount != 2 {
 		t.Fatalf("expected 2 rounds & 2 tool calls, got %+v", res)
+	}
+}
+
+func TestLeadHarnessSessionTimeoutDoesNotUseProfileTurnTimeout(t *testing.T) {
+	// 1. Slow tool (250ms > TurnTimeout 120ms) succeeds cleanly when session Timeout (3s) allows it.
+	var round atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := round.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if cur == 1 {
+			_, _ = fmt.Fprint(w, "data: {\"model\":\"fast-lead\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c_del\",\"function\":{\"name\":\"delegate\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":10}}\n\ndata: [DONE]\n\n")
+			return
+		}
+		_, _ = fmt.Fprint(w, "data: {\"model\":\"fast-lead\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c_syn\",\"function\":{\"name\":\"synthesize\",\"arguments\":\"{\\\"summary\\\":\\\"done\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":80,\"completion_tokens\":10}}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	harness := NewLeadHarness(srv.Client())
+	res, err := harness.Run(context.Background(), LeadHarnessRequest{
+		ProfileID: "deepseek_api",
+		Profile: config.ProfileConfig{
+			Executor:   "api",
+			Provider:   "openai_compatible",
+			BaseURL:    srv.URL,
+			Model:      "fast-lead",
+			TimeoutSec: 1,
+		},
+		Tools: []LeadToolSpec{
+			{Name: "delegate", Description: "Delegate"},
+			{Name: "synthesize", Description: "Synthesize"},
+		},
+		MaxRounds:   10,
+		Timeout:     3 * time.Second,
+		TurnTimeout: 120 * time.Millisecond,
+		OnTool: func(_ context.Context, call LeadToolCall) (string, bool, error) {
+			if call.Name == "delegate" {
+				time.Sleep(250 * time.Millisecond)
+				return `{"ok":true}`, false, nil
+			}
+			return `{"synthesized":true}`, true, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("expected multi-round run with slow tool (> TurnTimeout) to succeed, got: %v", err)
+	}
+	if res.Rounds != 2 || !res.StoppedEarly {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+
+	// 2. A single HTTP turn exceeding TurnTimeout fails with context.DeadlineExceeded.
+	slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(400 * time.Millisecond):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{"model":"slow-m","choices":[{"message":{"content":"late"}}]}`)
+		}
+	}))
+	defer slowSrv.Close()
+
+	slowHarness := NewLeadHarness(slowSrv.Client())
+	slowHarness.MaxStreamRetries = 0
+	_, err = slowHarness.Run(context.Background(), LeadHarnessRequest{
+		ProfileID:   "slow_api",
+		Profile:     config.ProfileConfig{Executor: "api", Provider: "openai_compatible", BaseURL: slowSrv.URL, Model: "slow-m"},
+		Timeout:     3 * time.Second,
+		TurnTimeout: 80 * time.Millisecond,
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected per-turn context.DeadlineExceeded, got: %v", err)
+	}
+
+	// 3. MaxRounds > 16 (up to new hard cap 32) is honored without truncating at 16.
+	loopSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"model":"loop-m","choices":[{"message":{"content":"step","tool_calls":[{"id":"c1","function":{"name":"read_file","arguments":"{}"}}]}}]}`)
+	}))
+	defer loopSrv.Close()
+
+	loopHarness := NewLeadHarness(loopSrv.Client())
+	loopRes, err := loopHarness.Run(context.Background(), LeadHarnessRequest{
+		ProfileID: "loop_api",
+		Profile:   config.ProfileConfig{Executor: "api", Provider: "openai_compatible", BaseURL: loopSrv.URL, Model: "loop-m"},
+		MaxRounds: 20,
+		Tools:     []LeadToolSpec{{Name: "read_file"}},
+		OnTool: func(_ context.Context, _ LeadToolCall) (string, bool, error) {
+			return `{"ok":true}`, false, nil
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "exceeded max rounds (20)") || loopRes.Rounds != 20 {
+		t.Fatalf("expected 20 rounds honored (>16), got rounds=%d err=%v", loopRes.Rounds, err)
 	}
 }
