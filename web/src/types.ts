@@ -457,11 +457,25 @@ export interface PlaybookStage {
   autoVerifyDiffOnMention?: boolean;
   requiresExplicitApprovalFor?: string[];
   leadRole?: string;
+  leadHarness?: string;
   allowedWorkers?: string[];
   maxTurns?: number;
   maxDelegations?: number;
   maxParallelWorkers?: number;
   autoHitlOnSynthesize?: boolean;
+  decisionRouter?: SupervisorDecisionRouterConfig;
+}
+
+export interface SupervisorDecisionRouterConfig {
+  enabled?: boolean;
+  provider?: string;
+  minConfidence?: number;
+  intakeTriage?: boolean;
+  postStepRoute?: boolean;
+  preHitlAudit?: boolean;
+  allowLongContext?: boolean;
+  fastCoderRole?: string;
+  reviewerRole?: string;
 }
 
 export interface Playbook {

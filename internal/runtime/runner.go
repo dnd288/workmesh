@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,6 +42,7 @@ type EngineOpts struct {
 	Telemetry         *telemetry.Client
 	Extractor         *executor.OutputExtractor
 	PMInvoker         PMInvoker
+	LeadHTTPClient    *http.Client
 	OnEvent           func(domain.SSEEvent)
 	OnWaitingHITL     func(ctx context.Context, room domain.Room, summary string)
 	FinishGracePeriod time.Duration
@@ -68,6 +70,7 @@ type Engine struct {
 	otlp              *telemetry.Client
 	extractor         *executor.OutputExtractor
 	pmInvoker         PMInvoker
+	leadHTTPClient    *http.Client
 	onEvent           func(domain.SSEEvent)
 	onWaitingHITL     func(ctx context.Context, room domain.Room, summary string)
 	FinishGracePeriod time.Duration
@@ -136,6 +139,7 @@ func NewEngine(opts EngineOpts) *Engine {
 		otlp:              opts.Telemetry,
 		extractor:         extractor,
 		pmInvoker:         opts.PMInvoker,
+		leadHTTPClient:    opts.LeadHTTPClient,
 		onEvent:           opts.OnEvent,
 		onWaitingHITL:     opts.OnWaitingHITL,
 		FinishGracePeriod: grace,

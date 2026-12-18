@@ -45,6 +45,7 @@ stages:
     kind: supervisor
     title: Bounded Tech Lead Orchestration
     lead_role: lead
+    lead_harness: native_go
     allowed_workers: [architect, coder, reviewer]
     max_turns: 5
     max_delegations: 10
@@ -52,12 +53,20 @@ stages:
     timeout_sec: 900
     produces_artifact: solution_report
     auto_hitl_on_synthesize: true
+    decision_router:
+      enabled: true
+      provider: auto
+      min_confidence: 0.85
+      intake_triage: true
+      post_step_route: true
+      pre_hitl_audit: true
+      allow_long_context: true
     prompt: |
       Analyze the room task and evidence for {{room.title}}.
-      Decompose work dynamically across @architect, @coder, and @reviewer using `workmesh step delegate`
-      (you can fan out parallel tasks via `--tasks-json`), verify code or build health at 0 LLM tokens with
-      `workmesh step run-gate`, incorporate any live human steer instructions, and finish cleanly with
-      `workmesh step synthesize --artifact solution_report --hitl`.
+      Orchestrate work efficiently across @architect, @coder, and @reviewer:
+      - In Native Go Lead mode, use your native tools directly (`read_evidence`, `read_file`, `delegate`, `run_gate`, `synthesize`) while maintaining one clean in-memory context and prompt cache.
+      - In CLI fallback mode, use `workmesh step delegate` (`--tasks-json` for parallel fan-out), 0-token `workmesh step run-gate`, and `workmesh step synthesize --artifact solution_report --hitl`.
+      Always verify builds/tests before finalizing and incorporate any live human steer instructions immediately.
 
   - id: hitl_approval
     kind: hitl_gate

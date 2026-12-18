@@ -21,10 +21,10 @@ workmesh/
 │   ├── domain/                   # Core entities (Room, Run, StageExecution, ExecutionAttempt, Finding, Artifact)
 │   ├── store/                    # SQLite WAL schema, transactions, crash-resume cursors, v_model_friction_roi
 │   ├── playbook/                 # Playbook YAML parser, DAG validator, SOUL.md/MEMORY.md, host skill discovery, role rebind
-│   ├── executor/                 # WorkspaceManager, 7 CLI drivers, OpenAI/Anthropic API client, FallbackChain, output parsers
+│   ├── executor/                 # WorkspaceManager, 7 CLI drivers, Native Go LeadHarness, API client, FallbackChain
 │   ├── gate/                     # System 0 CommandRunner + System 1 Gemini Decision / TypeSafe Jev / LLM & offline fallbacks
 │   ├── debate/                   # Evidence citation validator ([ev:...]), structured diffs, DebateLedger helpers
-│   ├── runtime/                  # 3-Tier DAG runner, Batch/Epic runner, MentionPlanner, RequestFinish, resume engine
+│   ├── runtime/                  # 3-Tier DAG runner, supervisor_lead/router, Batch runner, MentionPlanner, resume engine
 │   ├── worker/                   # WorkerTransport seam: InProcessWorker & HMAC-signed RemoteWorkerHub/WorkerAgent
 │   ├── adapter/                  # LocalRepoAdapter, DocNormalizer, GitHubAdapter, NccCrmAdapter, CvPoolAdapter, Mework, Mello
 │   ├── export/                   # Pure-Go OOXML .docx builder, LibreOffice/fallback .pdf renderer, Markdown exporter
@@ -52,7 +52,7 @@ Workmesh avoids burning expensive frontier reasoning tokens on deterministic pas
 ### Tier Breakdown
 
 1. **System 0 (`command_gate`)** — `internal/gate` executes shell checks directly in the attempt workspace with timeouts (`0` LLM tokens). Used for build/test gates (`go test ./...`, `dotnet test`, `openspec validate`, `workmesh step assert-json`). Supports routes: `next`, `break_inner_loop`, `retry_stage(<id>)`, `continue_inner_loop(<id>)`, `continue_outer_loop(<id>)`, `escalate_hitl`.
-2. **System 1 (`decision_gate`)** — Low-latency classification & confidence-scored routing using one single shared `state` context and structured primitives:
+2. **System 1 (`decision_gate` & `supervisor` Decision Router)** — Low-latency classification & confidence-scored routing using one single shared `state` context and structured primitives:
    - `noul`: Yes/No probability `[0.0, 1.0]`
    - `choice`: discrete option classification + probabilities
    - `score`: ordered scale evaluation
@@ -60,7 +60,11 @@ Workmesh avoids burning expensive frontier reasoning tokens on deterministic pas
      - `default_evaluator: auto`: uses `jev` if `TYPESAFE_JEV_API_KEY` is set (falling back to `gemini_decision`), or promotes `gemini_decision` as primary if `GEMINI_API_KEY` is set.
      - Falls back gracefully to `FallbackLLMEvaluator` (when an API fallback profile key is configured) and finally `OfflineFallbackEvaluator` (`confidence = 0.40`, routing conservatively to `default` / `escalate_hitl` rather than silently passing unsafe merges).
    - Strict context budget guards (`64k` state tokens / `32k` question tokens by default, optional `262k` header when `allow_long_context: true`).
-3. **System 2 (`parallel`, `sequential`, `review_loop`, `loop_group`, `supervisor`)** — Wakes multi-agent runners (`agy`, `claude`, `codex`, `muse`, `omp`, `opencode`, `pi`, or Direct APIs) for analysis, implementation, synthesis, adversarial review, or Go-bounded dynamic orchestration (`supervisor` with `delegate`, `run-gate`, `synthesize`, strict turn/delegation/parallel caps, and Live Steer).
+   - **Supervisor Fast-Path Checkpoints (`internal/runtime/supervisor_router.go`)**: non-fatal 12s evaluations with `decision_gate_logs` + `MsgKindGateResult` audit trail:
+     - `intake_triage`: runs simple clear tasks straight through `@coder` with 0 Lead LLM turns.
+     - `post_step_route`: handles `retry_coder`, one-shot `run_review`, or `ready_synthesize` (bounded to max 2 fast hops) unless a Live Steer is pending.
+     - `pre_hitl_audit`: one-shot check before HITL synthesis that scans evidence & git diff and creates an open `RISK` `DebateFinding` if unverified claims appear.
+3. **System 2 (`parallel`, `sequential`, `review_loop`, `loop_group`, `supervisor`)** — Wakes multi-agent runners (`agy`, `claude`, `codex`, `muse`, `omp`, `opencode`, `pi`, or Direct APIs) for analysis, implementation, synthesis, adversarial review, or Go-bounded dynamic orchestration (`supervisor`). Inside `supervisor`, `@lead` prefers the **Native Go Lead Harness** (`internal/executor/lead_harness.go` + `internal/runtime/supervisor_lead.go`, `ExecutorType: "native_lead"`) — an in-memory SSE tool-calling loop (`/chat/completions` & `/v1/messages`) retaining prompt cache across `delegate`, `run_gate`, `read_evidence`, `read_file` (workspace-sandboxed), and `synthesize` while injecting Live Steers between rounds and failing back seamlessly (`attempt.fallback`) to the CLI turn loop on pre-tool API errors.
 
 ---
 

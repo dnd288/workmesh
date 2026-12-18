@@ -60,6 +60,41 @@ type DecisionRoute struct {
 	Default string `yaml:"default,omitempty" json:"default,omitempty"`
 }
 
+type SupervisorDecisionRouterConfig struct {
+	Enabled         *bool   `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	Provider        string  `yaml:"provider,omitempty" json:"provider,omitempty"`                 // "", "auto", "gemini_decision", "jev"
+	MinConfidence   float64 `yaml:"min_confidence,omitempty" json:"minConfidence,omitempty"`      // default 0.85
+	IntakeTriage    *bool   `yaml:"intake_triage,omitempty" json:"intakeTriage,omitempty"`        // default true
+	PostStepRoute   *bool   `yaml:"post_step_route,omitempty" json:"postStepRoute,omitempty"`     // default true
+	PreHITLAudit    *bool   `yaml:"pre_hitl_audit,omitempty" json:"preHitlAudit,omitempty"`       // default true
+	AllowLongCtx262 bool    `yaml:"allow_long_context,omitempty" json:"allowLongContext,omitempty"`
+	FastCoderRole   string  `yaml:"fast_coder_role,omitempty" json:"fastCoderRole,omitempty"`
+	ReviewerRole    string  `yaml:"reviewer_role,omitempty" json:"reviewerRole,omitempty"`
+}
+
+func (c *SupervisorDecisionRouterConfig) IsEnabled() bool {
+	return c == nil || c.Enabled == nil || *c.Enabled
+}
+
+func (c *SupervisorDecisionRouterConfig) UseIntakeTriage() bool {
+	return c == nil || c.IntakeTriage == nil || *c.IntakeTriage
+}
+
+func (c *SupervisorDecisionRouterConfig) UsePostStepRoute() bool {
+	return c == nil || c.PostStepRoute == nil || *c.PostStepRoute
+}
+
+func (c *SupervisorDecisionRouterConfig) UsePreHITLAudit() bool {
+	return c == nil || c.PreHITLAudit == nil || *c.PreHITLAudit
+}
+
+func (c *SupervisorDecisionRouterConfig) EffectiveMinConfidence() float64 {
+	if c == nil || c.MinConfidence <= 0 {
+		return 0.85
+	}
+	return c.MinConfidence
+}
+
 type Stage struct {
 	ID        string   `yaml:"id" json:"id"`
 	Kind      string   `yaml:"kind" json:"kind"` // parallel | sequential | command_gate | decision_gate | review_loop | loop_group | hitl_gate
@@ -102,12 +137,14 @@ type Stage struct {
 	Stages []Stage `yaml:"stages,omitempty" json:"stages,omitempty"`
 
 	// supervisor (Bounded Orchestrator)
-	LeadRole             string   `yaml:"lead_role,omitempty" json:"leadRole,omitempty"`
-	AllowedWorkers       []string `yaml:"allowed_workers,omitempty" json:"allowedWorkers,omitempty"`
-	MaxTurns             int      `yaml:"max_turns,omitempty" json:"maxTurns,omitempty"`
-	MaxDelegations       int      `yaml:"max_delegations,omitempty" json:"maxDelegations,omitempty"`
-	MaxParallelWorkers   int      `yaml:"max_parallel_workers,omitempty" json:"maxParallelWorkers,omitempty"`
-	AutoHITLOnSynthesize bool     `yaml:"auto_hitl_on_synthesize,omitempty" json:"autoHitlOnSynthesize,omitempty"`
+	LeadRole             string                          `yaml:"lead_role,omitempty" json:"leadRole,omitempty"`
+	LeadHarness          string                          `yaml:"lead_harness,omitempty" json:"leadHarness,omitempty"` // "" | "auto" | "native_go" | "cli"
+	DecisionRouter       *SupervisorDecisionRouterConfig `yaml:"decision_router,omitempty" json:"decisionRouter,omitempty"`
+	AllowedWorkers       []string                        `yaml:"allowed_workers,omitempty" json:"allowedWorkers,omitempty"`
+	MaxTurns             int                             `yaml:"max_turns,omitempty" json:"maxTurns,omitempty"`
+	MaxDelegations       int                             `yaml:"max_delegations,omitempty" json:"maxDelegations,omitempty"`
+	MaxParallelWorkers   int                             `yaml:"max_parallel_workers,omitempty" json:"maxParallelWorkers,omitempty"`
+	AutoHITLOnSynthesize bool                            `yaml:"auto_hitl_on_synthesize,omitempty" json:"autoHitlOnSynthesize,omitempty"`
 
 	// hitl_gate
 	AutoVerifyDiffOnMention     bool     `yaml:"auto_verify_diff_on_mention,omitempty" json:"autoVerifyDiffOnMention,omitempty"`

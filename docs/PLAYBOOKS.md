@@ -98,7 +98,7 @@ Think of stages as building blocks along Workmesh's 3-Tier pipeline:
 7. **`hitl_gate`**: Mandatory Human-in-the-Loop approval gate.
 8. **`supervisor`**: Bounded Lead Orchestrator multi-turn coordination with `workmesh step delegate`, `run-gate`, `synthesize`, and Live Steer.
 
-Workmesh supports 7 stage types validated by `internal/playbook/validator.go`:
+Workmesh supports 8 stage types validated by `internal/playbook/validator.go`:
 
 ### 1. `parallel`
 Runs multiple independent role tasks concurrently in the same stage:
@@ -205,6 +205,41 @@ Pauses the room in `WAITING_HITL` and unlocks guarded side-effects only upon exp
   requires_explicit_approval_for: [local_merge] # e.g. crm_write_back, mezon_notify, mello_sync, github_sync
 ```
 
+### 8. `supervisor` *(3-Tier Bounded Orchestrator)*
+Runs a multi-turn Lead Orchestrator bounded cleanly in Go (`max_turns <= 10`, `max_delegations <= 20`, `max_parallel_workers <= 8`, destructive command block, `timeout_sec`) with three execution tiers working together:
+
+- **`lead_harness` (`auto` | `native_go` | `cli`)**:
+  - `native_go` (or `auto` when `@lead`'s profile is a ready `api` runner): runs `@lead` inside Workmesh's **Native Go Lead Harness** — a single in-memory streaming SSE tool loop over OpenAI-compatible (`/chat/completions`) or Anthropic (`/v1/messages`) APIs, preserving prompt cache and offering 5 native tools: `delegate`, `run_gate`, `read_evidence`, `read_file` (workspace/worktree sandboxed, max 250 lines / 16 KB, symlink & `..` traversal blocked), and `synthesize`. Falls back automatically (`attempt.fallback`) to the CLI turn loop if an API fails pre-tool or lacks credentials.
+  - `cli`: invokes the CLI turn loop (`workmesh step delegate`, `workmesh step run-gate`, `workmesh step synthesize`) with automatic JSON action fallback for API-only runners.
+- **`decision_router` (System 1 Fast-Path Routing)**: optional low-latency checkpoints (`gemini_decision` / `jev` / configured evaluator) supporting `intake_triage` (direct `@coder` execution for clear localized tasks), `post_step_route` (bounded `retry_coder`, `run_review`, `ready_synthesize`, or `wake_lead`), and one-shot `pre_hitl_audit` (creates a `DebateFinding` `RISK` if unverified claims fail evidence/git verification). Any queued **Live Steer** immediately bypasses System 1 fast paths and wakes `@lead`.
+
+See [`playbooks/lead-team-supervisor.yaml`](../playbooks/lead-team-supervisor.yaml):
+
+```yaml
+- id: lead_orchestrate
+  kind: supervisor
+  title: Bounded Tech Lead Orchestration
+  lead_role: lead
+  lead_harness: native_go         # auto | native_go | cli
+  allowed_workers: [architect, coder, reviewer]
+  max_turns: 5
+  max_delegations: 10
+  max_parallel_workers: 3
+  timeout_sec: 900
+  produces_artifact: solution_report
+  auto_hitl_on_synthesize: true
+  decision_router:
+    enabled: true
+    provider: auto                # auto | system1 | gemini_decision | jev
+    min_confidence: 0.85          # 0.5..1.0 (default 0.85)
+    intake_triage: true
+    post_step_route: true
+    pre_hitl_audit: true
+    allow_long_context: true
+    fast_coder_role: coder        # optional explicit worker override
+    reviewer_role: reviewer       # optional explicit reviewer override
+```
+
 ---
 
 ## 3. Personas (`SOUL.md` & `MEMORY.md`) & Skills
@@ -215,22 +250,6 @@ Pauses the room in `WAITING_HITL` and unlocks guarded side-effects only upon exp
 - **Skills Scope**:
   - **Shared skills** (`skills/<slug>/SKILL.md`): reusable across playbooks.
   - **Role-local skills** (`agents/<playbook_id>/<role_id>/skills/<slug>/SKILL.md`): private instructions/checklists specific to one role.
-  ### 8. `supervisor` *(Bounded Orchestrator)*
-Runs a multi-turn Lead Orchestrator bounded cleanly in Go (`max_turns <= 10`, `max_delegations <= 20`, `max_parallel_workers <= 8`, destructive command block, `timeout_sec`). Inside a `supervisor` stage, the Lead dispatches workers via `workmesh step delegate`, checks builds/tests with 0-token `workmesh step run-gate`, and concludes via `workmesh step synthesize` (plus automatic JSON fallback for API-only runners). Human messages sent without `@mention` while active are injected as **Live Steer** into the Lead's next turn without restarting the DAG (see [`playbooks/lead-team-supervisor.yaml`](../playbooks/lead-team-supervisor.yaml)):
-
-```yaml
-- id: lead_orchestration
-  kind: supervisor
-  title: Lead Team Orchestrator
-  lead_role: lead
-  allowed_workers: [architect, coder, reviewer]
-  max_turns: 6
-  max_delegations: 10
-  max_parallel_workers: 3
-  timeout_sec: 1200
-  auto_hitl_on_synthesize: true
-```
-
   - **Host Skill Discovery**: `workmesh_list_skills(includeHost: true)` scans local harness directories (`~/.claude/skills`, `~/.gemini/config/skills`, `~/.agents/skills`, `~/.codex/skills`, plugins), and `workmesh_import_host_skill` safely imports any `SKILL.md` into Workmesh.
 
 ---
@@ -242,5 +261,5 @@ Run `./workmesh validate` at any time (also enforced automatically on `workmesh 
 - Every role `profile` exists in `configs/runtime-profiles.yaml` and every attached skill exists in `skills/` or role-local `skills/`.
 - Acyclic `depends_on` graph across stages.
 - `max_loops` on `review_loop` and `loop_group` strictly within `1..3`.
-- `supervisor` bounds enforced cleanly: `max_turns` (`1..10`), `max_delegations` (`1..20`), `max_parallel_workers` (`1..8`), non-empty `lead_role` & `allowed_workers[]` (excluding `lead_role`).
+- `supervisor` bounds enforced cleanly: `max_turns` (`1..10`), `max_delegations` (`1..20`), `max_parallel_workers` (`1..8`), non-empty `lead_role` & `allowed_workers[]` (excluding `lead_role`), `lead_harness` (`auto | native_go | cli`), `decision_router.min_confidence` (`0.5..1.0`), and valid `fast_coder_role`/`reviewer_role` distinct from `lead_role`.
 - Destructive shell commands (e.g. `git push --force`, `rm -rf /`) blocked in both `command_gate` and `supervisor` `workmesh step run-gate`.

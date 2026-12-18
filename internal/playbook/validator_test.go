@@ -267,4 +267,47 @@ func TestSupervisorStageValidation(t *testing.T) {
 	if !IsDestructiveCommand("git push --force origin main") || !IsDestructiveCommand("rm -rf /") || IsDestructiveCommand("go test ./...") {
 		t.Fatalf("IsDestructiveCommand guardrail mismatch")
 	}
+
+	// Valid lead_harness & decision_router
+	validSup := base
+	validSup.Stages = append([]Stage(nil), base.Stages...)
+	validSup.Stages[0].LeadHarness = "native_go"
+	validSup.Stages[0].DecisionRouter = &SupervisorDecisionRouterConfig{
+		Provider:      "auto",
+		MinConfidence: 0.85,
+		FastCoderRole: "coder",
+	}
+	if err := Validate(validSup, rp); err != nil {
+		t.Fatalf("expected valid lead_harness + decision_router, got: %v", err)
+	}
+
+	// Reject invalid lead_harness
+	badHarness := validSup
+	badHarness.Stages = append([]Stage(nil), validSup.Stages...)
+	badHarness.Stages[0].LeadHarness = "magic_harness"
+	if err := Validate(badHarness, rp); err == nil {
+		t.Fatalf("expected error for invalid lead_harness")
+	}
+
+	// Reject out-of-range decision_router.min_confidence
+	badConf := validSup
+	badConf.Stages = append([]Stage(nil), validSup.Stages...)
+	badConf.Stages[0].DecisionRouter = &SupervisorDecisionRouterConfig{MinConfidence: 0.2}
+	if err := Validate(badConf, rp); err == nil {
+		t.Fatalf("expected error for min_confidence=0.2")
+	}
+
+	// Reject fast_coder_role == lead_role or unknown role
+	badFastCoder := validSup
+	badFastCoder.Stages = append([]Stage(nil), validSup.Stages...)
+	badFastCoder.Stages[0].DecisionRouter = &SupervisorDecisionRouterConfig{FastCoderRole: "lead"}
+	if err := Validate(badFastCoder, rp); err == nil {
+		t.Fatalf("expected error when fast_coder_role == lead_role")
+	}
+	badReviewer := validSup
+	badReviewer.Stages = append([]Stage(nil), validSup.Stages...)
+	badReviewer.Stages[0].DecisionRouter = &SupervisorDecisionRouterConfig{ReviewerRole: "ghost"}
+	if err := Validate(badReviewer, rp); err == nil {
+		t.Fatalf("expected error for unknown reviewer_role")
+	}
 }

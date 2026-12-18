@@ -334,6 +334,33 @@ func validateStageList(pb Playbook, stages []Stage, rp config.RuntimeProfilesCon
 					return fmt.Errorf("supervisor %q allowed_workers references unknown role %q", s.ID, w)
 				}
 			}
+			switch strings.ToLower(strings.TrimSpace(s.LeadHarness)) {
+			case "", "auto", "native_go", "cli":
+			default:
+				return fmt.Errorf("supervisor %q invalid lead_harness %q (expected auto|native_go|cli)", s.ID, s.LeadHarness)
+			}
+			if s.DecisionRouter != nil {
+				mc := s.DecisionRouter.MinConfidence
+				if mc != 0 && (mc < 0.5 || mc > 1.0) {
+					return fmt.Errorf("supervisor %q decision_router.min_confidence=%.2f must be between 0.5 and 1.0", s.ID, mc)
+				}
+				if fc := strings.TrimSpace(s.DecisionRouter.FastCoderRole); fc != "" {
+					if fc == s.LeadRole {
+						return fmt.Errorf("supervisor %q decision_router.fast_coder_role cannot be lead_role %q", s.ID, s.LeadRole)
+					}
+					if _, ok := pb.Roles[fc]; !ok {
+						return fmt.Errorf("supervisor %q decision_router.fast_coder_role references unknown role %q", s.ID, fc)
+					}
+				}
+				if rv := strings.TrimSpace(s.DecisionRouter.ReviewerRole); rv != "" {
+					if rv == s.LeadRole {
+						return fmt.Errorf("supervisor %q decision_router.reviewer_role cannot be lead_role %q", s.ID, s.LeadRole)
+					}
+					if _, ok := pb.Roles[rv]; !ok {
+						return fmt.Errorf("supervisor %q decision_router.reviewer_role references unknown role %q", s.ID, rv)
+					}
+				}
+			}
 		case "hitl_gate":
 			// Policy OK: explicit approval gate
 		}

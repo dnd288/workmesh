@@ -87,34 +87,41 @@ type SupervisorSynthesizeRequest struct {
 	HITL        bool   `json:"hitl,omitempty"`
 }
 
-// SupervisorSynthesizeResponse confirms synthesis completion to the Lead.
+// SupervisorSynthesizeResponse confirms synthesis completion (or System 1 audit feedback) to the Lead.
 type SupervisorSynthesizeResponse struct {
-	Synthesized bool   `json:"synthesized"`
-	HITL        bool   `json:"hitl"`
-	ArtifactKey string `json:"artifactKey,omitempty"`
-	Version     int    `json:"version,omitempty"`
-	Summary     string `json:"summary"`
+	Synthesized   bool   `json:"synthesized"`
+	HITL          bool   `json:"hitl"`
+	AuditFlagged  bool   `json:"auditFlagged,omitempty"`
+	AuditFeedback string `json:"auditFeedback,omitempty"`
+	ArtifactKey   string `json:"artifactKey,omitempty"`
+	Version       int    `json:"version,omitempty"`
+	Summary       string `json:"summary"`
 }
 
 type supervisorSession struct {
-	mu              sync.Mutex
-	st              *execState
-	stage           playbook.Stage
-	leadActor       domain.Actor
-	leadRole        playbook.Role
-	allowedWorkers  map[string]bool
-	currentTurn     int
-	currentLeadSEID string
-	maxTurns        int
-	maxDelegations  int
-	usedDelegations int
-	maxParallel     int
-	turnActions     map[int]int
-	actionHistory   []string
-	steerQueue      []string
-	synthesized     bool
-	requestHITL     bool
-	finalSummary    string
+	mu               sync.Mutex
+	st               *execState
+	stage            playbook.Stage
+	leadActor        domain.Actor
+	leadRole         playbook.Role
+	allowedWorkers   map[string]bool
+	currentTurn      int
+	currentLeadSEID  string
+	maxTurns         int
+	maxDelegations   int
+	usedDelegations  int
+	maxParallel      int
+	turnActions      map[int]int
+	actionHistory    []string
+	steerQueue       []string
+	synthesized      bool
+	requestHITL      bool
+	finalSummary     string
+	system1FastHops  int
+	reviewerRan      bool
+	preHITLAuditDone bool
+	lastStepSummary  string
+	lastStepFailed   bool
 }
 
 func newSupervisorSession(st *execState, stage playbook.Stage, leadActor domain.Actor, leadRole playbook.Role) *supervisorSession {
@@ -189,6 +196,12 @@ func (s *supervisorSession) actionsInTurn(turn int) int {
 	return s.turnActions[turn]
 }
 
+func (s *supervisorSession) resetTurnActions(turn int) {
+	s.mu.Lock()
+	delete(s.turnActions, turn)
+	s.mu.Unlock()
+}
+
 func (s *supervisorSession) reserveBudget(count int) (remaining int, err error) {
 	if count <= 0 {
 		count = 1
@@ -244,6 +257,15 @@ func (s *supervisorSession) drainSteers() []string {
 	return out
 }
 
+func (s *supervisorSession) requeueSteers(steers []string) {
+	if len(steers) == 0 {
+		return
+	}
+	s.mu.Lock()
+	s.steerQueue = append(append([]string(nil), steers...), s.steerQueue...)
+	s.mu.Unlock()
+}
+
 func (s *supervisorSession) hasSteer() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -267,6 +289,57 @@ func (s *supervisorSession) isSynthesized() (bool, bool, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.synthesized, s.requestHITL, s.finalSummary
+}
+
+func (s *supervisorSession) recordTurnAction() {
+	s.mu.Lock()
+	s.turnActions[s.currentTurn]++
+	s.mu.Unlock()
+}
+
+func (s *supervisorSession) reserveSystem1Hop(limit int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 || s.system1FastHops >= limit {
+		return false
+	}
+	s.system1FastHops++
+	return true
+}
+
+func (s *supervisorSession) markReviewerRan() {
+	s.mu.Lock()
+	s.reviewerRan = true
+	s.mu.Unlock()
+}
+
+func (s *supervisorSession) hasReviewerRan() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reviewerRan
+}
+
+func (s *supervisorSession) markPreHITLAuditDoneOnce() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.preHITLAuditDone {
+		return true
+	}
+	s.preHITLAuditDone = true
+	return false
+}
+
+func (s *supervisorSession) recordStepOutcome(summary string, failed bool) {
+	s.mu.Lock()
+	s.lastStepSummary = summary
+	s.lastStepFailed = failed
+	s.mu.Unlock()
+}
+
+func (s *supervisorSession) lastStepOutcome() (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastStepSummary, s.lastStepFailed
 }
 
 func (e *Engine) registerSupervisor(roomID string, sess *supervisorSession) {
@@ -332,19 +405,8 @@ func (e *Engine) executeSupervisorStage(ctx context.Context, st *execState, stag
 	supCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	var lastLeadText string
-	for turn := 1; turn <= sess.maxTurns; turn++ {
-		if err := supCtx.Err(); err != nil {
-			if st.activeState != nil && st.activeState.finishing.Load() {
-				return flowSignal{kind: flowEarlyFinish}, nil
-			}
-			return flowSignal{}, err
-		}
-		if st.activeState != nil && st.activeState.finishing.Load() {
-			return flowSignal{kind: flowEarlyFinish}, nil
-		}
-
-		leadSE := domain.StageExecution{
+	makeLeadSE := func(turn int) (domain.StageExecution, error) {
+		se := domain.StageExecution{
 			ID:             domain.NewID("stx"),
 			RunID:          st.run.ID,
 			RoomID:         room.ID,
@@ -357,16 +419,15 @@ func (e *Engine) executeSupervisorStage(ctx context.Context, st *execState, stag
 			Status:         domain.StageRunning,
 			StartedAt:      domain.NowRFC3339(),
 		}
-		if err := e.store.CreateStageExecution(supCtx, &leadSE); err != nil {
-			return flowSignal{}, fmt.Errorf("create supervisor execution %s: %w", stage.ID, err)
+		if err := e.store.CreateStageExecution(supCtx, &se); err != nil {
+			return domain.StageExecution{}, fmt.Errorf("create supervisor execution %s: %w", stage.ID, err)
 		}
-		sess.setCurrentTurn(turn, leadSE.ID)
-
+		sess.setCurrentTurn(turn, se.ID)
 		e.emitEvent(domain.SSEEvent{
 			Type:   "stage.started",
 			RoomID: room.ID,
 			Payload: map[string]any{
-				"stageExecId": leadSE.ID,
+				"stageExecId": se.ID,
 				"stageId":     stage.ID,
 				"stageKind":   "supervisor",
 				"runId":       st.run.ID,
@@ -375,83 +436,259 @@ func (e *Engine) executeSupervisorStage(ctx context.Context, st *execState, stag
 				"innerLoop":   turn,
 			},
 		})
+		return se, nil
+	}
 
-		steers := sess.drainSteers()
-		prompt := e.buildSupervisorTurnPrompt(st, sess, stage, turn, steers)
-		inputs := buildStageInputs(st.getArtifactsCopy(), st.getOutputsCopy(), st.getGateCtxCopy())
-		chainRes, extracted, execErr := e.invokeRoleAttempt(supCtx, st, leadSE, stage.LeadRole, leadActor, leadRole, prompt, "", st.evidence, inputs)
+	var lastLeadText string
+	var initialSE *domain.StageExecution
+	var triageNote string
 
-		if st.activeState != nil && st.activeState.finishing.Load() {
-			_ = e.store.FinishStageExecution(context.Background(), leadSE.ID, domain.StageEarlyFinished, "", nil, nil)
-			e.emitStageFinished(room.ID, leadSE.ID, stage.ID, domain.StageEarlyFinished)
-			return flowSignal{kind: flowEarlyFinish}, nil
+	// Create turn-1 StageExecution upfront when System 1 router or Native Go Lead may execute immediately.
+	_, routerCfg, evalPrimary, _ := e.resolveSupervisorRouter(stage)
+	natProfileID, natProf, natAPIKey, natOK := resolveNativeLeadProfile(e.snapshotConfig(), stage, leadRole)
+	if (evalPrimary != nil && routerCfg.UseIntakeTriage()) || natOK {
+		se, serr := makeLeadSE(1)
+		if serr != nil {
+			return flowSignal{}, serr
 		}
-		if execErr != nil {
-			_ = e.store.FinishStageExecution(context.Background(), leadSE.ID, domain.StageFailed, "", nil, nil)
-			e.emitStageFinished(room.ID, leadSE.ID, stage.ID, domain.StageFailed)
-			return flowSignal{}, execErr
-		}
+		initialSE = &se
 
-		// Handle API-only or JSON-action Lead responses when the Lead didn't execute `workmesh step` directly.
-		var fallbackThought string
-		var postedActionMsg bool
-		if sess.actionsInTurn(turn) == 0 {
-			fallbackThought, postedActionMsg = e.tryExecuteSupervisorJSONAction(supCtx, leadSE, sess, stage, chainRes.Result.RawOutput)
-		}
-
-		turnSummary := firstNonEmpty(
-			fallbackThought,
-			extracted.Summary,
-			strings.TrimSpace(chainRes.Result.RawOutput),
-			fmt.Sprintf("Supervisor turn %d completed", turn),
-		)
-		lastLeadText = turnSummary
-
-		if !postedActionMsg && len(extracted.StepMessages) == 0 {
-			msg := domain.RoomMessage{
-				RoomID:      room.ID,
-				RunID:       st.run.ID,
-				StageExecID: leadSE.ID,
-				MessageKind: domain.MsgKindLead,
-				ActorID:     leadActor.ID,
-				AuthorBadge: fmt.Sprintf("lead · turn %d/%d", turn, sess.maxTurns),
-				SummaryMD:   turnSummary,
-				CreatedVia:  "runtime",
-			}
-			if err := e.store.AddMessage(supCtx, &msg); err == nil {
-				e.emitEvent(domain.SSEEvent{Type: "message.created", RoomID: room.ID, Payload: msg})
-			}
-		}
-
-		validCites, missingCites := debate.ExtractAndValidateCitations(turnSummary, st.validEvKeys)
-		_ = e.store.FinishStageExecution(supCtx, leadSE.ID, domain.StageSucceeded, "", validCites, missingCites)
-		e.emitStageFinished(room.ID, leadSE.ID, stage.ID, domain.StageSucceeded)
-
-		// Sync curated Shared Context after each supervisor turn (non-fatal)
-		e.runPMStageUpdate(supCtx, st, fmt.Sprintf("%s#t%d", stage.ID, turn), "supervisor", turnSummary, "", false)
-
-		if done, _, _ := sess.isSynthesized(); done {
-			break
-		}
-		// If Lead produced no delegations/gates/synthesize and no live steer arrived, finish cleanly on its response.
-		if sess.actionsInTurn(turn) == 0 && !sess.hasSteer() {
-			sess.markSynthesized(turnSummary, stage.AutoHITLOnSynthesize)
-			break
-		}
-		if turn == sess.maxTurns {
-			// Budget cap reached: save best-effort artifact if configured and close gracefully.
-			if stage.ProducesArtifact != "" {
-				if _, exists := st.getArtifactsCopy()[stage.ProducesArtifact]; !exists && strings.TrimSpace(turnSummary) != "" {
-					_, _ = e.ExecuteSupervisorSynthesize(supCtx, leadSE, SupervisorSynthesizeRequest{
-						Summary:     turnSummary,
-						ArtifactKey: stage.ProducesArtifact,
-						ContentMD:   turnSummary,
-						HITL:        stage.AutoHITLOnSynthesize,
-					})
+		if evalPrimary != nil && routerCfg.UseIntakeTriage() {
+			triage, tOK := e.runSupervisorIntakeTriage(supCtx, st, sess, stage, *initialSE)
+			if tOK {
+				triageNote = triage.ContextNote
+				if triage.Delegated {
+					lastLeadText = triage.Summary
+					stepSum, stepFail := triage.Summary, triage.Failed
+					for {
+						postRes, pOK := e.runSupervisorPostStepRoute(supCtx, st, sess, stage, *initialSE, stepSum, stepFail)
+						if !pOK {
+							break
+						}
+						if postRes.AdviceNote != "" {
+							triageNote = strings.TrimSpace(triageNote + "\n" + postRes.AdviceNote)
+						}
+						if postRes.Synthesized {
+							lastLeadText = postRes.Summary
+							break
+						}
+						if postRes.ActionTaken == "wake_lead" || postRes.ActionTaken == "" {
+							break
+						}
+						stepSum, stepFail = postRes.Summary, postRes.Failed
+					}
+					if done, _, _ := sess.isSynthesized(); done {
+						validCites, missingCites := debate.ExtractAndValidateCitations(lastLeadText, st.validEvKeys)
+						_ = e.store.FinishStageExecution(supCtx, initialSE.ID, domain.StageSucceeded, "", validCites, missingCites)
+						e.emitStageFinished(room.ID, initialSE.ID, stage.ID, domain.StageSucceeded)
+						e.runPMStageUpdate(supCtx, st, stage.ID, "supervisor", lastLeadText, "", false)
+						initialSE = nil
+					}
 				}
 			}
-			if done, _, _ := sess.isSynthesized(); !done {
+		}
+
+		// Try System 2 Native Go Lead Harness (direct streaming API tool loop) before falling back to CLI loop.
+		if done, _, _ := sess.isSynthesized(); !done && natOK && initialSE != nil {
+			natText, ranAnyTool, natErr := e.executeSupervisorNativeLead(supCtx, st, sess, stage, *initialSE, natProfileID, natProf, natAPIKey, triageNote)
+			if st.activeState != nil && st.activeState.finishing.Load() {
+				_ = e.store.FinishStageExecution(context.Background(), initialSE.ID, domain.StageEarlyFinished, "", nil, nil)
+				e.emitStageFinished(room.ID, initialSE.ID, stage.ID, domain.StageEarlyFinished)
+				return flowSignal{kind: flowEarlyFinish}, nil
+			}
+			if natErr == nil {
+				if strings.TrimSpace(natText) != "" {
+					lastLeadText = strings.TrimSpace(natText)
+				}
+				if synDone, _, synSum := sess.isSynthesized(); !synDone {
+					finalOut := firstNonEmpty(lastLeadText, fmt.Sprintf("Completed supervisor stage %s", stage.ID))
+					msg := domain.RoomMessage{
+						RoomID:      room.ID,
+						RunID:       st.run.ID,
+						StageExecID: initialSE.ID,
+						MessageKind: domain.MsgKindLead,
+						ActorID:     leadActor.ID,
+						AuthorBadge: fmt.Sprintf("lead · native · %s", firstNonEmpty(natProf.Model, natProfileID)),
+						SummaryMD:   finalOut,
+						CreatedVia:  "runtime",
+					}
+					if e.store.AddMessage(supCtx, &msg) == nil {
+						e.emitEvent(domain.SSEEvent{Type: "message.created", RoomID: room.ID, Payload: msg})
+					}
+					if stage.ProducesArtifact != "" {
+						if _, exists := st.getArtifactsCopy()[stage.ProducesArtifact]; !exists && strings.TrimSpace(finalOut) != "" {
+							_, _ = e.ExecuteSupervisorSynthesize(supCtx, *initialSE, SupervisorSynthesizeRequest{
+								Summary:     compactOneLine(finalOut, 240),
+								ArtifactKey: stage.ProducesArtifact,
+								ContentMD:   finalOut,
+								HITL:        stage.AutoHITLOnSynthesize,
+							})
+						}
+					}
+					if nowDone, _, _ := sess.isSynthesized(); !nowDone {
+						sess.markSynthesized(finalOut, stage.AutoHITLOnSynthesize)
+					}
+				} else if strings.TrimSpace(synSum) != "" {
+					lastLeadText = synSum
+				}
+				validCites, missingCites := debate.ExtractAndValidateCitations(lastLeadText, st.validEvKeys)
+				_ = e.store.FinishStageExecution(supCtx, initialSE.ID, domain.StageSucceeded, "", validCites, missingCites)
+				e.emitStageFinished(room.ID, initialSE.ID, stage.ID, domain.StageSucceeded)
+				e.runPMStageUpdate(supCtx, st, stage.ID, "supervisor", lastLeadText, "", false)
+				initialSE = nil
+			} else if !ranAnyTool {
+				// Fallback seamlessly to CLI turn loop on pre-tool API error.
+				_ = e.store.FinishStageExecution(context.Background(), initialSE.ID, domain.StageFailed, "", nil, nil)
+				e.emitStageFinished(room.ID, initialSE.ID, stage.ID, domain.StageFailed)
+				e.emitEvent(domain.SSEEvent{
+					Type:   "attempt.fallback",
+					RoomID: room.ID,
+					Payload: map[string]any{
+						"stageExecId": initialSE.ID,
+						"fromProfile": natProfileID,
+						"toProfile":   leadRole.Profile,
+						"reason":      "native_lead error -> fallback CLI loop: " + natErr.Error(),
+					},
+				})
+				sess.recordHistory(fmt.Sprintf("[native_lead fallback -> CLI] %v", natErr))
+				initialSE = nil
+			} else {
+				_ = e.store.FinishStageExecution(context.Background(), initialSE.ID, domain.StageFailed, "", nil, nil)
+				e.emitStageFinished(room.ID, initialSE.ID, stage.ID, domain.StageFailed)
+				return flowSignal{}, natErr
+			}
+		}
+	}
+
+	if done, _, _ := sess.isSynthesized(); !done {
+		if strings.TrimSpace(triageNote) != "" {
+			sess.recordHistory(triageNote)
+		}
+		for turn := 1; turn <= sess.maxTurns; turn++ {
+			if err := supCtx.Err(); err != nil {
+				if st.activeState != nil && st.activeState.finishing.Load() {
+					return flowSignal{kind: flowEarlyFinish}, nil
+				}
+				return flowSignal{}, err
+			}
+			if st.activeState != nil && st.activeState.finishing.Load() {
+				return flowSignal{kind: flowEarlyFinish}, nil
+			}
+
+			var leadSE domain.StageExecution
+			if turn == 1 && initialSE != nil {
+				leadSE = *initialSE
+				initialSE = nil
+			} else {
+				var serr error
+				leadSE, serr = makeLeadSE(turn)
+				if serr != nil {
+					return flowSignal{}, serr
+				}
+			}
+
+			sess.resetTurnActions(turn)
+			steers := sess.drainSteers()
+			prompt := e.buildSupervisorTurnPrompt(st, sess, stage, turn, steers)
+			inputs := buildStageInputs(st.getArtifactsCopy(), st.getOutputsCopy(), st.getGateCtxCopy())
+			chainRes, extracted, execErr := e.invokeRoleAttempt(supCtx, st, leadSE, stage.LeadRole, leadActor, leadRole, prompt, "", st.evidence, inputs)
+
+			if st.activeState != nil && st.activeState.finishing.Load() {
+				_ = e.store.FinishStageExecution(context.Background(), leadSE.ID, domain.StageEarlyFinished, "", nil, nil)
+				e.emitStageFinished(room.ID, leadSE.ID, stage.ID, domain.StageEarlyFinished)
+				return flowSignal{kind: flowEarlyFinish}, nil
+			}
+			if execErr != nil {
+				_ = e.store.FinishStageExecution(context.Background(), leadSE.ID, domain.StageFailed, "", nil, nil)
+				e.emitStageFinished(room.ID, leadSE.ID, stage.ID, domain.StageFailed)
+				return flowSignal{}, execErr
+			}
+
+			// Handle API-only or JSON-action Lead responses when the Lead didn't execute `workmesh step` directly.
+			var fallbackThought string
+			var postedActionMsg bool
+			if sess.actionsInTurn(turn) == 0 {
+				fallbackThought, postedActionMsg = e.tryExecuteSupervisorJSONAction(supCtx, leadSE, sess, stage, chainRes.Result.RawOutput)
+			}
+
+			turnSummary := firstNonEmpty(
+				fallbackThought,
+				extracted.Summary,
+				strings.TrimSpace(chainRes.Result.RawOutput),
+				fmt.Sprintf("Supervisor turn %d completed", turn),
+			)
+			lastLeadText = turnSummary
+
+			if !postedActionMsg && len(extracted.StepMessages) == 0 {
+				msg := domain.RoomMessage{
+					RoomID:      room.ID,
+					RunID:       st.run.ID,
+					StageExecID: leadSE.ID,
+					MessageKind: domain.MsgKindLead,
+					ActorID:     leadActor.ID,
+					AuthorBadge: fmt.Sprintf("lead · turn %d/%d", turn, sess.maxTurns),
+					SummaryMD:   turnSummary,
+					CreatedVia:  "runtime",
+				}
+				if err := e.store.AddMessage(supCtx, &msg); err == nil {
+					e.emitEvent(domain.SSEEvent{Type: "message.created", RoomID: room.ID, Payload: msg})
+				}
+			}
+
+			validCites, missingCites := debate.ExtractAndValidateCitations(turnSummary, st.validEvKeys)
+			_ = e.store.FinishStageExecution(supCtx, leadSE.ID, domain.StageSucceeded, "", validCites, missingCites)
+			e.emitStageFinished(room.ID, leadSE.ID, stage.ID, domain.StageSucceeded)
+
+			// Sync curated Shared Context after each supervisor turn (non-fatal)
+			e.runPMStageUpdate(supCtx, st, fmt.Sprintf("%s#t%d", stage.ID, turn), "supervisor", turnSummary, "", false)
+
+			if done, _, _ := sess.isSynthesized(); done {
+				break
+			}
+			// Between CLI turns: run System 1 fast-path post_step_route to retry coder / trigger review / finalize in <1s.
+			if sess.actionsInTurn(turn) > 0 && !sess.hasSteer() {
+				stepSum, stepFail := sess.lastStepOutcome()
+				for strings.TrimSpace(stepSum) != "" && !sess.hasSteer() {
+					postRes, pOK := e.runSupervisorPostStepRoute(supCtx, st, sess, stage, leadSE, stepSum, stepFail)
+					if !pOK {
+						break
+					}
+					if postRes.AdviceNote != "" {
+						sess.recordHistory(postRes.AdviceNote)
+					}
+					if postRes.Synthesized {
+						lastLeadText = postRes.Summary
+						break
+					}
+					if postRes.ActionTaken == "wake_lead" || postRes.ActionTaken == "" {
+						break
+					}
+					stepSum, stepFail = postRes.Summary, postRes.Failed
+				}
+				if done, _, _ := sess.isSynthesized(); done {
+					break
+				}
+			}
+			// If Lead produced no delegations/gates/synthesize and no live steer arrived, finish cleanly on its response.
+			if sess.actionsInTurn(turn) == 0 && !sess.hasSteer() {
 				sess.markSynthesized(turnSummary, stage.AutoHITLOnSynthesize)
+				break
+			}
+			if turn == sess.maxTurns {
+				// Budget cap reached: save best-effort artifact if configured and close gracefully.
+				if stage.ProducesArtifact != "" {
+					if _, exists := st.getArtifactsCopy()[stage.ProducesArtifact]; !exists && strings.TrimSpace(turnSummary) != "" {
+						_, _ = e.ExecuteSupervisorSynthesize(supCtx, leadSE, SupervisorSynthesizeRequest{
+							Summary:     turnSummary,
+							ArtifactKey: stage.ProducesArtifact,
+							ContentMD:   turnSummary,
+							HITL:        stage.AutoHITLOnSynthesize,
+						})
+					}
+				}
+				if done, _, _ := sess.isSynthesized(); !done {
+					sess.markSynthesized(turnSummary, stage.AutoHITLOnSynthesize)
+				}
 			}
 		}
 	}
@@ -589,8 +826,13 @@ func (e *Engine) tryExecuteSupervisorJSONAction(
 			res, err := e.ExecuteSupervisorDelegate(ctx, leadSE, SupervisorDelegateRequest{Tasks: tasks})
 			if err != nil {
 				thought = fmt.Sprintf("%s\n(Delegation rejected: %s)", thought, err.Error())
-			} else if thought == "" {
-				thought = fmt.Sprintf("Delegated %d task(s); %d delegation(s) remaining.", len(res.Results), res.RemainingDelegations)
+			} else {
+				if len(res.PendingSteers) > 0 {
+					sess.requeueSteers(res.PendingSteers)
+				}
+				if thought == "" {
+					thought = fmt.Sprintf("Delegated %d task(s); %d delegation(s) remaining.", len(res.Results), res.RemainingDelegations)
+				}
 			}
 		}
 	case "run_gate", "run-gate":
@@ -598,8 +840,13 @@ func (e *Engine) tryExecuteSupervisorJSONAction(
 			res, err := e.ExecuteSupervisorGate(ctx, leadSE, SupervisorGateRequest{Cmd: act.Cmd})
 			if err != nil {
 				thought = fmt.Sprintf("%s\n(Gate rejected: %s)", thought, err.Error())
-			} else if thought == "" {
-				thought = fmt.Sprintf("Ran System 0 gate `%s` -> exit %d.", res.Cmd, res.ExitCode)
+			} else {
+				if len(res.PendingSteers) > 0 {
+					sess.requeueSteers(res.PendingSteers)
+				}
+				if thought == "" {
+					thought = fmt.Sprintf("Ran System 0 gate `%s` -> exit %d.", res.Cmd, res.ExitCode)
+				}
 			}
 		}
 	case "synthesize":
@@ -613,9 +860,12 @@ func (e *Engine) tryExecuteSupervisorJSONAction(
 			ContentMD:   act.ContentMD,
 			HITL:        hitl,
 		})
-		if err == nil {
+		if err == nil && res.Synthesized {
 			posted = true
 			thought = res.Summary
+		} else if err == nil && res.AuditFlagged {
+			sess.recordTurnAction()
+			thought = res.AuditFeedback
 		}
 	}
 	return strings.TrimSpace(thought), posted
@@ -811,6 +1061,20 @@ func (e *Engine) ExecuteSupervisorDelegate(
 	}
 	wg.Wait()
 
+	var anyFailed bool
+	var sumParts []string
+	_, routerCfg, _, _ := e.resolveSupervisorRouter(sess.stage)
+	revRole := resolveReviewerRole(sess, routerCfg)
+	for _, r := range outcomes {
+		if r.Status != domain.StageSucceeded {
+			anyFailed = true
+		} else if revRole != "" && r.Role == revRole {
+			sess.markReviewerRan()
+		}
+		sumParts = append(sumParts, fmt.Sprintf("@%s (%s): %s", r.Role, r.Status, firstNonEmpty(r.Summary, r.Error)))
+	}
+	sess.recordStepOutcome(strings.Join(sumParts, "\n"), anyFailed)
+
 	return SupervisorDelegateResponse{
 		Results:              outcomes,
 		RemainingDelegations: remaining,
@@ -974,6 +1238,8 @@ func (e *Engine) ExecuteSupervisorGate(
 	st.gateCtx[sess.stage.ID+".cmd.stderr_tail"] = res.StderrTail
 	st.mu.Unlock()
 
+	gateSummary := fmt.Sprintf("Command `%s` exited %d (%dms).\nStdout:\n%s\nStderr:\n%s", cmdStr, res.ExitCode, res.DurationMs, res.StdoutTail, res.StderrTail)
+	sess.recordStepOutcome(gateSummary, !passed)
 	sess.recordHistory(fmt.Sprintf("[run-gate `%s`] exit=%d (%dms)", cmdStr, res.ExitCode, res.DurationMs))
 	return SupervisorGateResponse{
 		StageExecID:          gateSE.ID,
@@ -1014,6 +1280,18 @@ func (e *Engine) ExecuteSupervisorSynthesize(
 	contentMD := strings.TrimSpace(req.ContentMD)
 	if contentMD == "" && artKey != "" {
 		contentMD = summary
+	}
+
+	// System 1 Pre-HITL Audit (one-shot per supervisor session so retries always pass cleanly).
+	if flagged, fb := e.runSupervisorPreHITLAudit(ctx, st, sess, sess.stage, parentSE, req); flagged {
+		return SupervisorSynthesizeResponse{
+			Synthesized:   false,
+			HITL:          false,
+			AuditFlagged:  true,
+			AuditFeedback: fb,
+			ArtifactKey:   artKey,
+			Summary:       summary,
+		}, nil
 	}
 
 	var version int
