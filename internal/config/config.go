@@ -48,6 +48,27 @@ type Config struct {
 	RuntimeProfiles RuntimeProfilesConfig
 }
 
+// CollectSecrets returns non-empty configured credential strings so loggers and trace stores can scrub them.
+func (c *Config) CollectSecrets() []string {
+	if c == nil {
+		return nil
+	}
+	return []string{
+		c.DeepSeekAPIKey,
+		c.OpenAIAPIKey,
+		c.AnthropicAPIKey,
+		c.OpenRouterAPIKey,
+		c.GeminiAPIKey,
+		c.JevAPIKey,
+		c.CustomOpenAIAPIKey,
+		c.HMACSecret,
+		c.MeworkSecret,
+		c.CRMAPIToken,
+		c.GitHubToken,
+		c.MelloAPIKey,
+	}
+}
+
 type RuntimeProfilesConfig struct {
 	DefaultEvaluator  string                      `yaml:"default_evaluator,omitempty" json:"defaultEvaluator,omitempty"`
 	Orchestrator      OrchestratorConfig          `yaml:"orchestrator,omitempty" json:"orchestrator,omitempty"`

@@ -563,6 +563,7 @@ export type SSEEventName =
   | "debate.updated"
   | "context.updated"
   | "supervisor.steered"
+  | "trace.span"
   | "run.waiting_hitl"
   | "run.failed"
   | "run.completed";
@@ -685,4 +686,142 @@ export interface TestConnectionResponse {
   model?: string;
   detail?: string;
   message: string;
+}
+
+export interface TraceSpan {
+  id: string;
+  traceId: string;
+  runId: string;
+  roomId: string;
+  parentSpanId?: string;
+  stageExecId?: string;
+  attemptId?: string;
+  spanKind: string;
+  name: string;
+  roleId?: string;
+  profileId?: string;
+  executorType?: string;
+  modelName?: string;
+  status: string;
+  startedAt: string;
+  endedAt: string;
+  durationMs: number;
+  ttftMs?: number;
+  coldStartMs?: number;
+  inputTokens?: number;
+  cachedInputTokens?: number;
+  outputTokens?: number;
+  reasoningTokens?: number;
+  costUsd?: number;
+  attributes?: Record<string, unknown>;
+  payloadRef?: string;
+  errorMessage?: string;
+}
+
+export interface TracePayload {
+  ref: string;
+  spanId: string;
+  runId: string;
+  roomId: string;
+  spanKind: string;
+  name: string;
+  timestamp: string;
+  systemPrompt?: string;
+  prompt?: string;
+  toolArgs?: string;
+  toolOutput?: string;
+  output?: string;
+  stderr?: string;
+  httpStatus?: number;
+  errorBody?: string;
+  truncated?: boolean;
+  extra?: Record<string, unknown>;
+}
+
+export interface TraceKPIs {
+  wallTimeMs: number;
+  sumSpanDurationMs: number;
+  parallelSpeedup: number;
+  avgTtftMs: number;
+  maxTtftMs: number;
+  totalColdStartMs: number;
+  coldStartPct: number;
+  totalInputTokens: number;
+  totalCachedInputTokens: number;
+  cacheHitRate: number;
+  totalOutputTokens: number;
+  totalReasoningTokens: number;
+  totalCostUsd: number;
+  retryCount: number;
+  fallbackCount: number;
+  wasteDurationMs: number;
+  wasteCostUsd: number;
+  system0GateCount: number;
+  system1FastHops: number;
+  leadRoundsCount: number;
+  toolCallsCount: number;
+  errorSpanCount: number;
+  spanCount: number;
+}
+
+export interface TraceBreakdownRow {
+  key: string;
+  count: number;
+  durationMs: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  errorCount: number;
+}
+
+export interface TraceBottleneck {
+  code: string;
+  severity: "high" | "medium" | "info" | string;
+  title: string;
+  detail: string;
+  suggestion: string;
+  spanIds?: string[];
+  impactMs?: number;
+  impactUsd?: number;
+}
+
+export interface TraceAnalysis {
+  runId: string;
+  roomId: string;
+  playbookId?: string;
+  runStatus?: string;
+  kpis: TraceKPIs;
+  bottlenecks: TraceBottleneck[];
+  byKind: TraceBreakdownRow[];
+  byRole: TraceBreakdownRow[];
+}
+
+export interface TraceMetricDelta {
+  before: number;
+  after: number;
+  delta: number;
+  deltaPct: number;
+}
+
+export interface TraceComparison {
+  runA: TraceAnalysis;
+  runB: TraceAnalysis;
+  wallTimeMs: TraceMetricDelta;
+  avgTtftMs: TraceMetricDelta;
+  coldStartMs: TraceMetricDelta;
+  cacheHitRate: TraceMetricDelta;
+  inputTokens: TraceMetricDelta;
+  outputTokens: TraceMetricDelta;
+  costUsd: TraceMetricDelta;
+  retryCount: TraceMetricDelta;
+  errorSpans: TraceMetricDelta;
+  verdict: "improved" | "regressed" | "mixed" | "neutral" | string;
+  highlights: string[];
+}
+
+export interface RunTraceResponse {
+  run: Run;
+  spans: TraceSpan[];
+  analysis: TraceAnalysis;
 }

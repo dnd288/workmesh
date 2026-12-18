@@ -375,6 +375,22 @@ func (e *Engine) EnqueueSupervisorSteer(roomID, text string) bool {
 		return false
 	}
 	sess.enqueueSteer(text)
+	if e.tracer != nil && sess.st != nil {
+		_, _, _, _, activeLeadID := sess.snapshotBudget()
+		e.tracer.RecordSpan(context.Background(), domain.TraceSpan{
+			TraceID:      sess.st.run.ID,
+			RunID:        sess.st.run.ID,
+			RoomID:       roomID,
+			ParentSpanID: firstNonEmpty(activeLeadID, sess.st.run.ID),
+			StageExecID:  activeLeadID,
+			SpanKind:     domain.SpanKindHumanSteer,
+			Name:         "human.steer",
+			RoleID:       "human",
+			Status:       domain.SpanStatusOK,
+		}, &domain.TracePayload{
+			Prompt: strings.TrimSpace(text),
+		})
+	}
 	e.emitEvent(domain.SSEEvent{
 		Type:   "supervisor.steered",
 		RoomID: roomID,
@@ -1193,10 +1209,42 @@ func (e *Engine) ExecuteSupervisorGate(
 	verdictJSON := string(verdictBytes)
 
 	execStatus := domain.StageSucceeded
+	spanStatus := domain.SpanStatusOK
+	spanErr := ""
 	if !passed {
 		execStatus = domain.StageFailed
+		spanStatus = domain.SpanStatusError
+		spanErr = firstNonEmpty(strings.TrimSpace(res.StderrTail), fmt.Sprintf("exit %d", res.ExitCode))
 	}
 	_ = e.store.FinishStageExecution(context.Background(), gateSE.ID, execStatus, verdictJSON, nil, nil)
+	if e.tracer != nil {
+		e.tracer.RecordSpan(ctx, domain.TraceSpan{
+			ID:           gateSE.ID,
+			TraceID:      st.run.ID,
+			RunID:        st.run.ID,
+			RoomID:       freshRoom.ID,
+			ParentSpanID: linkParentID,
+			StageExecID:  gateSE.ID,
+			SpanKind:     domain.SpanKindSystem0Gate,
+			Name:         "system0.run_gate",
+			RoleID:       sess.stage.LeadRole,
+			ExecutorType: "command_gate",
+			Status:       spanStatus,
+			StartedAt:    gateSE.StartedAt,
+			DurationMs:   res.DurationMs,
+			Attributes: map[string]any{
+				"cmd":       cmdStr,
+				"exit_code": res.ExitCode,
+				"passed":    passed,
+				"timed_out": res.TimedOut,
+			},
+			ErrorMessage: spanErr,
+		}, &domain.TracePayload{
+			Prompt: cmdStr,
+			Output: res.Stdout,
+			Stderr: res.Stderr,
+		})
+	}
 
 	msgSummary := fmt.Sprintf("`%s` -> exit `%d` (%dms)", cmdStr, res.ExitCode, res.DurationMs)
 	if !passed && strings.TrimSpace(res.StderrTail) != "" {

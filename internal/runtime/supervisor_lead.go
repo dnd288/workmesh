@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"workmesh/internal/config"
@@ -521,6 +522,9 @@ func (e *Engine) executeSupervisorNativeLead(
 		timeout = time.Duration(prof.TimeoutSec) * time.Second
 	}
 
+	var traceMu sync.Mutex
+	roundSpanIDs := make(map[int]string)
+
 	started := time.Now()
 	res, runErr := harness.Run(ctx, executor.LeadHarnessRequest{
 		ProfileID:    profileID,
@@ -531,6 +535,106 @@ func (e *Engine) executeSupervisorNativeLead(
 		Tools:        tools,
 		MaxRounds:    maxRounds,
 		Timeout:      timeout,
+		OnRoundComplete: func(rt executor.LeadRoundTelemetry) {
+			if e.tracer == nil {
+				return
+			}
+			spID := domain.NewID("spn")
+			traceMu.Lock()
+			roundSpanIDs[rt.Round] = spID
+			traceMu.Unlock()
+
+			stStr := domain.SpanStatusOK
+			errMsg := ""
+			if rt.Err != nil {
+				stStr = domain.SpanStatusError
+				errMsg = rt.Err.Error()
+			}
+			sysP := ""
+			if rt.Round == 1 {
+				sysP = sysPrompt
+			}
+			e.tracer.RecordSpan(ctx, domain.TraceSpan{
+				ID:                spID,
+				TraceID:           st.run.ID,
+				RunID:             st.run.ID,
+				RoomID:            freshRoom.ID,
+				ParentSpanID:      ea.ID,
+				StageExecID:       leadSE.ID,
+				AttemptID:         ea.ID,
+				SpanKind:          domain.SpanKindLeadRound,
+				Name:              fmt.Sprintf("lead.round.%d", rt.Round),
+				RoleID:            stage.LeadRole,
+				ProfileID:         profileID,
+				ExecutorType:      "native_lead",
+				ModelName:         firstNonEmpty(rt.ModelName, prof.Model),
+				Status:            stStr,
+				StartedAt:         rt.StartedAt.UTC().Format(time.RFC3339Nano),
+				EndedAt:           rt.EndedAt.UTC().Format(time.RFC3339Nano),
+				DurationMs:        rt.DurationMs,
+				TTFTMs:            rt.TTFTMs,
+				InputTokens:       rt.InputTokens,
+				CachedInputTokens: rt.CachedInputTokens,
+				OutputTokens:      rt.OutputTokens,
+				ReasoningTokens:   rt.ReasoningTokens,
+				Attributes: map[string]any{
+					"round":            rt.Round,
+					"finish_reason":    rt.FinishReason,
+					"tool_calls_count": rt.ToolCallsCount,
+					"http_status":      rt.HTTPStatus,
+				},
+				ErrorMessage: errMsg,
+			}, &domain.TracePayload{
+				SystemPrompt: sysP,
+				Prompt:       rt.LatestPrompt,
+				Output:       rt.ResponseText,
+				HTTPStatus:   rt.HTTPStatus,
+				ErrorBody:    firstNonEmpty(rt.ErrorBody, errMsg),
+			})
+		},
+		OnToolComplete: func(tt executor.LeadToolTelemetry) {
+			if e.tracer == nil {
+				return
+			}
+			traceMu.Lock()
+			parentID := firstNonEmpty(roundSpanIDs[tt.Round], ea.ID)
+			traceMu.Unlock()
+
+			stStr := domain.SpanStatusOK
+			errMsg := ""
+			if tt.Err != nil {
+				stStr = domain.SpanStatusError
+				errMsg = tt.Err.Error()
+			}
+			e.tracer.RecordSpan(ctx, domain.TraceSpan{
+				TraceID:      st.run.ID,
+				RunID:        st.run.ID,
+				RoomID:       freshRoom.ID,
+				ParentSpanID: parentID,
+				StageExecID:  leadSE.ID,
+				AttemptID:    ea.ID,
+				SpanKind:     domain.SpanKindLeadTool,
+				Name:         "lead.tool." + tt.ToolName,
+				RoleID:       stage.LeadRole,
+				ProfileID:    profileID,
+				ExecutorType: "native_lead",
+				ModelName:    prof.Model,
+				Status:       stStr,
+				StartedAt:    tt.StartedAt.UTC().Format(time.RFC3339Nano),
+				EndedAt:      tt.EndedAt.UTC().Format(time.RFC3339Nano),
+				DurationMs:   tt.DurationMs,
+				Attributes: map[string]any{
+					"round":     tt.Round,
+					"call_id":   tt.CallID,
+					"tool_name": tt.ToolName,
+				},
+				ErrorMessage: errMsg,
+			}, &domain.TracePayload{
+				ToolArgs:   tt.Args,
+				ToolOutput: tt.Output,
+				ErrorBody:  errMsg,
+			})
+		},
 		OnDelta: func(delta string) {
 			if delta == "" {
 				return
@@ -767,6 +871,39 @@ func (e *Engine) executeSupervisorNativeLead(
 		ea.ExitCode = &code
 		ea.Status = domain.AttemptFailed
 		ea.ErrorMessage = runErr.Error()
+		if e.tracer != nil {
+			e.tracer.RecordSpan(ctx, domain.TraceSpan{
+				ID:                ea.ID,
+				TraceID:           st.run.ID,
+				RunID:             st.run.ID,
+				RoomID:            freshRoom.ID,
+				ParentSpanID:      leadSE.ID,
+				StageExecID:       leadSE.ID,
+				AttemptID:         ea.ID,
+				SpanKind:          domain.SpanKindAttempt,
+				Name:              "attempt." + profileID,
+				RoleID:            stage.LeadRole,
+				ProfileID:         profileID,
+				ExecutorType:      "native_lead",
+				ModelName:         ea.ModelName,
+				Status:            domain.SpanStatusError,
+				StartedAt:         ea.StartedAt,
+				EndedAt:           ea.FinishedAt,
+				DurationMs:        ea.DurationMs,
+				TTFTMs:            res.FirstRoundTTFTMs,
+				InputTokens:       ea.InputTokens,
+				CachedInputTokens: res.CachedInputTokens,
+				OutputTokens:      ea.OutputTokens,
+				ReasoningTokens:   res.ReasoningTokens,
+				CostUSD:           ea.CostUSD,
+				ErrorMessage:      ea.ErrorMessage,
+			}, &domain.TracePayload{
+				SystemPrompt: sysPrompt,
+				Prompt:       userPrompt,
+				Output:       res.FinalText,
+				ErrorBody:    ea.ErrorMessage,
+			})
+		}
 		if e.store != nil {
 			_ = e.store.FinishAttempt(context.Background(), &ea)
 		}
@@ -787,6 +924,41 @@ func (e *Engine) executeSupervisorNativeLead(
 	code := 0
 	ea.ExitCode = &code
 	ea.Status = domain.AttemptSucceeded
+	if e.tracer != nil {
+		e.tracer.RecordSpan(ctx, domain.TraceSpan{
+			ID:                ea.ID,
+			TraceID:           st.run.ID,
+			RunID:             st.run.ID,
+			RoomID:            freshRoom.ID,
+			ParentSpanID:      leadSE.ID,
+			StageExecID:       leadSE.ID,
+			AttemptID:         ea.ID,
+			SpanKind:          domain.SpanKindAttempt,
+			Name:              "attempt." + profileID,
+			RoleID:            stage.LeadRole,
+			ProfileID:         profileID,
+			ExecutorType:      "native_lead",
+			ModelName:         ea.ModelName,
+			Status:            domain.SpanStatusOK,
+			StartedAt:         ea.StartedAt,
+			EndedAt:           ea.FinishedAt,
+			DurationMs:        ea.DurationMs,
+			TTFTMs:            res.FirstRoundTTFTMs,
+			InputTokens:       ea.InputTokens,
+			CachedInputTokens: res.CachedInputTokens,
+			OutputTokens:      ea.OutputTokens,
+			ReasoningTokens:   res.ReasoningTokens,
+			CostUSD:           ea.CostUSD,
+			Attributes: map[string]any{
+				"rounds":           res.Rounds,
+				"tool_calls_count": res.ToolCallsCount,
+			},
+		}, &domain.TracePayload{
+			SystemPrompt: sysPrompt,
+			Prompt:       userPrompt,
+			Output:       res.FinalText,
+		})
+	}
 	if e.store != nil {
 		_ = e.store.FinishAttempt(context.Background(), &ea)
 	}

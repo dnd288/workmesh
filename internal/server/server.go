@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"mime"
 	"net"
 	"net/http"
@@ -56,6 +57,7 @@ type Deps struct {
 	Normalizer     *adapter.DocNormalizer
 	Exporter       *export.Exporter
 	Telemetry      *telemetry.Client
+	Tracer         *telemetry.Tracer
 }
 
 // Server serves Workmesh REST APIs, SSE streams, worker poll/result routes, and the embedded React SPA.
@@ -81,6 +83,8 @@ type Server struct {
 	normalizer     *adapter.DocNormalizer
 	exporter       *export.Exporter
 	otlp           *telemetry.Client
+	tracer         *telemetry.Tracer
+	logger         *slog.Logger
 	mcpServer      *mcp.Server
 	mux            *http.ServeMux
 	distFS         fs.FS
@@ -169,6 +173,17 @@ func NewServer(deps Deps) *Server {
 		distFS = sub
 	}
 
+	var tracer *telemetry.Tracer = deps.Tracer
+	if tracer == nil && deps.Engine != nil {
+		tracer = deps.Engine.Tracer()
+	}
+	var opLogger *slog.Logger
+	if tracer != nil {
+		opLogger = tracer.Logger()
+	} else {
+		opLogger = telemetry.NewOperationalLogger(os.Stderr, nil)
+	}
+
 	s := &Server{
 		cfg:            cfg,
 		store:          deps.Store,
@@ -190,8 +205,16 @@ func NewServer(deps Deps) *Server {
 		normalizer:     norm,
 		exporter:       exporter,
 		otlp:           deps.Telemetry,
+		tracer:         tracer,
+		logger:         opLogger,
 		mux:            http.NewServeMux(),
 		distFS:         distFS,
+	}
+	if s.tracer != nil {
+		s.tracer.SetEventSink(s.hub.Publish)
+	}
+	if s.chain != nil && s.tracer != nil {
+		s.chain.SetTracer(s.tracer)
 	}
 
 	if s.engine != nil {
@@ -222,8 +245,13 @@ func NewServer(deps Deps) *Server {
 		})
 	}
 
+	dataDir := cfg.DataDir
+	if strings.TrimSpace(dataDir) == "" {
+		dataDir = "data"
+	}
 	s.mcpServer = mcp.NewServerWithOptions(mcp.ServerOptions{
 		Store:     deps.Store,
+		TracesDir: filepath.Join(dataDir, "traces"),
 		GetConfig: s.snapshotConfig,
 		OnReload: func(_ context.Context) error {
 			return s.ReloadRuntime(nil, nil)
@@ -320,6 +348,12 @@ func (s *Server) registerRoutes() {
 	m.HandleFunc("POST /api/rooms/{id}/runs/{runId}/finish-early", s.handleFinishRunEarly)
 	m.HandleFunc("POST /api/rooms/{id}/runs/{runId}/cancel", s.handleCancelRun)
 	m.HandleFunc("GET /api/rooms/{id}/attempts", s.handleListAttempts)
+	m.HandleFunc("GET /api/rooms/{id}/runs/{runId}/trace", s.handleGetRunTrace)
+	m.HandleFunc("GET /api/rooms/{id}/runs/{runId}/trace/payload", s.handleGetTracePayload)
+	m.HandleFunc("GET /api/rooms/{id}/runs/{runId}/trace/analyze", s.handleAnalyzeRunTrace)
+	m.HandleFunc("GET /api/rooms/{id}/runs/{runId}/trace/export", s.handleExportRunTrace)
+	m.HandleFunc("GET /api/rooms/{id}/trace/compare", s.handleCompareRoomTraces)
+	m.HandleFunc("GET /api/traces/compare", s.handleCompareTracesGlobal)
 
 	// Debate, Diff, Export, Messages, Decisions & Approval
 	m.HandleFunc("GET /api/rooms/{id}/diff", s.handleDiff)
@@ -377,7 +411,7 @@ func (s *Server) handleFallbackWorkersList(w http.ResponseWriter, r *http.Reques
 
 // Handler returns the root http.Handler (suitable for httptest.Server).
 func (s *Server) Handler() http.Handler {
-	return s.mux
+	return s.withOperationalLogging(s.mux)
 }
 
 // Hub returns the server's per-room SSEHub.
@@ -588,7 +622,7 @@ func (s *Server) Start(ctx context.Context) error {
 	s.addrMu.Unlock()
 
 	httpSrv := &http.Server{
-		Handler:           s.mux,
+		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		// WriteTimeout intentionally 0 for long-lived SSE streams.
 	}

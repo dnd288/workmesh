@@ -18,7 +18,7 @@ Workmesh uses a pure-black **Vercel Geist Dark** workspace (`web/src/tokens.css`
 |   mobile (<768px)  | - Slim 1-line DagStrip (+ Show DAG) | 1. Output (`Rendered | Raw MD` + Diff) |
 | - Search & LED     | - 760px Centered Stream / Chat      | 2. Evidence (@pm MD + full-height Pack)|
 | - Batch parents    |   + Opening You Brief (GFM MD)      | 3. Debate (KPI + Option A/B + MD note) |
-| - New Chat CTA     |   + Thread / All Logs + WorkerCards | 4. Attempts (fallback lineage + ROI $) |
+| - New Chat CTA     |   + Thread / All Logs + WorkerCards | 4. Trace (Waterfall, Bottlenecks, ROI) |
 |                    |   + LiveStdoutBox (RUNNING stdout)  |                                        |
 +--------------------+-------------------------------------+----------------------------------------+
 | Contextual HITL Command Dock (amber gate when WAITING_HITL; compact bar otherwise)                |
@@ -29,7 +29,7 @@ Workmesh uses a pure-black **Vercel Geist Dark** workspace (`web/src/tokens.css`
 - **`[`** — Collapse or expand the Left Room Rail (`260px ↔ 56px` quick-switch icon rail on desktop/tablet).
 - **`]`** — Toggle the Review & Evidence Inspector on desktop/tablet (`xl:` sits side-by-side at ~48% viewport width by default; `md..xl` renders as a `min(640px, 90vw)` overlay drawer).
 - **Resizable Inspector & `Wide | Split` Preset:** On desktop (`>= 1280px`), drag the left-edge splitter handle cleanly (`360px` to `window.innerWidth - 340px`, double-click to reset), or click **`Wide | Split`** (~66% vs ~48% split, saved to `localStorage` under `wm.inspectorWidth`) so reviewing outputs and evidence takes priority over narrow chat logs.
-- **Responsive Mobile View (`< 768px`):** Uses `100dvh` (`viewport-fit=cover`) + iOS non-zoom `16px` composer inputs, compacts the Top Bar (`☰` slide-over Room Rail drawer), and adds a 5-tab mobile War-Room strip (**`Chat | Output | Evidence | Debate | Attempts`**) with tapping `[ev:...]` citations or `Inspect` jumping directly to the corresponding tab and diffs defaulting cleanly to Unified view.
+- **Responsive Mobile View (`< 768px`):** Uses `100dvh` (`viewport-fit=cover`) + iOS non-zoom `16px` composer inputs, compacts the Top Bar (`☰` slide-over Room Rail drawer), and adds a 5-tab mobile War-Room strip (**`Chat | Output | Evidence | Debate | Trace`**) with tapping `[ev:...]` citations or `Inspect` jumping directly to the corresponding tab and diffs defaulting cleanly to Unified view.
 - **`Ctrl/Cmd + Enter`** — Submit a message or Live Steer instruction in the composer.
 - **`Esc`** — Dismiss mobile drawer, open context popovers, the System Health menu, or the Playbooks & Harness modal.
 
@@ -43,7 +43,7 @@ Opening `/` without `?room=` opens directly onto the centered **Chat Canvas** (`
 ### Full GFM Markdown Rendering & Spacious Reading
 - **Legacy Task Brief Guard:** Rooms created without an opening human message still display a collapsible Markdown **Task Brief** card at the top of the `760px` stream; intake-chat rooms render the brief directly as your opening **You** turn.
 - **GFM `RichText` Renderer:** Renders headings (`#`–`####`), GFM tables with column alignment, task checklists (`- [ ]` / `- [x]`), nested ordered/unordered lists, blockquotes, horizontal rules, inline links (`https://`, `mailto:`, `#`), strikethrough, fenced code blocks with 1-click Copy, clickable `[ev:...]` citations, and `[NEED_VERIFY]` badges without unsafe HTML injection.
-- **Inspector-Wide Markdown Reading (`Output | Evidence | Debate | Attempts`):**
+- **Inspector-Wide Markdown Reading (`Output | Evidence | Debate | Trace`):**
   - **PM Shared Context (`@pm`):** Defaults to **`Rendered`** Markdown on `SHARED_CONTEXT.md` (with clickable `[ev:...]` links and **`Structured`** toggle).
   - **Evidence Pack:** Scrolls across the full drawer height without cramped inner height caps; expanded text/Markdown/doc/brief/deal items default cleanly to **`Rendered`** GFM Markdown (`65vh` reading box), while JSON/code/diff/log items default to **`Raw`** (every item keeps a **`Rendered | Raw`** toggle).
   - **Artifact Preview (`Output`):** Includes a **`Rendered | Raw MD`** toggle over a pure-black spacious reading canvas.
@@ -99,9 +99,10 @@ Opening this URL jumps directly into that room's live DAG, SSE stream, and HITL 
 - Compare **Version <-> Version** (e.g. Proposal v1 vs v2), **Evidence <-> Enriched** (raw CV vs enriched CV), or **Git Diff** (live worktree diff).
 - Export any artifact version directly to **`.docx`**, **`.pdf`**, or **`.md`**.
 
-### `Attempts & ROI`
-- Inspect every attempt in a fallback chain (e.g. `attempt 1: muse [429]` -> `attempt 2: omp [ok]`), including exit code, duration, token counts, cost, and System 1 decision probabilities.
-- View the cross-room **Model Friction & ROI Matrix** (`accepted_critical_per_usd`, `friction_rate`).
+### `Trace` Inspector (`Waterfall | Bottlenecks | Attempts & ROI`)
+- **Waterfall + Span Payload Inspector:** Inspect the live parent-linked span hierarchy (`run` -> `stage` -> `attempt` -> `lead_round` -> `lead_tool`, `system0_gate`, `system1_router`, `human_steer`, `pm_curate`) streamed via SSE `trace.span`, inspect timing breakdown (TTFT, CLI cold-start, cached/reasoning tokens), view `64 KB`-capped redacted payloads (`prompt`, `tool_args`, `tool_output`, `stdout`, `stderr`, `http_error`), compare two runs, open Fullscreen modal, or export `JSON` / `JSONL` / `Chrome Trace`.
+- **0-Token Bottlenecks:** Surface deterministic optimization findings (`AnalyzeRunTrace`) across slow cold-starts, high TTFT, missing prompt cache hits, repeated retries/tool loops, and System 0/1 overhead without spending LLM tokens.
+- **Attempts & ROI:** Inspect every attempt in a fallback chain (e.g. `attempt 1: muse [429]` -> `attempt 2: omp [ok]`), including exit code, duration, token counts, cost, and System 1 decision probabilities, plus the cross-room **Model Friction & ROI Matrix** (`accepted_critical_per_usd`, `friction_rate`).
 
 ### `HITL Gate` Footer
 - Contextual **HITL Command Dock** adapts by room state: renders an amber-accented gate panel when `WAITING_HITL` or critical findings are open (`local_merge`, `crm_write_back`, `mezon_notify`, `mello_sync`, `github_sync` + approval note + **Approve & Execute Action**), a compact green confirmation strip once approved, or a slim 1-line standby bar while runs are active so the **Live Steer** composer stays unobstructed.

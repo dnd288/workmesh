@@ -93,6 +93,7 @@ func runMCP(args []string, stdout io.Writer, stderr io.Writer) int {
 		PlaybooksDir: playbooksDir,
 		SkillsDir:    skillsDir,
 		AgentsDir:    agentsDir,
+		TracesDir:    filepath.Join(filepath.Dir(dbPath), "traces"),
 		ServerURL:    strings.TrimSpace(*serverFlag),
 	})
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

@@ -156,11 +156,11 @@ func TestMCPServer_StdioSessionToolsAndResources(t *testing.T) {
 	}
 	callRPC(nil, "notifications/initialized", map[string]any{})
 
-	// 2. tools/list contains all 26 tools (9 room/debate + 17 studio/orchestration)
+	// 2. tools/list contains all 29 tools (9 room/debate + 17 studio/orchestration + 3 trace)
 	listResp := callRPC(2, "tools/list", map[string]any{})
 	tools := listResp["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 26 {
-		t.Fatalf("expected 26 MCP tools, got %d", len(tools))
+	if len(tools) != 29 {
+		t.Fatalf("expected 29 MCP tools, got %d", len(tools))
 	}
 	toolNames := map[string]bool{}
 	for _, tl := range tools {
@@ -186,6 +186,9 @@ func TestMCPServer_StdioSessionToolsAndResources(t *testing.T) {
 		"workmesh_start_run",
 		"workmesh_get_shared_context",
 		"workmesh_update_shared_context",
+		"workmesh_get_run_trace",
+		"workmesh_analyze_run",
+		"workmesh_compare_runs",
 	} {
 		if !toolNames[expected] {
 			t.Fatalf("missing tool %q in tools/list", expected)
@@ -582,4 +585,67 @@ stages:
 
 	_ = config.ProfileConfig{}
 	_ = playbook.Role{}
+}
+
+func TestMCPTraceToolsGetAnalyzeAndCompare(t *testing.T) {
+	st, rm, _ := setupMCPStore(t)
+	ctx := context.Background()
+	tracesDir := t.TempDir() + "/traces"
+
+	r1 := &domain.Run{ID: "run_mcp_a", RoomID: rm.ID, TriggerKind: domain.TriggerInitialDAG, Status: domain.RunCompleted, StartedAt: domain.NowRFC3339()}
+	r2 := &domain.Run{ID: "run_mcp_b", RoomID: rm.ID, TriggerKind: domain.TriggerManualStage, Status: domain.RunCompleted, StartedAt: domain.NowRFC3339()}
+	_ = st.CreateRun(ctx, r1)
+	_ = st.CreateRun(ctx, r2)
+
+	tfs := NewServerWithOptions(ServerOptions{Store: st, TracesDir: tracesDir}).traceFileStore()
+	ref, err := tfs.AppendPayload(domain.TracePayload{
+		SpanID: "spn_m1",
+		RunID:  r1.ID,
+		RoomID: rm.ID,
+		Prompt: "Analyze Bearer secret12345678",
+		Output: "Found issue",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.InsertTraceSpan(ctx, &domain.TraceSpan{
+		ID:          "spn_m1",
+		RunID:       r1.ID,
+		RoomID:      rm.ID,
+		SpanKind:    domain.SpanKindAttempt,
+		Name:        "attempt.agy",
+		RoleID:      "coder",
+		Status:      domain.SpanStatusError,
+		DurationMs:  4000,
+		ColdStartMs: 2200,
+		CostUSD:     0.02,
+		PayloadRef:  ref,
+	})
+	_ = st.InsertTraceSpan(ctx, &domain.TraceSpan{
+		ID:         "spn_m2",
+		RunID:      r2.ID,
+		RoomID:     rm.ID,
+		SpanKind:   domain.SpanKindLeadRound,
+		Name:       "lead.round.1",
+		RoleID:     "lead",
+		DurationMs: 1000,
+		CostUSD:    0.003,
+	})
+
+	srv := NewServerWithOptions(ServerOptions{Store: st, TracesDir: tracesDir})
+
+	res1, rpcErr := srv.dispatchTraceTool(ctx, "workmesh_get_run_trace", json.RawMessage(`{"runId":"run_mcp_a","includeErrorPayloads":true}`))
+	if rpcErr != nil || res1.IsError || !strings.Contains(firstContentText(res1), "Found issue") || strings.Contains(firstContentText(res1), "secret12345678") {
+		t.Fatalf("workmesh_get_run_trace failed: rpcErr=%v res=%+v", rpcErr, res1)
+	}
+
+	res2, rpcErr := srv.dispatchTraceTool(ctx, "workmesh_analyze_run", json.RawMessage(`{"runId":"run_mcp_a"}`))
+	if rpcErr != nil || res2.IsError || !strings.Contains(firstContentText(res2), "HIGH_CLI_COLD_START") {
+		t.Fatalf("workmesh_analyze_run failed: rpcErr=%v res=%+v", rpcErr, res2)
+	}
+
+	res3, rpcErr := srv.dispatchTraceTool(ctx, "workmesh_compare_runs", json.RawMessage(`{"runA":"run_mcp_a","runB":"run_mcp_b"}`))
+	if rpcErr != nil || res3.IsError || !strings.Contains(firstContentText(res3), `"verdict": "improved"`) {
+		t.Fatalf("workmesh_compare_runs failed: rpcErr=%v res=%+v", rpcErr, res3)
+	}
 }

@@ -160,6 +160,7 @@ func (d *DirectApiExecutor) executeOpenAICompatible(
 	req ExecutionRequest,
 	onDelta func(string),
 ) (ExecutionResult, error) {
+	reqStarted := time.Now()
 	res := ExecutionResult{ModelName: req.Profile.Model}
 
 	endpoint := strings.TrimRight(baseURL, "/")
@@ -217,7 +218,9 @@ func (d *DirectApiExecutor) executeOpenAICompatible(
 
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
 	if strings.Contains(ct, "application/json") && !strings.Contains(ct, "text/event-stream") {
-		return parseOpenAINonStreamJSON(resp.Body, res, onDelta)
+		outRes, jerr := parseOpenAINonStreamJSON(resp.Body, res, onDelta)
+		outRes.TTFTMs = time.Since(reqStarted).Milliseconds()
+		return outRes, jerr
 	}
 
 	scanner := bufio.NewScanner(resp.Body)
@@ -227,6 +230,7 @@ func (d *DirectApiExecutor) executeOpenAICompatible(
 	var rawStream strings.Builder
 	sawDone := false
 	sawFinish := false
+	recordedTTFT := false
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -261,8 +265,15 @@ func (d *DirectApiExecutor) executeOpenAICompatible(
 				} `json:"message"`
 			} `json:"choices"`
 			Usage *struct {
-				PromptTokens     int64 `json:"prompt_tokens"`
-				CompletionTokens int64 `json:"completion_tokens"`
+				PromptTokens         int64 `json:"prompt_tokens"`
+				CompletionTokens     int64 `json:"completion_tokens"`
+				PromptCacheHitTokens int64 `json:"prompt_cache_hit_tokens"`
+				PromptTokensDetails  *struct {
+					CachedTokens int64 `json:"cached_tokens"`
+				} `json:"prompt_tokens_details"`
+				CompletionTokensDetails *struct {
+					ReasoningTokens int64 `json:"reasoning_tokens"`
+				} `json:"completion_tokens_details"`
 			} `json:"usage"`
 		}
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
@@ -284,6 +295,15 @@ func (d *DirectApiExecutor) executeOpenAICompatible(
 			if chunk.Usage.CompletionTokens > 0 {
 				res.OutputTokens = chunk.Usage.CompletionTokens
 			}
+			if chunk.Usage.PromptCacheHitTokens > res.CachedInputTokens {
+				res.CachedInputTokens = chunk.Usage.PromptCacheHitTokens
+			}
+			if chunk.Usage.PromptTokensDetails != nil && chunk.Usage.PromptTokensDetails.CachedTokens > res.CachedInputTokens {
+				res.CachedInputTokens = chunk.Usage.PromptTokensDetails.CachedTokens
+			}
+			if chunk.Usage.CompletionTokensDetails != nil && chunk.Usage.CompletionTokensDetails.ReasoningTokens > res.ReasoningTokens {
+				res.ReasoningTokens = chunk.Usage.CompletionTokensDetails.ReasoningTokens
+			}
 		}
 		for _, ch := range chunk.Choices {
 			if ch.FinishReason != "" {
@@ -294,6 +314,10 @@ func (d *DirectApiExecutor) executeOpenAICompatible(
 				delta = ch.Message.Content
 			}
 			if delta != "" {
+				if !recordedTTFT {
+					recordedTTFT = true
+					res.TTFTMs = time.Since(reqStarted).Milliseconds()
+				}
 				textBuf.WriteString(delta)
 				if onDelta != nil {
 					onDelta(delta)
@@ -336,8 +360,15 @@ func parseOpenAINonStreamJSON(r io.Reader, res ExecutionResult, onDelta func(str
 			} `json:"message"`
 		} `json:"choices"`
 		Usage *struct {
-			PromptTokens     int64 `json:"prompt_tokens"`
-			CompletionTokens int64 `json:"completion_tokens"`
+			PromptTokens         int64 `json:"prompt_tokens"`
+			CompletionTokens     int64 `json:"completion_tokens"`
+			PromptCacheHitTokens int64 `json:"prompt_cache_hit_tokens"`
+			PromptTokensDetails  *struct {
+				CachedTokens int64 `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
+			CompletionTokensDetails *struct {
+				ReasoningTokens int64 `json:"reasoning_tokens"`
+			} `json:"completion_tokens_details"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
@@ -357,6 +388,15 @@ func parseOpenAINonStreamJSON(r io.Reader, res ExecutionResult, onDelta func(str
 	if parsed.Usage != nil {
 		res.InputTokens = parsed.Usage.PromptTokens
 		res.OutputTokens = parsed.Usage.CompletionTokens
+		if parsed.Usage.PromptCacheHitTokens > res.CachedInputTokens {
+			res.CachedInputTokens = parsed.Usage.PromptCacheHitTokens
+		}
+		if parsed.Usage.PromptTokensDetails != nil && parsed.Usage.PromptTokensDetails.CachedTokens > res.CachedInputTokens {
+			res.CachedInputTokens = parsed.Usage.PromptTokensDetails.CachedTokens
+		}
+		if parsed.Usage.CompletionTokensDetails != nil && parsed.Usage.CompletionTokensDetails.ReasoningTokens > res.ReasoningTokens {
+			res.ReasoningTokens = parsed.Usage.CompletionTokensDetails.ReasoningTokens
+		}
 	}
 	res.RawStream = string(body)
 	return res, nil
@@ -368,6 +408,7 @@ func (d *DirectApiExecutor) executeAnthropic(
 	req ExecutionRequest,
 	onDelta func(string),
 ) (ExecutionResult, error) {
+	reqStarted := time.Now()
 	res := ExecutionResult{ModelName: req.Profile.Model}
 
 	endpoint := strings.TrimRight(baseURL, "/")
@@ -467,8 +508,10 @@ func (d *DirectApiExecutor) executeAnthropic(
 					res.ModelName = m
 				}
 				if usage := asMap(msg["usage"]); usage != nil {
+					cacheRead := asInt64(usage["cache_read_input_tokens"])
+					res.CachedInputTokens = cacheRead
 					res.InputTokens = asInt64(usage["input_tokens"]) +
-						asInt64(usage["cache_read_input_tokens"]) +
+						cacheRead +
 						asInt64(usage["cache_creation_input_tokens"])
 				}
 			}
@@ -478,6 +521,9 @@ func (d *DirectApiExecutor) executeAnthropic(
 				if asStr(delta["type"]) == "text_delta" || asStr(delta["text"]) != "" {
 					txt := asStr(delta["text"])
 					if txt != "" {
+						if res.TTFTMs == 0 {
+							res.TTFTMs = time.Since(reqStarted).Milliseconds()
+						}
 						textBuf.WriteString(txt)
 						if onDelta != nil {
 							onDelta(txt)

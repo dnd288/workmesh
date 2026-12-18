@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -331,6 +332,10 @@ func (c *CLIExecutor) Execute(ctx context.Context, req ExecutionRequest, onDelta
 		res.DurationMs = time.Since(started).Milliseconds()
 		return res, err
 	}
+	execStarted := time.Now()
+	var coldStartMs, ttftMs atomic.Int64
+	coldStartMs.Store(-1)
+	ttftMs.Store(-1)
 
 	parser := NewStreamParser(c.execType)
 	var stderrBuf bytes.Buffer
@@ -351,7 +356,11 @@ func (c *CLIExecutor) Execute(ctx context.Context, req ExecutionRequest, onDelta
 		scanner := bufio.NewScanner(stdoutPipe)
 		scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 		for scanner.Scan() {
+			coldStartMs.CompareAndSwap(-1, time.Since(execStarted).Milliseconds())
 			delta, liveLog := parser.FeedLineWithLog(scanner.Text())
+			if delta != "" || liveLog != "" {
+				ttftMs.CompareAndSwap(-1, time.Since(execStarted).Milliseconds())
+			}
 			chunk := liveLog
 			if chunk == "" {
 				chunk = delta
@@ -365,6 +374,7 @@ func (c *CLIExecutor) Execute(ctx context.Context, req ExecutionRequest, onDelta
 		scanner := bufio.NewScanner(stderrPipe)
 		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 		for scanner.Scan() {
+			coldStartMs.CompareAndSwap(-1, time.Since(execStarted).Milliseconds())
 			line := scanner.Text()
 			stderrBuf.WriteString(line)
 			stderrBuf.WriteByte('\n')
@@ -409,6 +419,14 @@ func (c *CLIExecutor) Execute(ctx context.Context, req ExecutionRequest, onDelta
 
 	parsed := parser.Finalize()
 	res.DurationMs = time.Since(started).Milliseconds()
+	if cs := coldStartMs.Load(); cs >= 0 {
+		res.ColdStartMs = cs
+	}
+	if tf := ttftMs.Load(); tf >= 0 {
+		res.TTFTMs = tf
+	} else if res.ColdStartMs > 0 {
+		res.TTFTMs = res.ColdStartMs
+	}
 	res.RawOutput = parsed.RawOutput
 	res.RawStream = parsed.RawStream
 	res.Stderr = strings.TrimSpace(stderrBuf.String())

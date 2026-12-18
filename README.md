@@ -5,7 +5,7 @@
 [![Go Version](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![React UI](https://img.shields.io/badge/Web_UI-React_19_%2B_Tailwind_v4-61DAFB?logo=react&logoColor=black)](./web)
 [![SQLite WAL](https://img.shields.io/badge/Storage-SQLite_WAL_%280_CGO%29-003B57?logo=sqlite&logoColor=white)](./internal/store)
-[![MCP Server](https://img.shields.io/badge/MCP-26_Tools_%28HTTP_%2B_Stdio%29-7C3AED)](./docs/MCP_AND_HARNESSES.md)
+[![MCP Server](https://img.shields.io/badge/MCP-29_Tools_%28HTTP_%2B_Stdio%29-7C3AED)](./docs/MCP_AND_HARNESSES.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
 **Workmesh** is a standalone multi-agent **DAG War-Room Orchestrator** built for vibe-code teams.
@@ -14,7 +14,7 @@ Instead of forcing developers into another heavy browser-based Kanban/YAML edito
 
 1. **Plug into your coding harness (`workmesh setup`)** — Install Workmesh MCP, vibe-coder skills, and the interactive `workmesh-builder` agent into **Antigravity (`agy`), Claude Code, OpenCode, Oh My Pi (`omp`), Codex, Cursor**, or universal `~/.agents/skills` in one interactive terminal wizard.
 2. **Design & launch from chat** — Describe what you want in plain language (zero YAML jargon). `workmesh-builder` interviews you one question at a time, pairs distinct host-ready harnesses/models for adversarial review, deploys validated Playbooks + per-role `SOUL.md`/`MEMORY.md`, and returns a clickable War-Room URL.
-3. **Watch & approve in the embedded Vercel Geist Dark Web UI (`:3090`)** — The React 19 Workbench (`tokens.css` Vercel Geist Dark pure-black palette with `Geist` + `Geist Mono`) opens onto a LobeHub-native Chat Canvas (`NewChatCanvas`) beside the collapsible Room Rail (`[`), switches cleanly on mobile (`< 768px` drawer + 5-tab War-Room strip) and desktop into active War-Rooms with a slim 1-line `DagStrip` pipeline bar (`Show DAG` / `Hide DAG`), renders a centered `760px` Live Steer Thread View + auto-expanding **`LiveStdoutBox`** (`#050505` live terminal streaming with 64 KB SSE reconnect replay across CLI drivers & System 0 gates), and pairs a **resizable, wide-default Review & Evidence Inspector (`Output | Evidence | Debate | Attempts`)** with full GFM Markdown rendering across PM Shared Context, Evidence Pack, and Artifacts alongside the contextual HITL Command Dock.
+3. **Watch & approve in the embedded Vercel Geist Dark Web UI (`:3090`)** — The React 19 Workbench (`tokens.css` Vercel Geist Dark pure-black palette with `Geist` + `Geist Mono`) opens onto a LobeHub-native Chat Canvas (`NewChatCanvas`) beside the collapsible Room Rail (`[`), switches cleanly on mobile (`< 768px` drawer + 5-tab War-Room strip) and desktop into active War-Rooms with a slim 1-line `DagStrip` pipeline bar (`Show DAG` / `Hide DAG`), renders a centered `760px` Live Steer Thread View + auto-expanding **`LiveStdoutBox`** (`#050505` live terminal streaming with 64 KB SSE reconnect replay across CLI drivers & System 0 gates), and pairs a **resizable, wide-default Review & Evidence Inspector (`Output | Evidence | Debate | Trace`)** with full GFM Markdown rendering across PM Shared Context, Evidence Pack, Artifacts, Span Waterfall, 0-token Bottleneck Analyzer, Payload Inspector, and Attempts & ROI alongside the contextual HITL Command Dock.
 
 ---
 
@@ -145,6 +145,7 @@ Workmesh ships with 4 validated reference Playbooks ready out of the box (and `w
 | `workmesh worker` | Run a remote Tailscale worker agent polling the control plane (`--server`, `--capabilities`, `--secret`). |
 | `workmesh step` | Scoped per-attempt helper CLI for agents (`post-message`, `add-finding`, `write-artifact`, `resolve-finding`, `list-evidence`, `assert-json`, `validate-openspec`, `merge-worktree`, plus bounded supervisor commands `delegate`, `run-gate`, `synthesize`). |
 | `workmesh export` | Export any stored artifact version from SQLite to `.docx` (pure-Go OOXML), `.pdf`, or `.md`. |
+| `workmesh trace` | Inspect run span waterfalls, 0-token bottleneck analysis, redacted payloads, A/B run comparisons, and JSON/JSONL/Chrome Trace exports. |
 
 ---
 
@@ -152,8 +153,8 @@ Workmesh ships with 4 validated reference Playbooks ready out of the box (and `w
 
 - **[Architecture Guide](./docs/ARCHITECTURE.md)** — Binary layout, 3-Tier DAG engine, workspace isolation, persona/memory sync-back, host-aware runner probing, SQLite schema, and Tailscale workers.
 - **[Playbooks & Agent Personas](./docs/PLAYBOOKS.md)** — Chat-first creation vs YAML reference, all 8 stage kinds (including bounded `supervisor`), `SOUL.md`/`MEMORY.md`, skills injection, and validation rules.
-- **[MCP & Harness Integration](./docs/MCP_AND_HARNESSES.md)** — `workmesh setup` internals, generated MCP configs per CLI, HTTP vs stdio MCP, and full reference for all 26 MCP tools, resources, and prompts.
-- **[Web UI & HITL Guide](./docs/WEB_UI_AND_HITL.md)** — Vercel Geist Dark theme, LobeHub-native Chat Canvas (`NewChatCanvas`), slim 1-line `DagStrip` pipeline bar, end-to-end live `stdout` streaming (`LiveStdoutBox` + 64 KB SSE replay), **resizable wide Review & Evidence Inspector (`Output | Evidence | Debate | Attempts`)**, full GFM Markdown rendering across artifacts/PM context/evidence, responsive Mobile View (`< 768px`), collapsible Room Rail (`[`) & Inspector (`]`), `?room=` deep-linking, and contextual HITL Command Dock.
+- **[MCP & Harness Integration](./docs/MCP_AND_HARNESSES.md)** — `workmesh setup` internals, generated MCP configs per CLI, HTTP vs stdio MCP, and full reference for all 29 MCP tools, resources, and prompts.
+- **[Web UI & HITL Guide](./docs/WEB_UI_AND_HITL.md)** — Vercel Geist Dark theme, LobeHub-native Chat Canvas (`NewChatCanvas`), slim 1-line `DagStrip` pipeline bar, end-to-end live `stdout` streaming (`LiveStdoutBox` + 64 KB SSE replay), **resizable wide Review & Evidence Inspector (`Output | Evidence | Debate | Trace`)** with Span Waterfall, 0-token Bottleneck Analyzer, Payload Inspector & Attempts/ROI, full GFM Markdown rendering across artifacts/PM context/evidence, responsive Mobile View (`< 768px`), collapsible Room Rail (`[`) & Inspector (`]`), `?room=` deep-linking, and contextual HITL Command Dock.
 - **[Design History & Decision Log](./docs/DECISIONS.md)** — Chronological architectural decisions & verified engineering milestones.
 - **[TDAH Batch Factory Quickstart](./docs/TDAH_QUICKSTART.md)** — Runbook for `spec-driven-code-factory` + [`scripts/tdah-init.sh`](./scripts/tdah-init.sh).
 - **[Mework Bridge Extension](./integrations/mework-extension/README.md)** — Optional webhook/DM approval bridge for Mework.

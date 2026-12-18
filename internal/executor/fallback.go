@@ -79,6 +79,7 @@ type FallbackChain struct {
 	store     *store.Store
 	wsMgr     *WorkspaceManager
 	otlp      *telemetry.Client
+	tracer    *telemetry.Tracer
 	executors map[string]RoleExecutor
 	serverURL string
 	onEvent   func(domain.SSEEvent)
@@ -136,6 +137,11 @@ func (fc *FallbackChain) RegisterExecutor(exec RoleExecutor) {
 // SetEventCallback configures a default SSE event emitter for attempt lifecycle events.
 func (fc *FallbackChain) SetEventCallback(fn func(domain.SSEEvent)) {
 	fc.onEvent = fn
+}
+
+// SetTracer wires the Unified Tracer so every attempt span records full KPIs and redacted payloads.
+func (fc *FallbackChain) SetTracer(t *telemetry.Tracer) {
+	fc.tracer = t
 }
 
 // SetServerURL sets the loopback server URL written into .workmesh/context.json.
@@ -371,7 +377,7 @@ func (fc *FallbackChain) Execute(ctx context.Context, req ChainRequest) (ChainRe
 					return out, fmt.Errorf("finish attempt: %w", err)
 				}
 			}
-			fc.emitAttemptSpan(ctx, room.ID, req, ea, attemptStart, attemptEnd, nil)
+			fc.emitAttemptSpan(ctx, room.ID, req, execReq, ea, res, attemptStart, attemptEnd, nil)
 			out.AttemptHistory = append(out.AttemptHistory, ea)
 			out.Attempt = ea
 			out.AttemptID = ea.ID
@@ -408,7 +414,7 @@ func (fc *FallbackChain) Execute(ctx context.Context, req ChainRequest) (ChainRe
 					return out, fmt.Errorf("finish failed attempt: %w", err)
 				}
 			}
-			fc.emitAttemptSpan(ctx, room.ID, req, ea, attemptStart, attemptEnd, execErr)
+			fc.emitAttemptSpan(ctx, room.ID, req, execReq, ea, res, attemptStart, attemptEnd, execErr)
 			out.AttemptHistory = append(out.AttemptHistory, ea)
 
 			nextProfID := chain[idx+1]
@@ -433,7 +439,7 @@ func (fc *FallbackChain) Execute(ctx context.Context, req ChainRequest) (ChainRe
 		if fc.store != nil {
 			_ = fc.store.FinishAttempt(ctx, &ea)
 		}
-		fc.emitAttemptSpan(ctx, room.ID, req, ea, attemptStart, attemptEnd, execErr)
+		fc.emitAttemptSpan(ctx, room.ID, req, execReq, ea, res, attemptStart, attemptEnd, execErr)
 		out.AttemptHistory = append(out.AttemptHistory, ea)
 		out.Attempt = ea
 		out.AttemptID = ea.ID
@@ -479,30 +485,106 @@ func (fc *FallbackChain) emitAttemptSpan(
 	ctx context.Context,
 	roomID string,
 	req ChainRequest,
+	execReq ExecutionRequest,
 	ea domain.ExecutionAttempt,
+	res ExecutionResult,
 	start, end time.Time,
 	err error,
 ) {
-	if fc.otlp == nil || !fc.otlp.IsEnabled() {
-		return
-	}
 	attrs := map[string]any{
-		"room.id":             roomID,
-		"run.id":              req.RunID,
-		"stage.id":            req.StageID,
-		"role.id":             req.RoleID,
-		"attempt.id":          ea.ID,
-		"attempt.number":      ea.AttemptNumber,
-		"profile.id":          ea.ProfileID,
-		"executor.type":       ea.ExecutorType,
-		"model.name":          ea.ModelName,
-		"usage.input_tokens":  ea.InputTokens,
-		"usage.output_tokens": ea.OutputTokens,
-		"usage.cost_usd":      ea.CostUSD,
+		"attempt.number": ea.AttemptNumber,
+	}
+	if ea.ExitCode != nil {
+		attrs["exit_code"] = *ea.ExitCode
 	}
 	if ea.FallbackReason != "" {
 		attrs["fallback.reason"] = ea.FallbackReason
 	}
+	if res.TimedOut {
+		attrs["timed_out"] = true
+	}
+
+	if fc.tracer != nil {
+		status := domain.SpanStatusOK
+		if ea.FallbackReason != "" {
+			status = domain.SpanStatusFallback
+			fc.tracer.Logger().Warn("attempt.fallback",
+				"room_id", roomID,
+				"run_id", req.RunID,
+				"stage_id", req.StageID,
+				"role_id", req.RoleID,
+				"attempt_id", ea.ID,
+				"profile_id", ea.ProfileID,
+				"reason", ea.FallbackReason,
+				"duration_ms", ea.DurationMs,
+			)
+		} else if err != nil {
+			status = domain.SpanStatusError
+			fc.tracer.Logger().Warn("attempt.failed",
+				"room_id", roomID,
+				"run_id", req.RunID,
+				"stage_id", req.StageID,
+				"role_id", req.RoleID,
+				"attempt_id", ea.ID,
+				"profile_id", ea.ProfileID,
+				"error", err.Error(),
+			)
+		}
+		errMsg := ea.ErrorMessage
+		if errMsg == "" && err != nil {
+			errMsg = err.Error()
+		}
+		fc.tracer.RecordSpan(ctx, domain.TraceSpan{
+			ID:                ea.ID,
+			TraceID:           req.RunID,
+			RunID:             req.RunID,
+			RoomID:            roomID,
+			ParentSpanID:      firstNonEmptyStr(req.StageExecID, req.RunID),
+			StageExecID:       req.StageExecID,
+			AttemptID:         ea.ID,
+			SpanKind:          domain.SpanKindAttempt,
+			Name:              "attempt." + ea.ProfileID,
+			RoleID:            req.RoleID,
+			ProfileID:         ea.ProfileID,
+			ExecutorType:      ea.ExecutorType,
+			ModelName:         ea.ModelName,
+			Status:            status,
+			StartedAt:         start.UTC().Format(time.RFC3339Nano),
+			EndedAt:           end.UTC().Format(time.RFC3339Nano),
+			DurationMs:        ea.DurationMs,
+			TTFTMs:            res.TTFTMs,
+			ColdStartMs:       res.ColdStartMs,
+			InputTokens:       ea.InputTokens,
+			CachedInputTokens: res.CachedInputTokens,
+			OutputTokens:      ea.OutputTokens,
+			ReasoningTokens:   res.ReasoningTokens,
+			CostUSD:           ea.CostUSD,
+			Attributes:        attrs,
+			ErrorMessage:      errMsg,
+		}, &domain.TracePayload{
+			SystemPrompt: execReq.SystemPrompt,
+			Prompt:       execReq.Prompt,
+			Output:       res.RawOutput,
+			Stderr:       res.Stderr,
+			ErrorBody:    errMsg,
+		})
+		return
+	}
+
+	if fc.otlp == nil || !fc.otlp.IsEnabled() {
+		return
+	}
+	attrs["room.id"] = roomID
+	attrs["run.id"] = req.RunID
+	attrs["stage.id"] = req.StageID
+	attrs["role.id"] = req.RoleID
+	attrs["attempt.id"] = ea.ID
+	attrs["profile.id"] = ea.ProfileID
+	attrs["executor.type"] = ea.ExecutorType
+	attrs["model.name"] = ea.ModelName
+	attrs["usage.input_tokens"] = ea.InputTokens
+	attrs["usage.output_tokens"] = ea.OutputTokens
+	attrs["usage.cost_usd"] = ea.CostUSD
 	fc.otlp.EmitSpan(ctx, telemetry.Span{
 		TraceID:      req.RunID,
 		SpanID:       ea.ID,

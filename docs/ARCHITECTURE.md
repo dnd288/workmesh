@@ -28,9 +28,9 @@ workmesh/
 │   ├── worker/                   # WorkerTransport seam: InProcessWorker & HMAC-signed RemoteWorkerHub/WorkerAgent
 │   ├── adapter/                  # LocalRepoAdapter, DocNormalizer, GitHubAdapter, NccCrmAdapter, CvPoolAdapter, Mework, Mello
 │   ├── export/                   # Pure-Go OOXML .docx builder, LibreOffice/fallback .pdf renderer, Markdown exporter
-│   ├── mcp/                      # 26-tool MCP server (Streamable HTTP POST /mcp + stdio JSON-RPC 2.0)
-│   ├── server/                   # net/http REST server, per-room SSE hub, hot-reload runtime, SPA fallback
-│   └── telemetry/                # Optional OTLP/HTTP JSON trace exporter (Blazo / OpenTelemetry compatible)
+│   ├── mcp/                      # 29-tool MCP server (Streamable HTTP POST /mcp + stdio JSON-RPC 2.0)
+│   ├── server/                   # net/http REST server, per-room SSE hub, trace/analyze/export endpoints, hot-reload runtime, SPA fallback
+│   └── telemetry/                # Unified Tracer (SQLite + 0600 JSONL + live SSE + optional OTLP), Redactor, 0-token Bottleneck Analyzer, slog
 ├── configs/runtime-profiles.yaml # Canonical runner, evaluator, and permission definitions
 ├── playbooks/                    # Declarative Playbook DAG definitions
 ├── agents/<playbook>/<role>/     # Per-role SOUL.md, MEMORY.md, and optional role-local skills/
@@ -106,7 +106,7 @@ Workmesh avoids burning expensive frontier reasoning tokens on deterministic pas
 ## 5. Durable SQLite WAL Authority & Crash Resume
 
 Raw CLI stdout/stderr is captured for observability and fallback pattern matching, **never as the source of truth**. Structured state lives in SQLite WAL (`internal/store`):
-- **Core tables**: `actors`, `rooms`, `evidence_items`, `runs`, `stage_executions` (with `parent_stage_exec_id` and `task_summary` for supervisor children), `execution_attempts`, `decision_gate_logs`, `room_messages` (with `parent_stage_exec_id` and `message_kind` for Thread grouping), `artifacts` (versioned per `artifact_key`), `debate_findings`, `hitl_decisions`, `workers`, `room_shared_contexts`.
+- **Core tables**: `actors`, `rooms`, `evidence_items`, `runs`, `stage_executions` (with `parent_stage_exec_id` and `task_summary` for supervisor children), `execution_attempts`, `decision_gate_logs`, `room_messages` (with `parent_stage_exec_id` and `message_kind` for Thread grouping), `artifacts` (versioned per `artifact_key`), `debate_findings`, `hitl_decisions`, `workers`, `room_shared_contexts`, `trace_spans` (span hierarchy index + TTFT, cold-start, cache/reasoning token KPIs paired with redacted `data/traces/<runId>.jsonl` payloads).
 - **Analytics view**: `v_model_friction_roi` aggregates `total_findings`, `accepted_critical_count`, `friction_rejected_count`, `friction_rate`, `reviewer_cost_usd`, and `accepted_critical_per_usd` across every `(reviewer_model, author_model)` pair.
 - **Crash-Resumable Execution**: On startup (`workmesh serve`), stale active runs are marked `INTERRUPTED`. `POST /api/rooms/{id}/runs/{runId}/resume` continues from the persisted `ResumeCursor` without duplicating completed stages.
 

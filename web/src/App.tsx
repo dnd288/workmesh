@@ -26,7 +26,6 @@ import {
   XCircle,
 } from "lucide-react";
 import { ArtifactDiff } from "./components/ArtifactDiff";
-import { AttemptsRoiDrawer } from "./components/AttemptsRoiDrawer";
 import { DagStrip } from "./components/DagStrip";
 import { DebateMatrix } from "./components/DebateMatrix";
 import { EvidenceContext } from "./components/EvidenceContext";
@@ -34,6 +33,7 @@ import { NewChatCanvas, type IntakeLaunchRequest, type IntakeTab } from "./compo
 import { RoomFeed } from "./components/RoomFeed";
 import { RoomTree } from "./components/RoomTree";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
+import { TraceInspector } from "./components/TraceInspector";
 import { api, openRoomStream } from "./lib/api";
 import { copyToClipboard } from "./lib/clipboard";
 import { extractHitlApprovalActions, statusPillClass } from "./lib/format";
@@ -49,6 +49,7 @@ import type {
   SharedContextSnapshot,
   StageExecution,
   StreamingDeltaEntry,
+  TraceSpan,
   Worker,
 } from "./types";
 
@@ -82,6 +83,7 @@ export function App() {
 
   const [sseStatus, setSseStatus] = useState<"idle" | "connecting" | "open" | "error">("idle");
   const [streamingDeltas, setStreamingDeltas] = useState<Record<string, StreamingDeltaEntry>>({});
+  const [liveTraceSpansByRun, setLiveTraceSpansByRun] = useState<Record<string, TraceSpan[]>>({});
 
   const [activeView, setActiveView] = useState<"new-chat" | "war-room" | "launchpad">(() => {
     const sp = new URLSearchParams(window.location.search);
@@ -325,6 +327,19 @@ export function App() {
                 ...prevHist.filter((h) => h.id !== snap.id && h.version !== snap.version),
               ];
               return { ...prev, sharedContext: snap, sharedContextHistory: nextHist };
+            });
+          }
+          return;
+        }
+
+        if (eventName === "trace.span") {
+          const sp = data as unknown as TraceSpan;
+          if (sp && sp.id && sp.runId) {
+            setLiveTraceSpansByRun((prev) => {
+              const cur = prev[sp.runId] ?? [];
+              const next = cur.filter((x) => x.id !== sp.id);
+              next.push(sp);
+              return { ...prev, [sp.runId]: next };
             });
           }
           return;
@@ -1340,7 +1355,7 @@ export function App() {
                     },
                     {
                       id: "attempts" as const,
-                      label: "Attempts",
+                      label: "Trace",
                       count: roomDetail.attempts.length,
                       alert: hasFallbackAttempts,
                     },
@@ -1825,7 +1840,7 @@ export function App() {
                     },
                     {
                       id: "attempts",
-                      label: "Attempts",
+                      label: "Trace",
                       count: roomDetail.attempts.length,
                       alert: hasFallbackAttempts,
                     },
@@ -1894,8 +1909,12 @@ export function App() {
                   />
                 )}
                 {drawerTab === "attempts" && (
-                  <AttemptsRoiDrawer
+                  <TraceInspector
+                    roomId={roomDetail.room.id}
                     roomPlaybookId={roomDetail.room.playbookId}
+                    runs={roomDetail.runs}
+                    selectedRunId={selectedRunId}
+                    onSelectRunId={(id) => setSelectedRunId(id)}
                     playbooks={playbooks}
                     executions={roomDetail.executions}
                     attempts={roomDetail.attempts}
@@ -1908,6 +1927,7 @@ export function App() {
                         .then((r) => setWorkers(r.workers ?? []))
                         .catch(() => {})
                     }
+                    liveSpansByRun={liveTraceSpansByRun}
                   />
                 )}
               </div>

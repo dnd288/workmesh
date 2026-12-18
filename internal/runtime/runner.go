@@ -40,6 +40,7 @@ type EngineOpts struct {
 	FallbackEvaluator gate.EvaluatorProvider
 	NamedEvaluators   map[string]gate.EvaluatorProvider
 	Telemetry         *telemetry.Client
+	Tracer            *telemetry.Tracer
 	Extractor         *executor.OutputExtractor
 	PMInvoker         PMInvoker
 	LeadHTTPClient    *http.Client
@@ -68,6 +69,7 @@ type Engine struct {
 	fallbackEvaluator gate.EvaluatorProvider
 	namedEvaluators   map[string]gate.EvaluatorProvider
 	otlp              *telemetry.Client
+	tracer            *telemetry.Tracer
 	extractor         *executor.OutputExtractor
 	pmInvoker         PMInvoker
 	leadHTTPClient    *http.Client
@@ -126,7 +128,7 @@ func NewEngine(opts EngineOpts) *Engine {
 		named[k] = v
 	}
 
-	return &Engine{
+	eng := &Engine{
 		store:             opts.Store,
 		cfg:               opts.Config,
 		playbooks:         pbs,
@@ -137,6 +139,7 @@ func NewEngine(opts EngineOpts) *Engine {
 		fallbackEvaluator: opts.FallbackEvaluator,
 		namedEvaluators:   named,
 		otlp:              opts.Telemetry,
+		tracer:            opts.Tracer,
 		extractor:         extractor,
 		pmInvoker:         opts.PMInvoker,
 		leadHTTPClient:    opts.LeadHTTPClient,
@@ -146,6 +149,26 @@ func NewEngine(opts EngineOpts) *Engine {
 		activeRuns:        make(map[string]*activeRunState),
 		activeSupervisors: make(map[string]*supervisorSession),
 	}
+	if eng.tracer == nil && opts.Store != nil {
+		eng.tracer = telemetry.NewTracer(telemetry.TracerOpts{
+			Store:     opts.Store,
+			TracesDir: filepath.Join(dataDir, "traces"),
+			OTLP:      opts.Telemetry,
+			Secrets:   opts.Config.CollectSecrets(),
+			OnEvent:   eng.emitEvent,
+		})
+	} else if eng.tracer != nil && opts.OnEvent != nil {
+		eng.tracer.SetEventSink(eng.emitEvent)
+	}
+	return eng
+}
+
+// Tracer returns the Engine's unified telemetry Tracer.
+func (e *Engine) Tracer() *telemetry.Tracer {
+	if e == nil {
+		return nil
+	}
+	return e.tracer
 }
 
 // SetEventCallback updates the SSE event handler on the Engine.
@@ -153,6 +176,9 @@ func (e *Engine) SetEventCallback(fn func(domain.SSEEvent)) {
 	e.mu.Lock()
 	e.onEvent = fn
 	e.mu.Unlock()
+	if e.tracer != nil {
+		e.tracer.SetEventSink(e.emitEvent)
+	}
 }
 
 // SetWaitingHITLCallback updates the HITL waiting callback on the Engine.
@@ -544,6 +570,13 @@ func (e *Engine) executeRun(
 
 	var sig flowSignal
 	var execErr error
+	var finalRunErr error
+	defer func() {
+		e.emitRunSpan(context.Background(), st, runStart, finalRunErr)
+		if e.tracer != nil {
+			e.tracer.PruneAsync()
+		}
+	}()
 
 	if strings.TrimSpace(singleStageID) != "" {
 		stg, found := findStageByID(pb.Stages, singleStageID)
@@ -557,11 +590,10 @@ func (e *Engine) executeRun(
 		sig, execErr = e.runTopLevelStages(ctx, st, ordered)
 	}
 
-	e.emitRunSpan(ctx, st, runStart, execErr)
-
 	// Cancelled explicitly via CancelRun
 	if active != nil && active.cancelled.Load() {
 		st.run.Status = domain.RunCancelled
+		finalRunErr = context.Canceled
 		st.run.ResumeCursor = st.snapshotCursor()
 		_ = e.saveResumeCursor(context.Background(), st.run.ID, domain.RunCancelled, st.run.ResumeCursor.StageID, st.run.ResumeCursor, true)
 		return st.run, context.Canceled
@@ -585,6 +617,7 @@ func (e *Engine) executeRun(
 
 	if execErr != nil {
 		st.run.Status = domain.RunFailed
+		finalRunErr = execErr
 		st.run.ResumeCursor = st.snapshotCursor()
 		_ = e.saveResumeCursor(context.Background(), st.run.ID, domain.RunFailed, st.run.ResumeCursor.StageID, st.run.ResumeCursor, true)
 		_ = e.store.UpdateRoomStatus(context.Background(), room.ID, domain.RoomFailed)
@@ -1028,10 +1061,42 @@ func (e *Engine) executeCommandGateStage(ctx context.Context, st *execState, sta
 	})
 
 	execStatus := domain.StageSucceeded
+	spanStatus := domain.SpanStatusOK
+	spanErr := ""
 	if !passed {
 		execStatus = domain.StageFailed
+		spanStatus = domain.SpanStatusError
+		spanErr = firstNonEmpty(strings.TrimSpace(res.StderrTail), fmt.Sprintf("exit %d", res.ExitCode))
 	}
 	_ = e.store.FinishStageExecution(context.Background(), se.ID, execStatus, verdictJSON, nil, nil)
+	if e.tracer != nil {
+		e.tracer.RecordSpan(ctx, domain.TraceSpan{
+			ID:           se.ID,
+			TraceID:      st.run.ID,
+			RunID:        st.run.ID,
+			RoomID:       freshRoom.ID,
+			ParentSpanID: st.run.ID,
+			StageExecID:  se.ID,
+			SpanKind:     domain.SpanKindSystem0Gate,
+			Name:         "system0." + stage.ID,
+			RoleID:       "cmd",
+			ExecutorType: "command_gate",
+			Status:       spanStatus,
+			StartedAt:    se.StartedAt,
+			DurationMs:   res.DurationMs,
+			Attributes: map[string]any{
+				"cmd":       cmdStr,
+				"exit_code": res.ExitCode,
+				"passed":    passed,
+				"timed_out": res.TimedOut,
+			},
+			ErrorMessage: spanErr,
+		}, &domain.TracePayload{
+			Prompt: cmdStr,
+			Output: res.Stdout,
+			Stderr: res.Stderr,
+		})
+	}
 	e.emitEvent(domain.SSEEvent{
 		Type:   "gate.evaluated",
 		RoomID: freshRoom.ID,
@@ -1138,6 +1203,26 @@ func (e *Engine) executeDecisionGateStage(ctx context.Context, st *execState, st
 	}
 	if evalErr != nil {
 		_ = e.store.FinishStageExecution(context.Background(), se.ID, domain.StageFailed, "", nil, nil)
+		if e.tracer != nil {
+			e.tracer.RecordSpan(ctx, domain.TraceSpan{
+				ID:           se.ID,
+				TraceID:      st.run.ID,
+				RunID:        st.run.ID,
+				RoomID:       freshRoom.ID,
+				ParentSpanID: st.run.ID,
+				StageExecID:  se.ID,
+				SpanKind:     domain.SpanKindSystem1Router,
+				Name:         "system1." + stage.ID,
+				RoleID:       "system1",
+				ModelName:    provider.Name(),
+				Status:       domain.SpanStatusError,
+				StartedAt:    se.StartedAt,
+				ErrorMessage: evalErr.Error(),
+			}, &domain.TracePayload{
+				Prompt:    stateText,
+				ErrorBody: evalErr.Error(),
+			})
+		}
 		e.emitStageFinished(freshRoom.ID, se.ID, stage.ID, domain.StageFailed)
 		return flowSignal{}, fmt.Errorf("decision_gate %q evaluation failed: %w", stage.ID, evalErr)
 	}
@@ -1233,7 +1318,36 @@ func (e *Engine) executeDecisionGateStage(ctx context.Context, st *execState, st
 	})
 	e.emitStageFinished(freshRoom.ID, se.ID, stage.ID, domain.StageSucceeded)
 
-	if e.otlp != nil && e.otlp.IsEnabled() {
+	if e.tracer != nil {
+		e.tracer.RecordSpan(ctx, domain.TraceSpan{
+			ID:           se.ID,
+			TraceID:      st.run.ID,
+			RunID:        st.run.ID,
+			RoomID:       freshRoom.ID,
+			ParentSpanID: st.run.ID,
+			StageExecID:  se.ID,
+			SpanKind:     domain.SpanKindSystem1Router,
+			Name:         "system1." + stage.ID,
+			RoleID:       "system1",
+			ProfileID:    evalResp.Provider,
+			ExecutorType: "system1",
+			ModelName:    firstNonEmpty(evalResp.Model, evalResp.Provider),
+			Status:       domain.SpanStatusOK,
+			StartedAt:    se.StartedAt,
+			DurationMs:   evalResp.LatencyMs,
+			InputTokens:  evalResp.InputTokens,
+			CostUSD:      evalResp.CostUSD,
+			Attributes: map[string]any{
+				"provider":       evalResp.Provider,
+				"chosen_route":   evalResp.ChosenRoute,
+				"min_confidence": evalResp.MinConfidence,
+				"long_context":   evalResp.LongContextUsed,
+			},
+		}, &domain.TracePayload{
+			Prompt: stateText,
+			Output: evalResp.AnswersJSON,
+		})
+	} else if e.otlp != nil && e.otlp.IsEnabled() {
 		now := time.Now().UTC()
 		e.otlp.EmitSpan(ctx, telemetry.Span{
 			TraceID:      st.run.ID,
@@ -2591,6 +2705,42 @@ func (e *Engine) recordSkippedStage(ctx context.Context, st *execState, stage pl
 }
 
 func (e *Engine) emitStageFinished(roomID, stageExecID, stageID, status string) {
+	if e.tracer != nil && e.store != nil && stageExecID != "" {
+		if se, err := e.store.GetStageExecution(context.Background(), stageExecID); err == nil {
+			skipWrapper := status != domain.StageSkipped && (se.StageKind == "command_gate" || se.StageKind == "supervisor_gate" || se.StageKind == "decision_gate")
+			if !skipWrapper {
+				spStatus := domain.SpanStatusOK
+				switch status {
+				case domain.StageFailed:
+					spStatus = domain.SpanStatusError
+				case domain.StageSkipped:
+					spStatus = domain.SpanStatusSkipped
+				}
+				ended := firstNonEmpty(se.FinishedAt, domain.NowRFC3339())
+				e.tracer.RecordSpan(context.Background(), domain.TraceSpan{
+					ID:           se.ID,
+					TraceID:      se.RunID,
+					RunID:        se.RunID,
+					RoomID:       se.RoomID,
+					ParentSpanID: firstNonEmpty(se.ParentStageExecID, se.RunID),
+					StageExecID:  se.ID,
+					SpanKind:     domain.SpanKindStage,
+					Name:         se.StageKind + "." + se.StageID,
+					RoleID:       se.RoleID,
+					Status:       spStatus,
+					StartedAt:    se.StartedAt,
+					EndedAt:      ended,
+					Attributes: map[string]any{
+						"stage_id":   se.StageID,
+						"stage_kind": se.StageKind,
+						"outer_loop": se.OuterLoopIndex,
+						"inner_loop": se.InnerLoopIndex,
+						"status":     status,
+					},
+				}, nil)
+			}
+		}
+	}
 	e.emitEvent(domain.SSEEvent{
 		Type:   "stage.finished",
 		RoomID: roomID,
@@ -2603,6 +2753,36 @@ func (e *Engine) emitStageFinished(roomID, stageExecID, stageID, status string) 
 }
 
 func (e *Engine) emitRunSpan(ctx context.Context, st *execState, start time.Time, err error) {
+	end := time.Now().UTC()
+	if e.tracer != nil {
+		status := domain.SpanStatusOK
+		errMsg := ""
+		if err != nil {
+			status = domain.SpanStatusError
+			errMsg = err.Error()
+		} else if st.run.Status == domain.RunFailed {
+			status = domain.SpanStatusError
+		}
+		e.tracer.RecordSpan(ctx, domain.TraceSpan{
+			ID:           st.run.ID,
+			TraceID:      st.run.ID,
+			RunID:        st.run.ID,
+			RoomID:       st.room.ID,
+			SpanKind:     domain.SpanKindRun,
+			Name:         "run." + st.playbook.ID,
+			Status:       status,
+			StartedAt:    start.UTC().Format(time.RFC3339Nano),
+			EndedAt:      end.Format(time.RFC3339Nano),
+			DurationMs:   end.Sub(start).Milliseconds(),
+			ErrorMessage: errMsg,
+			Attributes: map[string]any{
+				"playbook_id":  st.playbook.ID,
+				"trigger_kind": st.run.TriggerKind,
+				"run_status":   st.run.Status,
+			},
+		}, nil)
+		return
+	}
 	if e.otlp == nil || !e.otlp.IsEnabled() {
 		return
 	}
@@ -2611,7 +2791,7 @@ func (e *Engine) emitRunSpan(ctx context.Context, st *execState, start time.Time
 		SpanID:    st.run.ID,
 		Name:      "run." + st.playbook.ID,
 		StartTime: start,
-		EndTime:   time.Now().UTC(),
+		EndTime:   end,
 		Attributes: map[string]any{
 			"room.id":      st.room.ID,
 			"run.id":       st.run.ID,

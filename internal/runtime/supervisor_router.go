@@ -160,6 +160,29 @@ func (e *Engine) evalSupervisorSystem1(
 	}
 	if evalErr != nil {
 		_ = e.store.FinishStageExecution(context.Background(), gateSE.ID, domain.StageFailed, "", nil, nil)
+		if e.tracer != nil {
+			e.tracer.RecordSpan(ctx, domain.TraceSpan{
+				ID:           gateSE.ID,
+				TraceID:      st.run.ID,
+				RunID:        st.run.ID,
+				RoomID:       freshRoom.ID,
+				ParentSpanID: parentSE.ID,
+				StageExecID:  gateSE.ID,
+				SpanKind:     domain.SpanKindSystem1Router,
+				Name:         "system1." + phase,
+				RoleID:       "system1",
+				ModelName:    primary.Name(),
+				Status:       domain.SpanStatusError,
+				StartedAt:    gateSE.StartedAt,
+				ErrorMessage: evalErr.Error(),
+				Attributes: map[string]any{
+					"phase": phase,
+				},
+			}, &domain.TracePayload{
+				Prompt:    stateText,
+				ErrorBody: evalErr.Error(),
+			})
+		}
 		e.emitStageFinished(freshRoom.ID, gateSE.ID, sess.stage.ID, domain.StageFailed)
 		sess.recordHistory(fmt.Sprintf("[system1:%s error] %v (non-fatal fallback)", phase, evalErr))
 		return gate.EvalResponse{}, false
@@ -250,6 +273,38 @@ func (e *Engine) evalSupervisorSystem1(
 		},
 	})
 	e.emitStageFinished(freshRoom.ID, gateSE.ID, sess.stage.ID, domain.StageSucceeded)
+
+	if e.tracer != nil {
+		e.tracer.RecordSpan(ctx, domain.TraceSpan{
+			ID:           gateSE.ID,
+			TraceID:      st.run.ID,
+			RunID:        st.run.ID,
+			RoomID:       freshRoom.ID,
+			ParentSpanID: parentSE.ID,
+			StageExecID:  gateSE.ID,
+			SpanKind:     domain.SpanKindSystem1Router,
+			Name:         "system1." + phase,
+			RoleID:       "system1",
+			ProfileID:    evalResp.Provider,
+			ExecutorType: "system1",
+			ModelName:    firstNonEmpty(evalResp.Model, evalResp.Provider),
+			Status:       domain.SpanStatusOK,
+			StartedAt:    gateSE.StartedAt,
+			DurationMs:   evalResp.LatencyMs,
+			InputTokens:  evalResp.InputTokens,
+			CostUSD:      evalResp.CostUSD,
+			Attributes: map[string]any{
+				"phase":          phase,
+				"provider":       evalResp.Provider,
+				"chosen_route":   evalResp.ChosenRoute,
+				"min_confidence": evalResp.MinConfidence,
+				"long_context":   evalResp.LongContextUsed,
+			},
+		}, &domain.TracePayload{
+			Prompt: stateText,
+			Output: evalResp.AnswersJSON,
+		})
+	}
 
 	sess.recordHistory(fmt.Sprintf("[system1:%s] route=%s conf=%.2f (%s)", phase, evalResp.ChosenRoute, evalResp.MinConfidence, evalResp.Provider))
 	return evalResp, true

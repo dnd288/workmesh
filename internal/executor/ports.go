@@ -47,13 +47,17 @@ type ExecutionResult struct {
 	RawOutput      string
 	RawStream      string
 	Stderr         string
-	StructuredJSON string
-	InputTokens    int64
-	OutputTokens   int64
-	CostUSD        float64
-	DurationMs     int64
-	TimedOut       bool
-	ErrorMessage   string
+	StructuredJSON    string
+	InputTokens       int64
+	CachedInputTokens int64
+	OutputTokens      int64
+	ReasoningTokens   int64
+	CostUSD           float64
+	DurationMs        int64
+	TTFTMs            int64
+	ColdStartMs       int64
+	TimedOut          bool
+	ErrorMessage      string
 }
 
 // WorkspacePrepOpts configures isolated workspace creation for scratch_ro or git_worktree.

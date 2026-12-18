@@ -48,42 +48,87 @@ type LeadMessage struct {
 // LeadToolHandler executes one tool call and optionally stops the loop (e.g. after synthesize).
 type LeadToolHandler func(ctx context.Context, call LeadToolCall) (resultJSON string, stopLoop bool, err error)
 
+// LeadRoundTelemetry captures timing, tokens, cache hit, and prompt/output debug info for one LLM round.
+type LeadRoundTelemetry struct {
+	Round             int
+	ModelName         string
+	StartedAt         time.Time
+	EndedAt           time.Time
+	DurationMs        int64
+	TTFTMs            int64
+	InputTokens       int64
+	CachedInputTokens int64
+	OutputTokens      int64
+	ReasoningTokens   int64
+	ToolCallsCount    int
+	FinishReason      string
+	HTTPStatus        int
+	LatestPrompt      string
+	ResponseText      string
+	ErrorBody         string
+	Err               error
+}
+
+// LeadToolTelemetry captures timing and redacted debug inputs/outputs for one tool invocation inside LeadHarness.
+type LeadToolTelemetry struct {
+	Round      int
+	CallID     string
+	ToolName   string
+	StartedAt  time.Time
+	EndedAt    time.Time
+	DurationMs int64
+	Args       string
+	Output     string
+	Err        error
+}
+
 // LeadHarnessRequest configures a multi-round native Go tool-calling orchestration run.
 type LeadHarnessRequest struct {
-	ProfileID    string
-	Profile      config.ProfileConfig
-	APIKey       string
-	SystemPrompt string
-	InitialUser  string
-	Tools        []LeadToolSpec
-	MaxRounds    int
-	Timeout      time.Duration
-	OnDelta      func(string)
-	OnTool       LeadToolHandler
-	DrainSteers  func() []string
-	ShouldStop   func() bool
+	ProfileID       string
+	Profile         config.ProfileConfig
+	APIKey          string
+	SystemPrompt    string
+	InitialUser     string
+	Tools           []LeadToolSpec
+	MaxRounds       int
+	Timeout         time.Duration
+	OnDelta         func(string)
+	OnTool          LeadToolHandler
+	OnRoundComplete func(LeadRoundTelemetry)
+	OnToolComplete  func(LeadToolTelemetry)
+	DrainSteers     func() []string
+	ShouldStop      func() bool
 }
 
 // LeadHarnessResult summarizes telemetry, transcript, and final text of a Lead Harness run.
 type LeadHarnessResult struct {
-	ModelName      string
-	FinalText      string
-	Rounds         int
-	ToolCallsCount int
-	InputTokens    int64
-	OutputTokens   int64
-	CostUSD        float64
-	DurationMs     int64
-	StoppedEarly   bool
-	Transcript     []LeadMessage
+	ModelName         string
+	FinalText         string
+	Rounds            int
+	ToolCallsCount    int
+	InputTokens       int64
+	CachedInputTokens int64
+	OutputTokens      int64
+	ReasoningTokens   int64
+	FirstRoundTTFTMs  int64
+	CostUSD           float64
+	DurationMs        int64
+	StoppedEarly      bool
+	Transcript        []LeadMessage
 }
 
 type leadTurnOutput struct {
-	ModelName    string
-	Text         string
-	ToolCalls    []LeadToolCall
-	InputTokens  int64
-	OutputTokens int64
+	ModelName         string
+	Text              string
+	ToolCalls         []LeadToolCall
+	InputTokens       int64
+	CachedInputTokens int64
+	OutputTokens      int64
+	ReasoningTokens   int64
+	TTFTMs            int64
+	FinishReason      string
+	HTTPStatus        int
+	ErrorBody         string
 }
 
 // LeadHarness executes a lightweight native Go tool-calling loop directly over
@@ -189,7 +234,36 @@ func (h *LeadHarness) Run(ctx context.Context, req LeadHarnessRequest) (LeadHarn
 			}
 		}
 
+		roundStart := time.Now().UTC()
+		latestPrompt := ""
+		if len(messages) > 0 {
+			last := messages[len(messages)-1]
+			latestPrompt = last.Content
+		}
 		turnOut, err := h.callTurnWithRetry(execCtx, provider, baseURL, apiKey, req, messages)
+		roundEnd := time.Now().UTC()
+
+		if req.OnRoundComplete != nil {
+			req.OnRoundComplete(LeadRoundTelemetry{
+				Round:             round,
+				ModelName:         turnOut.ModelName,
+				StartedAt:         roundStart,
+				EndedAt:           roundEnd,
+				DurationMs:        roundEnd.Sub(roundStart).Milliseconds(),
+				TTFTMs:            turnOut.TTFTMs,
+				InputTokens:       turnOut.InputTokens,
+				CachedInputTokens: turnOut.CachedInputTokens,
+				OutputTokens:      turnOut.OutputTokens,
+				ReasoningTokens:   turnOut.ReasoningTokens,
+				ToolCallsCount:    len(turnOut.ToolCalls),
+				FinishReason:      turnOut.FinishReason,
+				HTTPStatus:        turnOut.HTTPStatus,
+				LatestPrompt:      latestPrompt,
+				ResponseText:      turnOut.Text,
+				ErrorBody:         turnOut.ErrorBody,
+				Err:               err,
+			})
+		}
 		if err != nil {
 			res.Transcript = messages
 			res.DurationMs = time.Since(started).Milliseconds()
@@ -200,8 +274,13 @@ func (h *LeadHarness) Run(ctx context.Context, req LeadHarnessRequest) (LeadHarn
 		if turnOut.ModelName != "" {
 			res.ModelName = turnOut.ModelName
 		}
+		if round == 1 && turnOut.TTFTMs > 0 {
+			res.FirstRoundTTFTMs = turnOut.TTFTMs
+		}
 		res.InputTokens += turnOut.InputTokens
+		res.CachedInputTokens += turnOut.CachedInputTokens
 		res.OutputTokens += turnOut.OutputTokens
+		res.ReasoningTokens += turnOut.ReasoningTokens
 		if strings.TrimSpace(turnOut.Text) != "" {
 			lastText = strings.TrimSpace(turnOut.Text)
 		}
@@ -237,9 +316,24 @@ func (h *LeadHarness) Run(ctx context.Context, req LeadHarnessRequest) (LeadHarn
 				req.OnDelta(fmt.Sprintf("\n▸ [tool] %s(%s)\n", tc.Name, compactToolArgsPreview(tc.Arguments, 180)))
 			}
 
-			tStart := time.Now()
+			tStart := time.Now().UTC()
 			toolOut, stopLoop, toolErr := req.OnTool(execCtx, tc)
-			tMs := time.Since(tStart).Milliseconds()
+			tEnd := time.Now().UTC()
+			tMs := tEnd.Sub(tStart).Milliseconds()
+
+			if req.OnToolComplete != nil {
+				req.OnToolComplete(LeadToolTelemetry{
+					Round:      round,
+					CallID:     tc.ID,
+					ToolName:   tc.Name,
+					StartedAt:  tStart,
+					EndedAt:    tEnd,
+					DurationMs: tMs,
+					Args:       tc.Arguments,
+					Output:     toolOut,
+					Err:        toolErr,
+				})
+			}
 
 			if toolErr != nil {
 				if execCtx.Err() != nil {
@@ -425,6 +519,7 @@ func (h *LeadHarness) streamOpenAITurn(
 		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 
+	reqStarted := time.Now()
 	resp, err := h.httpClient.Do(httpReq)
 	if err != nil {
 		return out, err
@@ -433,12 +528,17 @@ func (h *LeadHarness) streamOpenAITurn(
 
 	if resp.StatusCode >= 400 {
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-		return out, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(errBody)))
+		errText := strings.TrimSpace(string(errBody))
+		out.HTTPStatus = resp.StatusCode
+		out.ErrorBody = errText
+		return out, fmt.Errorf("HTTP %d: %s", resp.StatusCode, errText)
 	}
 
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
 	if strings.Contains(ct, "application/json") && !strings.Contains(ct, "text/event-stream") {
-		return parseOpenAILeadNonStream(resp.Body, out, req.OnDelta)
+		parsedOut, perr := parseOpenAILeadNonStream(resp.Body, out, req.OnDelta)
+		parsedOut.TTFTMs = time.Since(reqStarted).Milliseconds()
+		return parsedOut, perr
 	}
 
 	type accTool struct {
@@ -452,6 +552,7 @@ func (h *LeadHarness) streamOpenAITurn(
 	sawDone := false
 	sawFinish := false
 	reasoningStarted := false
+	recordedTTFT := false
 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
@@ -497,14 +598,22 @@ func (h *LeadHarness) streamOpenAITurn(
 				} `json:"message"`
 			} `json:"choices"`
 			Usage *struct {
-				PromptTokens     int64 `json:"prompt_tokens"`
-				CompletionTokens int64 `json:"completion_tokens"`
+				PromptTokens         int64 `json:"prompt_tokens"`
+				CompletionTokens     int64 `json:"completion_tokens"`
+				PromptCacheHitTokens int64 `json:"prompt_cache_hit_tokens"`
+				PromptTokensDetails  *struct {
+					CachedTokens int64 `json:"cached_tokens"`
+				} `json:"prompt_tokens_details"`
+				CompletionTokensDetails *struct {
+					ReasoningTokens int64 `json:"reasoning_tokens"`
+				} `json:"completion_tokens_details"`
 			} `json:"usage"`
 		}
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			continue
 		}
 		if chunk.Error != nil && chunk.Error.Message != "" {
+			out.ErrorBody = chunk.Error.Message
 			return out, errors.New(chunk.Error.Message)
 		}
 		if chunk.Model != "" {
@@ -517,13 +626,27 @@ func (h *LeadHarness) streamOpenAITurn(
 			if chunk.Usage.CompletionTokens > 0 {
 				out.OutputTokens = chunk.Usage.CompletionTokens
 			}
+			if chunk.Usage.PromptCacheHitTokens > out.CachedInputTokens {
+				out.CachedInputTokens = chunk.Usage.PromptCacheHitTokens
+			}
+			if chunk.Usage.PromptTokensDetails != nil && chunk.Usage.PromptTokensDetails.CachedTokens > out.CachedInputTokens {
+				out.CachedInputTokens = chunk.Usage.PromptTokensDetails.CachedTokens
+			}
+			if chunk.Usage.CompletionTokensDetails != nil && chunk.Usage.CompletionTokensDetails.ReasoningTokens > out.ReasoningTokens {
+				out.ReasoningTokens = chunk.Usage.CompletionTokensDetails.ReasoningTokens
+			}
 		}
 
 		for _, ch := range chunk.Choices {
 			if ch.FinishReason != "" {
 				sawFinish = true
+				out.FinishReason = ch.FinishReason
 			}
 			if ch.Delta.ReasoningContent != "" && req.OnDelta != nil {
+				if !recordedTTFT {
+					recordedTTFT = true
+					out.TTFTMs = time.Since(reqStarted).Milliseconds()
+				}
 				if !reasoningStarted {
 					reasoningStarted = true
 					req.OnDelta("[thinking] ")
@@ -535,6 +658,10 @@ func (h *LeadHarness) streamOpenAITurn(
 				deltaTxt = ch.Message.Content
 			}
 			if deltaTxt != "" {
+				if !recordedTTFT {
+					recordedTTFT = true
+					out.TTFTMs = time.Since(reqStarted).Milliseconds()
+				}
 				if reasoningStarted && req.OnDelta != nil {
 					reasoningStarted = false
 					req.OnDelta("\n")
@@ -546,6 +673,10 @@ func (h *LeadHarness) streamOpenAITurn(
 			}
 
 			for _, dtc := range ch.Delta.ToolCalls {
+				if !recordedTTFT {
+					recordedTTFT = true
+					out.TTFTMs = time.Since(reqStarted).Milliseconds()
+				}
 				acc := toolMap[dtc.Index]
 				if acc == nil {
 					acc = &accTool{}
@@ -633,8 +764,15 @@ func parseOpenAILeadNonStream(r io.Reader, out leadTurnOutput, onDelta func(stri
 			} `json:"message"`
 		} `json:"choices"`
 		Usage *struct {
-			PromptTokens     int64 `json:"prompt_tokens"`
-			CompletionTokens int64 `json:"completion_tokens"`
+			PromptTokens         int64 `json:"prompt_tokens"`
+			CompletionTokens     int64 `json:"completion_tokens"`
+			PromptCacheHitTokens int64 `json:"prompt_cache_hit_tokens"`
+			PromptTokensDetails  *struct {
+				CachedTokens int64 `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
+			CompletionTokensDetails *struct {
+				ReasoningTokens int64 `json:"reasoning_tokens"`
+			} `json:"completion_tokens_details"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
@@ -646,6 +784,15 @@ func parseOpenAILeadNonStream(r io.Reader, out leadTurnOutput, onDelta func(stri
 	if parsed.Usage != nil {
 		out.InputTokens = parsed.Usage.PromptTokens
 		out.OutputTokens = parsed.Usage.CompletionTokens
+		if parsed.Usage.PromptCacheHitTokens > out.CachedInputTokens {
+			out.CachedInputTokens = parsed.Usage.PromptCacheHitTokens
+		}
+		if parsed.Usage.PromptTokensDetails != nil && parsed.Usage.PromptTokensDetails.CachedTokens > out.CachedInputTokens {
+			out.CachedInputTokens = parsed.Usage.PromptTokensDetails.CachedTokens
+		}
+		if parsed.Usage.CompletionTokensDetails != nil && parsed.Usage.CompletionTokensDetails.ReasoningTokens > out.ReasoningTokens {
+			out.ReasoningTokens = parsed.Usage.CompletionTokensDetails.ReasoningTokens
+		}
 	}
 	if len(parsed.Choices) > 0 {
 		m := parsed.Choices[0].Message
@@ -771,6 +918,7 @@ func (h *LeadHarness) streamAnthropicTurn(
 		httpReq.Header.Set("x-api-key", apiKey)
 	}
 
+	reqStarted := time.Now()
 	resp, err := h.httpClient.Do(httpReq)
 	if err != nil {
 		return out, err
@@ -779,7 +927,10 @@ func (h *LeadHarness) streamAnthropicTurn(
 
 	if resp.StatusCode >= 400 {
 		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-		return out, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(errBody)))
+		errText := strings.TrimSpace(string(errBody))
+		out.HTTPStatus = resp.StatusCode
+		out.ErrorBody = errText
+		return out, fmt.Errorf("HTTP %d: %s", resp.StatusCode, errText)
 	}
 
 	type accTool struct {
@@ -795,6 +946,7 @@ func (h *LeadHarness) streamAnthropicTurn(
 		seenMessageStart bool
 		sawMessageStop   bool
 		thinkingStarted  bool
+		recordedTTFT     bool
 	)
 
 	processEvent := func(evName, dataJSON string) error {
@@ -823,8 +975,10 @@ func (h *LeadHarness) streamAnthropicTurn(
 					out.ModelName = m
 				}
 				if usage := asMap(msg["usage"]); usage != nil {
+					cacheRead := asInt64(usage["cache_read_input_tokens"])
+					out.CachedInputTokens = cacheRead
 					out.InputTokens = asInt64(usage["input_tokens"]) +
-						asInt64(usage["cache_read_input_tokens"]) +
+						cacheRead +
 						asInt64(usage["cache_creation_input_tokens"])
 				}
 			}
@@ -832,6 +986,10 @@ func (h *LeadHarness) streamAnthropicTurn(
 		case "content_block_start":
 			idx := int(asInt64(ev["index"]))
 			if cb := asMap(ev["content_block"]); cb != nil && asStr(cb["type"]) == "tool_use" {
+				if !recordedTTFT {
+					recordedTTFT = true
+					out.TTFTMs = time.Since(reqStarted).Milliseconds()
+				}
 				toolMap[idx] = &accTool{
 					id:   asStr(cb["id"]),
 					name: asStr(cb["name"]),
@@ -845,6 +1003,10 @@ func (h *LeadHarness) streamAnthropicTurn(
 				switch dType {
 				case "text_delta":
 					if txt := asStr(delta["text"]); txt != "" {
+						if !recordedTTFT {
+							recordedTTFT = true
+							out.TTFTMs = time.Since(reqStarted).Milliseconds()
+						}
 						if thinkingStarted && req.OnDelta != nil {
 							thinkingStarted = false
 							req.OnDelta("\n")
@@ -856,6 +1018,10 @@ func (h *LeadHarness) streamAnthropicTurn(
 					}
 				case "thinking_delta":
 					if th := asStr(delta["thinking"]); th != "" && req.OnDelta != nil {
+						if !recordedTTFT {
+							recordedTTFT = true
+							out.TTFTMs = time.Since(reqStarted).Milliseconds()
+						}
 						if !thinkingStarted {
 							thinkingStarted = true
 							req.OnDelta("[thinking] ")
@@ -879,6 +1045,11 @@ func (h *LeadHarness) streamAnthropicTurn(
 			}
 
 		case "message_delta":
+			if delta := asMap(ev["delta"]); delta != nil {
+				if sr := asStr(delta["stop_reason"]); sr != "" {
+					out.FinishReason = sr
+				}
+			}
 			if usage := asMap(ev["usage"]); usage != nil {
 				if ot := asInt64(usage["output_tokens"]); ot > 0 {
 					out.OutputTokens = ot

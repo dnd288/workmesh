@@ -84,6 +84,22 @@ const (
 	MsgKindWorkerReport = "worker_report"
 	MsgKindGateResult   = "gate_result"
 	MsgKindSystem       = "system"
+
+	// Trace span kinds & statuses (Unified Tracer)
+	SpanKindRun           = "run"
+	SpanKindStage         = "stage"
+	SpanKindLeadRound     = "lead_round"
+	SpanKindLeadTool      = "lead_tool"
+	SpanKindAttempt       = "attempt"
+	SpanKindSystem0Gate   = "system0_gate"
+	SpanKindSystem1Router = "system1_router"
+	SpanKindPMCurate      = "pm_curate"
+	SpanKindHumanSteer    = "human_steer"
+
+	SpanStatusOK       = "OK"
+	SpanStatusError    = "ERROR"
+	SpanStatusFallback = "FALLBACK"
+	SpanStatusSkipped  = "SKIPPED"
 )
 
 type Actor struct {
@@ -357,4 +373,137 @@ type SSEEvent struct {
 	Type    string `json:"type"`
 	RoomID  string `json:"roomId"`
 	Payload any    `json:"payload"`
+}
+
+type TraceSpan struct {
+	ID                string         `json:"id"`
+	TraceID           string         `json:"traceId"`
+	RunID             string         `json:"runId"`
+	RoomID            string         `json:"roomId"`
+	ParentSpanID      string         `json:"parentSpanId,omitempty"`
+	StageExecID       string         `json:"stageExecId,omitempty"`
+	AttemptID         string         `json:"attemptId,omitempty"`
+	SpanKind          string         `json:"spanKind"`
+	Name              string         `json:"name"`
+	RoleID            string         `json:"roleId,omitempty"`
+	ProfileID         string         `json:"profileId,omitempty"`
+	ExecutorType      string         `json:"executorType,omitempty"`
+	ModelName         string         `json:"modelName,omitempty"`
+	Status            string         `json:"status"`
+	StartedAt         string         `json:"startedAt"`
+	EndedAt           string         `json:"endedAt"`
+	DurationMs        int64          `json:"durationMs"`
+	TTFTMs            int64          `json:"ttftMs,omitempty"`
+	ColdStartMs       int64          `json:"coldStartMs,omitempty"`
+	InputTokens       int64          `json:"inputTokens,omitempty"`
+	CachedInputTokens int64          `json:"cachedInputTokens,omitempty"`
+	OutputTokens      int64          `json:"outputTokens,omitempty"`
+	ReasoningTokens   int64          `json:"reasoningTokens,omitempty"`
+	CostUSD           float64        `json:"costUsd,omitempty"`
+	AttributesJSON    string         `json:"-"`
+	Attributes        map[string]any `json:"attributes,omitempty"`
+	PayloadRef        string         `json:"payloadRef,omitempty"`
+	ErrorMessage      string         `json:"errorMessage,omitempty"`
+}
+
+type TracePayload struct {
+	Ref          string         `json:"ref"`
+	SpanID       string         `json:"spanId"`
+	RunID        string         `json:"runId"`
+	RoomID       string         `json:"roomId"`
+	SpanKind     string         `json:"spanKind"`
+	Name         string         `json:"name"`
+	Timestamp    string         `json:"timestamp"`
+	SystemPrompt string         `json:"systemPrompt,omitempty"`
+	Prompt       string         `json:"prompt,omitempty"`
+	ToolArgs     string         `json:"toolArgs,omitempty"`
+	ToolOutput   string         `json:"toolOutput,omitempty"`
+	Output       string         `json:"output,omitempty"`
+	Stderr       string         `json:"stderr,omitempty"`
+	HTTPStatus   int            `json:"httpStatus,omitempty"`
+	ErrorBody    string         `json:"errorBody,omitempty"`
+	Truncated    bool           `json:"truncated,omitempty"`
+	Extra        map[string]any `json:"extra,omitempty"`
+}
+
+type TraceKPIs struct {
+	WallTimeMs             int64   `json:"wallTimeMs"`
+	SumSpanDurationMs      int64   `json:"sumSpanDurationMs"`
+	ParallelSpeedup        float64 `json:"parallelSpeedup"`
+	AvgTTFTMs              float64 `json:"avgTtftMs"`
+	MaxTTFTMs              int64   `json:"maxTtftMs"`
+	TotalColdStartMs       int64   `json:"totalColdStartMs"`
+	ColdStartPct           float64 `json:"coldStartPct"`
+	TotalInputTokens       int64   `json:"totalInputTokens"`
+	TotalCachedInputTokens int64   `json:"totalCachedInputTokens"`
+	CacheHitRate           float64 `json:"cacheHitRate"`
+	TotalOutputTokens      int64   `json:"totalOutputTokens"`
+	TotalReasoningTokens   int64   `json:"totalReasoningTokens"`
+	TotalCostUSD           float64 `json:"totalCostUsd"`
+	RetryCount             int     `json:"retryCount"`
+	FallbackCount          int     `json:"fallbackCount"`
+	WasteDurationMs        int64   `json:"wasteDurationMs"`
+	WasteCostUSD           float64 `json:"wasteCostUsd"`
+	System0GateCount       int     `json:"system0GateCount"`
+	System1FastHops        int     `json:"system1FastHops"`
+	LeadRoundsCount        int     `json:"leadRoundsCount"`
+	ToolCallsCount         int     `json:"toolCallsCount"`
+	ErrorSpanCount         int     `json:"errorSpanCount"`
+	SpanCount              int     `json:"spanCount"`
+}
+
+type TraceBreakdownRow struct {
+	Key               string  `json:"key"`
+	Count             int     `json:"count"`
+	DurationMs        int64   `json:"durationMs"`
+	InputTokens       int64   `json:"inputTokens"`
+	CachedInputTokens int64   `json:"cachedInputTokens"`
+	OutputTokens      int64   `json:"outputTokens"`
+	CostUSD           float64 `json:"costUsd"`
+	ErrorCount        int     `json:"errorCount"`
+}
+
+type TraceBottleneck struct {
+	Code       string   `json:"code"`
+	Severity   string   `json:"severity"` // "high" | "medium" | "info"
+	Title      string   `json:"title"`
+	Detail     string   `json:"detail"`
+	Suggestion string   `json:"suggestion"`
+	SpanIDs    []string `json:"spanIds,omitempty"`
+	ImpactMs   int64    `json:"impactMs,omitempty"`
+	ImpactUSD  float64  `json:"impactUsd,omitempty"`
+}
+
+type TraceAnalysis struct {
+	RunID       string              `json:"runId"`
+	RoomID      string              `json:"roomId"`
+	PlaybookID  string              `json:"playbookId,omitempty"`
+	RunStatus   string              `json:"runStatus,omitempty"`
+	KPIs        TraceKPIs           `json:"kpis"`
+	Bottlenecks []TraceBottleneck   `json:"bottlenecks"`
+	ByKind      []TraceBreakdownRow `json:"byKind"`
+	ByRole      []TraceBreakdownRow `json:"byRole"`
+}
+
+type TraceMetricDelta struct {
+	Before   float64 `json:"before"`
+	After    float64 `json:"after"`
+	Delta    float64 `json:"delta"`
+	DeltaPct float64 `json:"deltaPct"`
+}
+
+type TraceComparison struct {
+	RunA         TraceAnalysis    `json:"runA"`
+	RunB         TraceAnalysis    `json:"runB"`
+	WallTimeMs   TraceMetricDelta `json:"wallTimeMs"`
+	AvgTTFTMs    TraceMetricDelta `json:"avgTtftMs"`
+	ColdStartMs  TraceMetricDelta `json:"coldStartMs"`
+	CacheHitRate TraceMetricDelta `json:"cacheHitRate"`
+	InputTokens  TraceMetricDelta `json:"inputTokens"`
+	OutputTokens TraceMetricDelta `json:"outputTokens"`
+	CostUSD      TraceMetricDelta `json:"costUsd"`
+	RetryCount   TraceMetricDelta `json:"retryCount"`
+	ErrorSpans   TraceMetricDelta `json:"errorSpans"`
+	Verdict      string           `json:"verdict"`
+	Highlights   []string         `json:"highlights"`
 }

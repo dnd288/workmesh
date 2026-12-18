@@ -58,7 +58,7 @@ workmesh mcp config
 
 ---
 
-## 3. Complete MCP Reference (`26 Tools`, `6 Base Resources`, `2 Prompts`)
+## 3. Complete MCP Reference (`29 Tools`, `6 Base Resources`, `2 Prompts`)
 
 Endpoint: `POST http://127.0.0.1:3090/mcp` (Streamable HTTP) or `workmesh mcp` (Stdio JSON-RPC `2024-11-05`).
 
@@ -97,6 +97,9 @@ Endpoint: `POST http://127.0.0.1:3090/mcp` (Streamable HTTP) or `workmesh mcp` (
 | `workmesh_start_run` | Trigger a full DAG run or a specific stage on an existing room. |
 | `workmesh_get_shared_context` | Fetch the current curated `@pm` Shared Context snapshot, rendered `SHARED_CONTEXT.md`, neutral reviewer view, and recent snapshot history for a Room. |
 | `workmesh_update_shared_context` | Set or append curated decisions, constraints, findings, user notes, or next handoff into a Room's Shared Context and broadcast live SSE `context.updated`. |
+| `workmesh_get_run_trace` | Fetch full trace span hierarchy, timing/token KPIs, and optional `64 KB`-capped redacted span payload by `run_id` or `room_id`. |
+| `workmesh_analyze_run` | Run deterministic 0-token bottleneck analysis (`AnalyzeRunTrace`) on a run to pinpoint cold-start, TTFT, cache-miss, retry, and tool/gate bottlenecks. |
+| `workmesh_compare_runs` | Compare two runs side-by-side (`CompareRunTraces`) across wall time, token/cache usage, cost, retries, and span metrics. |
 
 ### Resources & Prompts
 

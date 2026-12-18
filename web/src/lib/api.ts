@@ -22,6 +22,10 @@ import type {
   SkillDoc,
   SyncHostRunnersResponse,
   TestConnectionResponse,
+  RunTraceResponse,
+  TraceAnalysis,
+  TraceComparison,
+  TracePayload,
   Worker,
 } from "../types";
 
@@ -358,6 +362,29 @@ export const api = {
     requestJson<{ executor: string; source: string; models: CLIModelOption[] }>(
       `/api/settings/cli-models?executor=${encodeURIComponent(executor)}`
     ),
+
+  getRunTrace: (roomId: string, runId = "latest") =>
+    requestJson<RunTraceResponse>(
+      `/api/rooms/${encodeURIComponent(roomId)}/runs/${encodeURIComponent(runId)}/trace`
+    ),
+
+  getTracePayload: (roomId: string, runId: string, ref: string) =>
+    requestJson<{ payload: TracePayload }>(
+      `/api/rooms/${encodeURIComponent(roomId)}/runs/${encodeURIComponent(runId)}/trace/payload?ref=${encodeURIComponent(ref)}`
+    ),
+
+  analyzeRunTrace: (roomId: string, runId = "latest") =>
+    requestJson<{ analysis: TraceAnalysis }>(
+      `/api/rooms/${encodeURIComponent(roomId)}/runs/${encodeURIComponent(runId)}/trace/analyze`
+    ),
+
+  compareRunTraces: (roomId: string, runA: string, runB: string) =>
+    requestJson<{ comparison: TraceComparison }>(
+      `/api/rooms/${encodeURIComponent(roomId)}/trace/compare?runA=${encodeURIComponent(runA)}&runB=${encodeURIComponent(runB)}`
+    ),
+
+  exportRunTraceUrl: (roomId: string, runId: string, format: "json" | "jsonl" | "chrome") =>
+    `/api/rooms/${encodeURIComponent(roomId)}/runs/${encodeURIComponent(runId)}/trace/export?format=${encodeURIComponent(format)}`,
 };
 
 export const SSE_EVENT_NAMES: SSEEventName[] = [
@@ -373,6 +400,7 @@ export const SSE_EVENT_NAMES: SSEEventName[] = [
   "debate.updated",
   "context.updated",
   "supervisor.steered",
+  "trace.span",
   "run.waiting_hitl",
   "run.failed",
   "run.completed",

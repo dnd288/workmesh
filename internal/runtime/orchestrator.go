@@ -606,6 +606,7 @@ func (e *Engine) runPMStageUpdate(ctx context.Context, st *execState, stageID, s
 		return
 	}
 
+	pmStarted := time.Now().UTC()
 	saveCtx := ctx
 	if saveCtx == nil || saveCtx.Err() != nil {
 		saveCtx = context.Background()
@@ -682,6 +683,32 @@ func (e *Engine) runPMStageUpdate(ctx context.Context, st *execState, stageID, s
 	if err := e.store.SaveSharedContextNextVersion(saveCtx, &snap); err == nil {
 		st.setSharedContext(&snap)
 		e.emitEvent(domain.SSEEvent{Type: "context.updated", RoomID: room.ID, Payload: snap})
+	}
+
+	if e.tracer != nil {
+		pmEnded := time.Now().UTC()
+		e.tracer.RecordSpan(saveCtx, domain.TraceSpan{
+			TraceID:      st.run.ID,
+			RunID:        st.run.ID,
+			RoomID:       room.ID,
+			ParentSpanID: st.run.ID,
+			SpanKind:     domain.SpanKindPMCurate,
+			Name:         "pm.curate." + stageID,
+			RoleID:       "pm",
+			ProfileID:    updatedBy,
+			Status:       domain.SpanStatusOK,
+			StartedAt:    pmStarted.Format(time.RFC3339Nano),
+			EndedAt:      pmEnded.Format(time.RFC3339Nano),
+			DurationMs:   pmEnded.Sub(pmStarted).Milliseconds(),
+			Attributes: map[string]any{
+				"trigger_stage": stageID,
+				"stage_kind":    stageKind,
+				"pre_hitl":      preHITL,
+				"deterministic": updatedBy == "pm:deterministic",
+			},
+		}, &domain.TracePayload{
+			Output: feedSummary + "\n\n" + snap.RenderedMD,
+		})
 	}
 
 	badge := "pm · context"

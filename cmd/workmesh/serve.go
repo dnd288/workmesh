@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -79,8 +80,18 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	}
 
 	otlp := telemetry.NewClient(cfg.BlazoEndpoint)
+	redactor := telemetry.NewRedactor(cfg.CollectSecrets()...)
+	opLogger := telemetry.NewOperationalLogger(stderr, redactor)
+	tracer := telemetry.NewTracer(telemetry.TracerOpts{
+		Store:     st,
+		TracesDir: filepath.Join(cfg.DataDir, "traces"),
+		OTLP:      otlp,
+		Secrets:   cfg.CollectSecrets(),
+		Logger:    opLogger,
+	})
 	wsMgr := executor.NewWorkspaceManager(cfg.DataDir, cfg.SkillsDir)
 	chain := executor.NewFallbackChain(cfg, st, wsMgr, otlp)
+	chain.SetTracer(tracer)
 	chain.SetServerURL(fmt.Sprintf("http://127.0.0.1:%d", cfg.Port))
 
 	inProc := worker.NewInProcessWorker(chain, st)
@@ -98,6 +109,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		FallbackEvaluator: fallbackEval,
 		NamedEvaluators:   namedEvals,
 		Telemetry:         otlp,
+		Tracer:            tracer,
 		PMInvoker:         runtime.NewDefaultPMInvoker(cfg),
 	})
 
@@ -110,6 +122,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		Playbooks:    pbMap,
 		WorkspaceMgr: wsMgr,
 		Telemetry:    otlp,
+		Tracer:       tracer,
 	})
 
 	addrs, err := srv.ResolveBindAddresses()

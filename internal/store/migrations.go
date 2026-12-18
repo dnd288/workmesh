@@ -230,6 +230,37 @@ CREATE TABLE IF NOT EXISTS room_shared_contexts (
   UNIQUE(room_id, version)
 );
 
+-- 14. Trace Spans (Unified Observability Index + KPIs)
+CREATE TABLE IF NOT EXISTS trace_spans (
+  id                  TEXT PRIMARY KEY,
+  trace_id            TEXT NOT NULL,
+  run_id              TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  room_id             TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+  parent_span_id      TEXT,
+  stage_exec_id       TEXT,
+  attempt_id          TEXT,
+  span_kind           TEXT NOT NULL,
+  name                TEXT NOT NULL,
+  role_id             TEXT,
+  profile_id          TEXT,
+  executor_type       TEXT,
+  model_name          TEXT,
+  status              TEXT NOT NULL DEFAULT 'OK',
+  started_at          TEXT NOT NULL,
+  ended_at            TEXT NOT NULL,
+  duration_ms         INTEGER NOT NULL DEFAULT 0,
+  ttft_ms             INTEGER NOT NULL DEFAULT 0,
+  cold_start_ms       INTEGER NOT NULL DEFAULT 0,
+  input_tokens        INTEGER NOT NULL DEFAULT 0,
+  cached_input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens       INTEGER NOT NULL DEFAULT 0,
+  reasoning_tokens    INTEGER NOT NULL DEFAULT 0,
+  cost_usd            REAL NOT NULL DEFAULT 0,
+  attributes_json     TEXT NOT NULL DEFAULT '{}',
+  payload_ref         TEXT,
+  error_message       TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_rooms_parent ON rooms(parent_room_id, batch_order);
 CREATE INDEX IF NOT EXISTS idx_evidence_room ON evidence_items(room_id);
 CREATE INDEX IF NOT EXISTS idx_runs_room ON runs(room_id, started_at);
@@ -240,6 +271,8 @@ CREATE INDEX IF NOT EXISTS idx_messages_room ON room_messages(room_id, id);
 CREATE INDEX IF NOT EXISTS idx_artifacts_room_key ON artifacts(room_id, artifact_key, version);
 CREATE INDEX IF NOT EXISTS idx_findings_room ON debate_findings(room_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_shared_context_room ON room_shared_contexts(room_id, version DESC);
+CREATE INDEX IF NOT EXISTS idx_trace_spans_run ON trace_spans(run_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_trace_spans_room ON trace_spans(room_id, started_at);
 
 DROP VIEW IF EXISTS v_model_friction_roi;
 CREATE VIEW v_model_friction_roi AS

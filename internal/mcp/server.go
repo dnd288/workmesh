@@ -33,6 +33,7 @@ type ServerOptions struct {
 	PlaybooksDir  string
 	SkillsDir     string
 	AgentsDir     string
+	TracesDir     string
 	ServerURL     string
 	HostSkillDirs []string
 	OnReload      func(ctx context.Context) error
@@ -422,7 +423,8 @@ func (s *Server) toolSpecs() []toolSpec {
 			},
 		},
 	}
-	return append(specs, s.studioToolSpecs()...)
+	specs = append(specs, s.studioToolSpecs()...)
+	return append(specs, s.traceToolSpecs()...)
 }
 
 func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.RawMessage) (toolCallResult, *rpcError) {
@@ -431,6 +433,9 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 	}
 	if s.isStudioTool(name) {
 		return s.dispatchStudioTool(ctx, name, rawArgs)
+	}
+	if s.isTraceTool(name) {
+		return s.dispatchTraceTool(ctx, name, rawArgs)
 	}
 	if s.store == nil {
 		return toolErr("Workmesh store is not initialized"), nil

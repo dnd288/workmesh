@@ -40,6 +40,8 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 		return runValidate(rest, stdout, stderr)
 	case "export":
 		return runExport(rest, stdout, stderr)
+	case "trace":
+		return runTrace(rest, stdout, stderr)
 	case "--version", "-v", "version":
 		fmt.Fprintf(stdout, "workmesh %s\n", Version)
 		return 0
@@ -68,6 +70,7 @@ Commands:
   doctor      Verify DB writability, git/dotnet/gh/libreoffice/pdftotext, 7 CLIs, and API env flags
   validate    Validate configs/runtime-profiles.yaml and all playbooks/*.yaml
   export      Export an artifact version from SQLite to .docx, .pdf, or .md
+  trace       Inspect waterfall spans, 0-token bottlenecks, payloads, run diffs & Chrome traces
   --version   Print Workmesh version
 `)
 }
